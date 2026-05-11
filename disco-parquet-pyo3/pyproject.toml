@@ -1,0 +1,97 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "disco-parquet"
+requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+readme = "README.md"
+dynamic = ["version"]
+dependencies = [
+    "pyarrow !=19.0.0"  # Avoiding this: https://github.com/apache/arrow/issues/45283
+]
+
+[project.optional-dependencies]
+ray = ["ray[data]>=2.52.0"]
+
+[dependency-groups]
+# TODO(jonas.dedden): Use `--all-extras` in CI to simplify optional dependencies in test/lint.
+test = [
+    "pytest",
+    "rtoml",
+    "pyarrow >= 20.0.0",
+    "ray[data]>=2.52.0",
+    "moto[s3,server]>=5.1.22",
+    "boto3>=1.42.72",
+]
+lint = [
+    { include-group = "test" },
+    "mypy[faster-cache]",
+    "ruff",
+    "pyarrow-stubs",
+    "boto3-stubs>=1.42.79",
+]
+build = ["maturin", "repairwheel", 'patchelf ; platform_system == "Linux"']
+dev = [
+    { include-group = "test" },
+    { include-group = "lint" },
+    { include-group = "build" },
+    "pdoc>=15.0.1",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "disco.parquet._lib"
+features = ["pyo3/extension-module"]
+
+[tool.pytest]
+markers = [
+    "file_buffering: Tests for number of IO syscalls which require having `strace` available"
+]
+
+[tool.mypy]
+strict = true
+mypy_path = "python"
+explicit_package_bases = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+fix = true
+
+[tool.ruff.lint]
+select = [
+    "E", # pycodestyle
+    "B", # flake8-bugbear
+    "W", # Warning
+    "F", # pyflakes
+    "UP", # pyupgrade
+    "I001", # unsorted-imports
+    "T201", # print found
+    "T203", # pprint found
+]
+ignore = [
+    # Recommended ignores by ruff when using formatter
+    "E501",
+    "W191",
+    "E111",
+    "E114",
+    "E117",
+    "D206",
+    "D300",
+    "Q000",
+    "Q001",
+    "Q002",
+    "Q003",
+    "COM812",
+    "COM819",
+    "ISC001",
+    "ISC002",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["disco"]

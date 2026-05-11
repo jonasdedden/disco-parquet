@@ -1,0 +1,504 @@
+import asyncio
+import functools
+import io
+import itertools
+import os
+import textwrap
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pyarrow
+import pyarrow.parquet
+import pytest
+
+from disco.parquet import (
+    Compression,
+    EnabledStatistics,
+    ParquetDataset,
+    ParquetDatasetWriter,
+    ParquetFile,
+    ParquetFileInfo,
+    ParquetFileWriter,
+    WriterVersion,
+)
+from disco.parquet.utils import div_ceil
+from tests.conftest import PyCapsuleArrowArrayAdapter, PyCapsuleArrowSchemaAdapter
+from tests.testutils import IOEvent, trace_io_syscalls
+
+
+@pytest.mark.parametrize(
+    "compression, expected_pyarrow_compression",
+    [
+        ("uncompressed", "UNCOMPRESSED"),
+        (Compression("uncompressed"), "UNCOMPRESSED"),
+        ("snappy", "SNAPPY"),
+        (Compression("snappy"), "SNAPPY"),
+        ("gzip(1)", "GZIP"),
+        (Compression(compression="gzip", compression_level=4), "GZIP"),
+        ("brotli(1)", "BROTLI"),
+        (Compression(compression="brotli", compression_level=2), "BROTLI"),
+        ("lz4_legacy", "UNKNOWN"),  # lz4 is not supported by PyArrow
+        (Compression(compression="lz4_legacy"), "UNKNOWN"),  # lz4 is not supported by PyArrow
+        ("zstd(1)", "ZSTD"),
+        (Compression(compression="zstd", compression_level=3), "ZSTD"),
+        ("lz4", "LZ4"),  # LZ4_RAW internally
+        (Compression(compression="lz4"), "LZ4"),  # LZ4_RAW internally
+    ],
+)
+def test_compressions(tmp_path: Path, compression: Compression | str, expected_pyarrow_compression: str) -> None:
+    file_path = tmp_path / "0.parquet"
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    row_nums = 10_000
+    with ParquetFileWriter(file_path, schema, compression=compression) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(row_nums))}, schema=schema))
+    parquet_file = ParquetFile(file_path)
+    assert list(
+        itertools.chain.from_iterable(record_batch.to_pylist() for record_batch in parquet_file.read_row_batches())
+    ) == [{"A": i} for i in range(row_nums)]
+
+    actual_column_compression = parquet_file.metadata().column_compression
+    assert actual_column_compression
+    used_compression = actual_column_compression["A"]
+    expected_compression = (
+        Compression.from_string(compression) if isinstance(compression, str) else compression
+    ).compression
+    assert used_compression == expected_compression
+
+    # Double-check compressions with PyArrow
+    pyarrow_meta = pyarrow.parquet.ParquetFile(file_path).metadata
+    pyarrow_compression = pyarrow_meta.row_group(0).column(0).compression
+    assert pyarrow_compression == expected_pyarrow_compression
+
+
+@pytest.mark.parametrize("compression", ["uncompressed", "snappy", "gzip(1)", "brotli(1)", "lz4", "zstd(1)", "lz4_raw"])
+@pytest.mark.parametrize("target_rows_per_row_group", [10, 100, 1_000, 3_254, 9_999, 10_000, 10_001])
+@pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
+def test_file(tmp_path: Path, compression: str, target_rows_per_row_group: int, use_pycapsule_adapter: bool) -> None:
+    schema = pyarrow.schema(
+        [
+            pyarrow.field("A", type=pyarrow.int64(), nullable=True, metadata={b"foo": b"bar"}),
+        ],
+        metadata={b"biz": b"baz"},
+    )
+
+    file_path = tmp_path / "test.parquet"
+    row_write_batches = [9_000, 1, 90, 9, 900]  # Total sum is 10_000
+    total_num_rows = sum(row_write_batches)
+    with ParquetFileWriter(
+        file_path,
+        PyCapsuleArrowSchemaAdapter(schema) if use_pycapsule_adapter else schema,
+        target_rows_per_row_group=target_rows_per_row_group,
+        compression=compression,
+    ) as writer:
+        i = 0
+        for row_nums in row_write_batches:
+            record_batch = pyarrow.RecordBatch.from_pydict({"A": list(range(i, i + row_nums))}, schema=schema)
+            writer.write_batch(PyCapsuleArrowArrayAdapter(record_batch) if use_pycapsule_adapter else record_batch)
+            i += row_nums
+
+    file = ParquetFile(file_path)
+    assert list(itertools.chain.from_iterable(row_batch.to_pylist() for row_batch in file.read_row_batches())) == [
+        {"A": i} for i in range(total_num_rows)
+    ]
+    metadata = file.metadata()
+    assert metadata.num_rows == total_num_rows
+    assert metadata.num_row_groups == div_ceil(total_num_rows, target_rows_per_row_group)
+    assert metadata.schema == schema
+    assert metadata.schema.field("A").metadata == schema.field("A").metadata
+    assert metadata.schema.metadata == schema.metadata
+    arrow_metadata = pyarrow.parquet.ParquetFile(file_path).metadata.metadata
+    # Popping 'ARROW:schema' simultaneously ensures that we store the original arrow schema, as well it enables the
+    # check for the test of user-defined key-value metadata to work
+    assert arrow_metadata
+    arrow_metadata.pop(b"ARROW:schema")
+    assert arrow_metadata == schema.metadata
+    assert all(row_group.num_rows == target_rows_per_row_group for row_group in metadata.row_groups[:-1])
+    assert metadata.row_groups[-1].num_rows <= target_rows_per_row_group
+    assert metadata.column_compression == {"A": Compression.from_string(compression).compression}
+
+
+def test_file_buffer() -> None:
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    row_nums = 10_000
+    buffer = io.BytesIO()
+    with ParquetFileWriter(buffer, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(row_nums))}, schema=schema))
+    assert pyarrow.parquet.read_table(buffer).to_pylist() == [{"A": i} for i in range(row_nums)]
+
+
+@pytest.mark.parametrize("compression", ["uncompressed", "snappy", "gzip(1)", "lz4", "zstd(1)", "lz4_raw"])
+@pytest.mark.parametrize("target_rows_per_row_group", [10, 100, 1_000, 3_254, 9_999, 10_000, 10_001])
+@pytest.mark.parametrize("target_rows_per_file", [100, 1_000, 9_000, 9_999, 10_000, 10_001])
+@pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
+def test_dataset(
+    tmp_path: Path,
+    compression: str,
+    target_rows_per_row_group: int,
+    target_rows_per_file: int,
+    use_pycapsule_adapter: bool,
+) -> None:
+    schema = pyarrow.schema(
+        [
+            pyarrow.field("A", type=pyarrow.int64(), nullable=True, metadata={b"foo": b"bar"}),
+        ],
+        metadata={b"biz": b"baz"},
+    )
+
+    dataset_path = tmp_path / "dataset"
+    row_write_batches = [9_000, 1, 90, 9, 900]  # Total sum is 10_000
+    total_num_rows = sum(row_write_batches)
+    num_expected_files = div_ceil(total_num_rows, target_rows_per_file)
+
+    if target_rows_per_file < target_rows_per_row_group:
+        with pytest.raises(ValueError):
+            ParquetDatasetWriter(
+                dataset_path,
+                PyCapsuleArrowSchemaAdapter(schema) if use_pycapsule_adapter else schema,
+                target_rows_per_row_group=target_rows_per_row_group,
+                target_rows_per_file=target_rows_per_file,
+                compression=compression,
+            )
+        return
+
+    with ParquetDatasetWriter(
+        dataset_path,
+        schema,
+        target_rows_per_row_group=target_rows_per_row_group,
+        target_rows_per_file=target_rows_per_file,
+        compression=compression,
+        num_expected_files=num_expected_files,
+    ) as writer:
+        i = 0
+        for row_nums in row_write_batches:
+            record_batch = pyarrow.RecordBatch.from_pydict({"A": list(range(i, i + row_nums))}, schema=schema)
+            writer.write_batch(PyCapsuleArrowArrayAdapter(record_batch) if use_pycapsule_adapter else record_batch)
+            i += row_nums
+
+    dataset = ParquetDataset(dataset_path)
+    assert list(itertools.chain.from_iterable(row_batch.to_pylist() for row_batch in dataset.read_row_batches())) == [
+        {"A": i} for i in range(total_num_rows)
+    ]
+
+    metadata = dataset.metadata()
+    assert metadata.schema == schema
+    assert metadata.schema.field("A").metadata == schema.field("A").metadata
+    arrow_metadata = pyarrow.parquet.ParquetFile(dataset.files[0]).metadata.metadata
+    # Popping 'ARROW:schema' simultaneously ensures that we store the original arrow schema, as well it enables the
+    # check for the test of user-defined key-value metadata to work
+    assert arrow_metadata
+    arrow_metadata.pop(b"ARROW:schema")
+    assert arrow_metadata == schema.metadata
+    assert metadata.schema.metadata == schema.metadata
+    assert metadata.column_compression == {"A": Compression.from_string(compression).compression}
+    assert dataset.approx_num_rows(None) == total_num_rows
+    assert dataset.num_files == div_ceil(total_num_rows, target_rows_per_file)
+    file_infos = dataset.gather_parquet_file_info()
+    expected_idx_length = len(str(num_expected_files))
+    assert all(
+        Path(file_info.path).name == f"part-{idx + 1:0{expected_idx_length}d}-of-{num_expected_files}.parquet"
+        for idx, file_info in enumerate(file_infos)
+    )
+
+    file_info: ParquetFileInfo
+    for idx, file_info in enumerate(file_infos):
+        assert all(num_rows == target_rows_per_row_group for num_rows in file_info.num_rows_per_row_group[:-1])
+        assert file_info.num_rows_per_row_group[-1] <= target_rows_per_row_group
+        if idx < len(file_infos) - 1:
+            assert sum(file_info.num_rows_per_row_group) == target_rows_per_file
+            assert file_info.num_row_groups == div_ceil(target_rows_per_file, target_rows_per_row_group)
+        else:
+            assert sum(file_info.num_rows_per_row_group) <= target_rows_per_file
+            assert file_info.num_row_groups <= div_ceil(target_rows_per_file, target_rows_per_row_group)
+
+
+@pytest.mark.parametrize("target_rows_per_file", [99, 100, 101, 1_000, 9_999, 10_000, 10_001])
+@pytest.mark.parametrize("filename_index_digits", [None, 0, 1, 2, 3, 4])
+@pytest.mark.parametrize("set_num_expected_files", [False, True])
+def test_dataset_filename_formatting(
+    tmp_path: Path, target_rows_per_file: int, filename_index_digits: int | None, set_num_expected_files: bool
+) -> None:
+    dataset_path = tmp_path / "dataset"
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    row_write_batches = [9_000, 1, 90, 9, 900]  # Total sum is 10_000
+    total_num_rows = sum(row_write_batches)
+    expected_num_files = div_ceil(total_num_rows, target_rows_per_file)
+    with ParquetDatasetWriter(
+        dataset_path,
+        schema,
+        target_rows_per_row_group=target_rows_per_file,
+        target_rows_per_file=target_rows_per_file,
+        filename_index_digits=filename_index_digits,
+        num_expected_files=expected_num_files if set_num_expected_files else None,
+    ) as writer:
+        i = 0
+        for row_nums in row_write_batches:
+            writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(i, i + row_nums))}, schema=schema))
+            i += row_nums
+
+    dataset = ParquetDataset(dataset_path)
+    assert list(itertools.chain.from_iterable(row_batch.to_pylist() for row_batch in dataset.read_row_batches())) == [
+        {"A": i} for i in range(total_num_rows)
+    ]
+    file_infos = dataset.gather_parquet_file_info()
+    expected_idx_length = len(str(expected_num_files))
+
+    # if filename_index_digits is explicitly set, pad indexes by that amount
+    if filename_index_digits is not None:
+        index_strings = [f"{idx + 1:0{filename_index_digits}d}" for idx in range(len(file_infos))]
+    # if it's not explicitly set, but num of expected files is set, the writer shall infer an index padding
+    elif filename_index_digits is None and set_num_expected_files:
+        index_strings = [f"{idx + 1:0{expected_idx_length}d}" for idx in range(len(file_infos))]
+    # otherwise, don't pad at all
+    else:
+        index_strings = [f"{idx + 1}" for idx in range(len(file_infos))]
+    suffix = f"-of-{expected_num_files}" if set_num_expected_files else ""
+
+    assert all(
+        Path(file_info.path).name == f"part-{index_strings[idx]}{suffix}.parquet"
+        for idx, file_info in enumerate(file_infos)
+    )
+
+
+@pytest.mark.parametrize(
+    "writer_type",
+    [
+        ParquetFileWriter,
+        ParquetDatasetWriter,
+    ],
+)
+def test_threading(writer_type: type[ParquetFileWriter] | type[ParquetDatasetWriter], tmp_path: Path) -> None:
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    writer: ParquetFileWriter | ParquetDatasetWriter
+    if writer_type is ParquetFileWriter:
+        path = tmp_path / "test.parquet"
+        writer = ParquetFileWriter(path, schema)
+    elif writer_type is ParquetDatasetWriter:
+        path = tmp_path
+        writer = ParquetDatasetWriter(path, schema)
+    else:
+        raise TypeError
+
+    def gen_batch(start: int, num_rows: int) -> pyarrow.RecordBatch:
+        return pyarrow.RecordBatch.from_pydict({"A": list(range(start, start + num_rows))}, schema=schema)
+
+    async def write_batch_async(
+        async_writer: ParquetFileWriter | ParquetDatasetWriter, batch: pyarrow.RecordBatch
+    ) -> None:
+        async_writer.write_batch(batch)
+
+    async def write_batches(async_writer: ParquetFileWriter | ParquetDatasetWriter) -> None:
+        await asyncio.gather(*[write_batch_async(async_writer, gen_batch(i, 100)) for i in range(0, 500, 100)])
+
+    asyncio.run(write_batches(writer))
+
+    def write_batch_thread(thread_writer: ParquetFileWriter | ParquetDatasetWriter, batch: pyarrow.RecordBatch) -> None:
+        thread_writer.write_batch(batch)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        func = functools.partial(write_batch_thread, writer)
+        list(pool.map(func, [gen_batch(i, 100) for i in range(500, 1000, 100)]))
+
+    writer.close()
+
+    reader: ParquetFile | ParquetDataset
+    if writer_type is ParquetFileWriter:
+        reader = ParquetFile(path)
+    elif writer_type is ParquetDatasetWriter:
+        reader = ParquetDataset(path)
+    else:
+        raise TypeError
+
+    full_data = list(
+        itertools.chain.from_iterable(record_batch.to_pylist() for record_batch in reader.read_row_batches())
+    )
+    async_data, thread_data = full_data[:500], full_data[500:]
+    # Data written async is guaranteed to be exactly sorted, since the underlying call is actually blocking and thereby
+    # the writes are sequential
+    assert async_data == [{"A": i} for i in range(500)]
+    # Data written threaded is not strictly guaranteed to be sorted, but at least the batches of 100 rows have to stay
+    # intact since the underlying call is using locks
+    thread_data_split = [thread_data[i : i + 100] for i in range(0, 500, 100)]
+    assert all([{"A": j} for j in range(i, i + 100)] in thread_data_split for i in range(500, 1000, 100))
+
+
+@pytest.mark.parametrize(
+    "statistics_level,statistics_truncate_length",
+    [
+        (EnabledStatistics.NONE, 1),
+        (EnabledStatistics.CHUNK, 1024),
+        (EnabledStatistics.CHUNK, 7 * 1024 * 1024),
+        (EnabledStatistics.CHUNK, 8 * 1024 * 1024),
+        (EnabledStatistics.CHUNK, None),
+        (EnabledStatistics.PAGE, 1024),
+        (EnabledStatistics.PAGE, 7 * 1024 * 1024),
+        (EnabledStatistics.PAGE, 8 * 1024 * 1024),
+        (EnabledStatistics.PAGE, None),
+    ],
+)
+def test_page_statistics_pyarrow_compatibility(
+    statistics_level: EnabledStatistics, statistics_truncate_length: int | None, tmp_path: Path
+) -> None:
+    # Originally, this test tested for this 'arrow' issue: https://github.com/apache/arrow/issues/46404
+    # Apparently with 'arrow-rs' 56.X something changed to no longer make this test fail at all
+    # We're testing nevertheless to shield against potential feature regressions
+
+    # 16MiB, to get statistic headers definitely above 16MiB which pyarrow doesn't support right now (version 20.0.0)
+    length = 16 * 1024 * 1024
+
+    schema = pyarrow.schema([pyarrow.field("data", pyarrow.binary())])
+    data = [{"data": b"0" * length} for _ in range(2)]
+
+    b = pyarrow.RecordBatch.from_pylist(data, schema=schema)
+
+    path = tmp_path / "test.parquet"
+    with ParquetFileWriter(
+        path,
+        schema,
+        statistics_enabled=statistics_level,
+        statistics_truncate_length=statistics_truncate_length,
+        column_index_truncate_length=statistics_truncate_length,
+    ) as writer:
+        writer.write_batch(b)
+
+    reader = pyarrow.parquet.ParquetFile(path)
+    assert reader.read_row_group(0) == pyarrow.table(b)
+
+
+# `coerce_types` seems to not be able to coerce every RecordBatches given into the standard list array format,
+# but will only accept RecordBatches conforming to the expected schema
+# and then coerce during writing to disk.
+#
+# Raises this right now:
+#   ArrowError(
+#       Incompatible type.
+#       Field 'http_headers' has type
+#          List(Field { name: \"item\", [...] }),
+#       array has type
+#          List(Field { name: \"element\", [...] })
+#   )
+# TODO: Investigate this further
+@pytest.mark.skip()
+def test_list_naming_pyarrow_compatibility(tmp_path: Path) -> None:
+    schema = pyarrow.schema(
+        (("http_headers", pyarrow.list_(pyarrow.binary())),),
+    )
+
+    src = tmp_path / "src.parquet"
+    dst = tmp_path / "dst.parquet"
+    table = pyarrow.Table.from_pylist([{}, {}], schema=schema)
+    pyarrow.parquet.write_table(table, src)
+    with ParquetFileWriter(dst, schema, coerce_types=True) as writer:
+        batches = ParquetFile(src).read_row_batches()
+        for batch in batches:
+            writer.write_batch(batch)
+
+
+@pytest.mark.parametrize("writer_version", [WriterVersion.V1_0, WriterVersion.V2_0])
+def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    file_path = tmp_path / "test.parquet"
+    with ParquetFileWriter(file_path, schema, writer_version=writer_version) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1]}, schema=schema))
+    assert ParquetFile(file_path).metadata().version == {WriterVersion.V1_0: 1, WriterVersion.V2_0: 2}[writer_version]
+
+
+@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@pytest.mark.file_buffering
+@pytest.mark.parametrize(
+    "file_buffer_size,expected_write_syscalls",
+    [
+        (None, 1026),
+        (1, 1026),
+        (128, 1026),
+        (1024, 1026),
+        (16 * 1024, 513),
+        (1024**2, 9),
+        (16 * 1024**2, 1),
+    ],
+)
+def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, expected_write_syscalls: int) -> None:
+    num_rows = 10
+    length_string = 8 * 1024**2
+    file_path = tmp_path / "test.parquet"
+
+    # Create a helper script that performs the write operation
+    helper_script = tmp_path / "write_helper.py"
+    helper_script.write_text(
+        textwrap.dedent(
+            f"""
+        import string
+        import random
+        import pyarrow
+        from disco.parquet import ParquetFileWriter
+
+        schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+        random_string = "".join(random.choice(string.printable) for _ in range({length_string}))
+        record_batch = pyarrow.RecordBatch.from_pydict({{"A": [random_string] * {num_rows}}}, schema=schema)
+
+        with ParquetFileWriter({repr(str(file_path))}, schema, file_buffer_size={file_buffer_size}) as writer:
+            writer.write_batch(record_batch)
+        """
+        )
+    )
+
+    io_events = trace_io_syscalls(helper_script, file_path)
+
+    assert io_events == {IOEvent.WRITE: expected_write_syscalls, IOEvent.OPENAT: 1, IOEvent.CLOSE: 1, IOEvent.FCNTL: 1}
+
+
+@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@pytest.mark.file_buffering
+@pytest.mark.parametrize(
+    "file_buffer_size,expected_write_syscalls",
+    [
+        (None, 10260),
+        (1, 10260),
+        (128, 10260),
+        (1024, 10260),
+        (16 * 1024, 5130),
+        (1024**2, 90),
+        (16 * 1024**2, 10),
+    ],
+)
+def test_write_dataset_with_io_buffering(tmp_path: Path, file_buffer_size: int, expected_write_syscalls: int) -> None:
+    num_rows = 10
+    length_string = 8 * 1024**2
+    dataset_path = tmp_path / "dataset"
+
+    # Create a helper script that performs the write operation
+    helper_script = tmp_path / "write_helper.py"
+    helper_script.write_text(
+        textwrap.dedent(
+            f"""
+        import string
+        import random
+        import pyarrow
+        from disco.parquet import ParquetDatasetWriter
+
+        schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+        random_string = "".join(random.choice(string.printable) for _ in range({length_string}))
+        record_batch = pyarrow.RecordBatch.from_pydict({{"A": [random_string] * {num_rows}}}, schema=schema)
+
+        with ParquetDatasetWriter({repr(str(dataset_path))}, schema, target_rows_per_row_group=1, target_rows_per_file=1, file_buffer_size={file_buffer_size}) as writer:
+            writer.write_batch(record_batch)
+        """
+        )
+    )
+
+    io_events = trace_io_syscalls(helper_script, dataset_path)
+
+    assert io_events == {
+        IOEvent.CLOSE: 10,
+        IOEvent.OPENAT: 10,
+        IOEvent.WRITE: expected_write_syscalls,
+        IOEvent.FCNTL: 10,
+    }
+
+
+def test_write_over_existing_file(tmp_path: Path) -> None:
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    file_path = tmp_path / "test.parquet"
+    file_path.touch()
+    with ParquetFileWriter(file_path, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1]}, schema=schema))
+    assert ParquetFile(file_path).metadata().num_rows == 1

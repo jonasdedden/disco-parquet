@@ -1,0 +1,374 @@
+use crate::errors::IntoPyResult;
+use crate::utils::python::{PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion};
+use arrow::array::RecordBatch;
+use arrow::datatypes::{Schema, SchemaRef};
+use arrow::pyarrow::PyArrowType;
+use disco_parquet_core::parquet::constants::{
+    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_FILE_BUFFER_SIZE,
+    DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
+    DEFAULT_WRITER_VERSION,
+};
+use disco_parquet_core::parquet::parquet_writer::ParquetDatasetWriter;
+use disco_parquet_core::parquet::parquet_writer::ParquetFileWriter;
+use disco_parquet_core::utils::fileutils::FileWriter;
+use either::Either;
+use pyo3::{FromPyObject, Py, PyAny, PyResult, Python, pyclass, pymethods};
+use pyo3_file::PyFileLikeObject;
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+type PyFileWriter = Either<FileWriter, PyFileLikeObject>;
+
+#[derive(FromPyObject)]
+pub enum PyFileWriterInput {
+    PathBuf(PathBuf),
+    String(String),
+    PyFileLike(PyFileLikeObject),
+}
+
+/// Writer interface for a single Parquet file.
+///
+/// This allows you to write Parquet files that are larger than memory.
+///
+/// This writer will buffer rows internally and/or split given RecordBatches to always ensure that
+/// the given `target_rows_per_row_group` can be ensured, even across multiple `.write_batch` calls.
+///
+/// Finalizing the writer can lead to the last row group having less than expected rows,
+/// if you didn't write enough rows to allow for this.
+///
+/// Always make sure to use this writer as a context manager, since omitting a final call to
+/// `.close()` (which the context manager will do automatically) will have a high probability of
+/// broken output.
+///
+/// Examples:
+///     ```python
+///     path: pathlib.Path
+///     schema: pyarrow.Schema
+///     record_batch: pyarrow.RecordBatch
+///     with ParquetFileWriter(path, schema) as writer:
+///         writer.write_batch(record_batch)
+///     ```
+///     or
+///     ```python
+///     buffer: io.BytesIO
+///     schema: pyarrow.Schema
+///     record_batch: pyarrow.RecordBatch
+///     with ParquetFileWriter(buffer, schema) as writer:
+///         writer.write_batch(record_batch)
+///     ```
+///
+/// ---
+///
+/// `__init__`: Initialize a new ParquetFileWriter.
+///
+/// Args:
+///     file: Path or Binary Buffer to write to.
+///     schema: The schema in which the RecordBatches are encoded in.
+///     writer_version: Which parquet version will be written. Currently available are V1_0
+///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
+///         this can have significant benefits on both compression and performance metrics.
+///     target_rows_per_row_group: How many rows each row group ideally shall have.
+///     column_compression: Which compression to use for which column. Has precedence over
+///         `compression` if that's also used. If `None` (and `compression` is also `None`), no
+///         compression will be used.
+///     compression: Which compression to use for all columns. Can be overridden for specific
+///         columns with `column_compression`. If `None`, no compression will be used.
+///     statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
+///     statistics_truncate_length: Sets the max length of min/max value fields for page or row
+///         group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
+///         `PAGE`).
+///         `None` means that there will be no limit.
+///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
+///         if enabled (when `statistics_enabled` is set to `PAGE`).
+///         `None` means that there will be no limit.
+///     coerce_types: Should the writer coerce types to parquet native types.
+///         - Leaving this option the default `false` will ensure the exact same data
+///           written to parquet using this library will be read.
+///         - Setting this option to `true` will result in parquet files that can be
+///           read by more readers, but potentially lose information in the process, for example by
+///           renaming the internal field names of `List` and `Map` types if necessary to match what
+///           is required by the newest Parquet specification.
+///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
+///         to `None` will disable buffering. Buffering can increase throughput massively on latency
+///         heavy filesystems, such as distributed network-based file systems. If `file` is a Python
+///         file descriptor, buffering is skipped because it's assumed the underlying Python object
+///         already uses buffering.
+#[pyclass]
+#[pyo3(name = "ParquetFileWriter")]
+pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
+
+#[pymethods]
+impl PyParquetFileWriter {
+    #[new]
+    #[pyo3(signature=(
+        file,
+        schema,
+        *,
+        writer_version = PyWriterVersion::from(DEFAULT_WRITER_VERSION),
+        target_rows_per_row_group = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
+        column_compression = None,
+        compression = Some(PyCompression(DEFAULT_COMPRESSION)),
+        statistics_enabled = None,
+        statistics_truncate_length = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
+        column_index_truncate_length = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        coerce_types = None,
+        file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE),
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn try_new(
+        file: PyFileWriterInput,
+        schema: PyArrowType<Schema>,
+        writer_version: PyWriterVersion,
+        target_rows_per_row_group: NonZeroUsize,
+        column_compression: Option<HashMap<PyColumnPath, PyCompression>>,
+        compression: Option<PyCompression>,
+        statistics_enabled: Option<PyEnabledStatistics>,
+        statistics_truncate_length: Option<NonZeroUsize>,
+        column_index_truncate_length: Option<NonZeroUsize>,
+        coerce_types: Option<bool>,
+        file_buffer_size: Option<usize>,
+    ) -> PyResult<Self> {
+        Ok(Self(
+            ParquetFileWriter::try_new(
+                match file {
+                    PyFileWriterInput::String(string) => {
+                        Either::Left(FileWriter::new(PathBuf::from(string), file_buffer_size)?)
+                    }
+                    PyFileWriterInput::PathBuf(path) => {
+                        Either::Left(FileWriter::new(path, file_buffer_size)?)
+                    }
+                    PyFileWriterInput::PyFileLike(pyfile) => Either::Right(pyfile),
+                },
+                schema.0,
+                writer_version.into(),
+                target_rows_per_row_group,
+                column_compression.map(|compression| {
+                    compression
+                        .into_iter()
+                        .map(|(key, value)| (key.0, value.0))
+                        .collect()
+                }),
+                compression.map(|item| item.0),
+                statistics_enabled.map(std::convert::Into::into),
+                statistics_truncate_length,
+                column_index_truncate_length,
+                coerce_types,
+            )
+            .into_py()?,
+        ))
+    }
+
+    /// Close this file.
+    ///
+    /// The recommended use of this class is as a context manager, which will close the file
+    /// automatically.
+    fn close(&mut self) -> PyResult<()> {
+        self.0.close().into_py()
+    }
+
+    /// Returns True if the file has already been closed.
+    fn is_closed(&self) -> PyResult<bool> {
+        self.0.is_closed().into_py()
+    }
+
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __exit__(
+        &mut self,
+        _exc_type: Py<PyAny>,
+        _exc_val: Py<PyAny>,
+        _exc_tb: Py<PyAny>,
+    ) -> PyResult<()> {
+        self.close()
+    }
+
+    /// Write a single RecordBatch to the Parquet file.
+    ///
+    /// Args:
+    ///     batch: The RecordBatch to write.
+    #[pyo3(name = "write_batch")]
+    fn write_batch_py(&self, py: Python<'_>, batch: PyArrowType<RecordBatch>) -> PyResult<()> {
+        py.detach(|| self.0.write_batch(&batch.0).into_py())
+    }
+}
+
+/// Writer interface for a Parquet dataset.
+///
+/// This allows you to write Parquet datasets that are larger than memory.
+///
+/// This writer will buffer rows internally and/or split given RecordBatches to always ensure that
+/// the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
+/// multiple `.write_batch` calls.
+///
+/// Finalizing the writer can lead to the last row group and/or file having less than expected rows,
+/// if you didn't write enough rows to allow for this.
+///
+/// Always make sure to use this writer as a context manager, since omitting a final call to
+/// `.close()` (which the context manager will do automatically) will have a high probability of
+/// broken output.
+///
+/// Examples:
+///     ```python
+///     directory: pathlib.Path
+///     schema: pyarrow.Schema
+///     record_batch: pyarrow.RecordBatch
+///     with ParquetDatasetWriter(directory, schema) as writer:
+///         writer.write_batch(record_batch)
+///     ```
+///
+/// ---
+///
+/// `__init__`: Initialize a new ParquetDatasetWriter.
+///
+/// Args:
+///     directory: Path to directory to write to.
+///     schema: The schema in which the RecordBatches are encoded in.
+///     writer_version: Which parquet version will be written. Currently available are V1_0
+///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
+///         this can have significant benefits on both compression and performance metrics.
+///     target_rows_per_row_group: How many rows each row group ideally shall have.
+///     target_rows_per_file: How many rows each file ideally shall have.
+///     column_compression: Which compression to use for which column. Has precedence over
+///         `compression` if that's also used. If `None` (and `compression` is also `None`), no
+///         compression will be used.
+///     compression: Which compression to use for all columns. Can be overridden for specific
+///         columns with `column_compression`. If `None` (and `column_compression` is also `None`),
+///         no compression will be used.
+///     statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
+///     statistics_truncate_length: Sets the max length of min/max value fields for page or row
+///         group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
+///         `PAGE`).
+///         `None` means that there will be no limit.
+///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
+///         if enabled (when `statistics_enabled` is set to `PAGE`).
+///         `None` means that there will be no limit.
+///     coerce_types: Should the writer coerce types to parquet native types.
+///         - Leaving this option the default `false` will ensure the exact same data
+///           written to parquet using this library will be read.
+///         - Setting this option to `true` will result in parquet files that can be
+///           read by more readers, but potentially lose information in the process, for example by
+///           renaming the internal field names of `List` and `Map` types if necessary to match what
+///           is required by the newest Parquet specification.
+///     filename_index_digits: How many digits every index of the resulting parquet file names
+///         shall have, which is achieved by padding the index with 0s, if required. For example, a
+///         value of "3" will result in these file names: `part-001.parquet`, `parquet-002.parquet`,
+///         ..., `part-010.parquet`, ..., `part-100.parquet` and so on. Can be left on `None` to
+///         either not use any padding at all or left it be automatically inferred by
+///         `num_expected_files`.
+///     num_expected_files: If set, this will result in a suffix in the parquet file names such as
+///         `part-[idx]-of-[num_expected_files].parquet`.
+///         Note that leaving `filename_index_digits` on `None` will result in the index part of
+///         the filenames being padded with as many 0s as required to have the same number of digits
+///         as `num_expected_files`.
+///         For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
+///         in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
+///         `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
+///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
+///         to `None` will disable buffering. Buffering can increase throughput massively on latency
+///         heavy filesystems, such as distributed network-based file systems.
+#[pyclass]
+#[pyo3(name = "ParquetDatasetWriter")]
+pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
+
+#[pymethods]
+impl PyParquetDatasetWriter {
+    #[allow(clippy::too_many_arguments)]
+    #[new]
+    #[pyo3(signature=(
+        directory,
+        schema,
+        *,
+        writer_version = PyWriterVersion::from(DEFAULT_WRITER_VERSION),
+        target_rows_per_row_group = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
+        target_rows_per_file = DEFAULT_NUM_ROWS_PER_FILE,
+        column_compression = None,
+        compression = Some(PyCompression(DEFAULT_COMPRESSION)),
+        statistics_enabled = None,
+        statistics_truncate_length = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
+        column_index_truncate_length = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        coerce_types = None,
+        filename_index_digits = None,
+        num_expected_files = None,
+        file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE),
+    ))]
+    fn try_new(
+        directory: PathBuf,
+        schema: PyArrowType<Schema>,
+        writer_version: PyWriterVersion,
+        target_rows_per_row_group: NonZeroUsize,
+        target_rows_per_file: NonZeroUsize,
+        column_compression: Option<HashMap<PyColumnPath, PyCompression>>,
+        compression: Option<PyCompression>,
+        statistics_enabled: Option<PyEnabledStatistics>,
+        statistics_truncate_length: Option<NonZeroUsize>,
+        column_index_truncate_length: Option<NonZeroUsize>,
+        coerce_types: Option<bool>,
+        filename_index_digits: Option<usize>,
+        num_expected_files: Option<usize>,
+        file_buffer_size: Option<usize>,
+    ) -> PyResult<Self> {
+        Ok(Self(
+            ParquetDatasetWriter::try_new(
+                directory,
+                SchemaRef::new(schema.0),
+                writer_version.into(),
+                target_rows_per_row_group,
+                target_rows_per_file,
+                column_compression.map(|compression| {
+                    compression
+                        .into_iter()
+                        .map(|(key, value)| (key.0, value.0))
+                        .collect()
+                }),
+                compression.map(|item| item.0),
+                statistics_enabled.map(std::convert::Into::into),
+                statistics_truncate_length,
+                column_index_truncate_length,
+                coerce_types,
+                filename_index_digits,
+                num_expected_files,
+                file_buffer_size,
+            )
+            .into_py()?,
+        ))
+    }
+
+    /// Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
+    /// (all others should already be finalized).
+    ///
+    /// The recommended use of this class is as a context manager, which will close the file
+    /// automatically.
+    pub fn close(&mut self) -> PyResult<()> {
+        self.0.close().into_py()
+    }
+
+    /// Returns True if the dataset writer has already been closed.
+    fn is_closed(&self) -> PyResult<bool> {
+        self.0.is_closed().into_py()
+    }
+
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __exit__(
+        &mut self,
+        _exc_type: Py<PyAny>,
+        _exc_val: Py<PyAny>,
+        _exc_tb: Py<PyAny>,
+    ) -> PyResult<()> {
+        self.close()
+    }
+
+    /// Write a single RecordBatch to the Parquet dataset.
+    ///
+    /// Args:
+    ///     batch: The RecordBatch to write.
+    #[pyo3(name = "write_batch")]
+    fn write_batch_py(&self, py: Python<'_>, batch: PyArrowType<RecordBatch>) -> PyResult<()> {
+        py.detach(|| self.0.write_batch(&batch.0).into_py())
+    }
+}

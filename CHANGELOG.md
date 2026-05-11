@@ -1,0 +1,299 @@
+# Changelog
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](http://keepachangelog.com/)
+and this project adheres to [Semantic Versioning](http://semver.org/).
+
+## [0.5.0] - 2026-05-04
+
+### Added
+
+- Object store read support: `from_s3` constructor on `ParquetFile` and `ParquetDataset`, and `S3Config` class for reading Parquet directly from S3-compatible object storage
+
+### Changed
+
+- **Breaking change**: `ParquetDataset.source` and `ParquetFile.source` type changed from `Path` to `str` to support both local paths and remote (S3) key prefixes
+
+## [0.4.4] - 2026-03-23
+
+### Added
+
+- Added `disco.parquet.ray_utils` to provide common distributed parquet processing utilities for data pipelines on Ray. Including: `repartition_dataset`, `rename_sharded_files`, `ray_data_execution_context`.
+
+## [0.4.3] - 2026-02-10
+
+### Added
+
+- Experimental methods `populate_metadata_cache` and `clear_metadata_cache` to `ParquetFile` for reading page indexes
+- Experimental parameter `row_selection_policy` to `read_row_group` and `read_row_batches` of `ParquetFile` for
+  adjusting how row selections should be materialized.
+- Enums `PageIndexPolicy` and `RowSelectionPolicy` for controlling the above-mentioned parameters
+
+### Changed
+
+- Switched `arrow-rs` and `parquet` versions to commit `d738d35` of `jonded94` fork as the bugfix in the previous 
+  version is potentially wrong
+
+## [0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)
+
+### Added
+
+- `ParquetFile.read_row_group` now accepts the `row_selection` parameter
+
+### Changed
+
+- Switched `arrow-rs` and `parquet` versions to commit `b52e04` of `jonded94` fork (https://github.com/jonded94/arrow-rs/commit/b52e04378433306e1179274e282c8c3cddf2f558)
+  to fix an upstream bug around decoding data pages with `row_selection`
+
+## [0.4.1] - 2026-02-05
+
+### Changed
+
+- Raised `arrow-rs` and `parquet` versions to the newest `main` commit, `pyo3` to `0.27.1`
+
+## [0.4.0] - 2025-12-12
+
+### Added
+
+- `RowSelector` and `RowSelection` for selecting to read only specific rows in a parquet file or datasets
+- `row_selection` parameter to `ParquetFile.read_row_batches` and `ParquetDataset.read_row_batches`
+- `head` and `tail` methods on `ParquetFile` for generating `RowSelector` that select the first or last N rows
+- `ParquetFile.read_row_group` has a new parameter `table_batch_size` which can be set to an integer to let the
+  return type of that function be `pyarrow.Table` instead of `pyarrow.RecordBatch`. This solves a critical issue with
+  parquet files that have row groups that are so large that they can't be expressed as a singular `RecordBatch`.
+  The `pyarrow.Table` object solves this by internally expressing the column arrays as `pyarrow.ChunkedArray`, which are
+  just split up representations of the entire column.
+- A `concat` function at `disco.parquet.utils` for concatenating arbitrary `ParquetFile` or `ParquetDataset` into a
+  parquet file or parquet dataset output
+- `WriterVersion` enum for specifying the parquet writer version to use
+- Parameter `writer_version` to `ParquetFileWriter`, `ParquetDatasetWriter`, `repartition_dataset` and `utils.concat`
+- `file_buffer_size` parameter to `Parquet[File/Dataset]` and `Parquet[File/Dataset]Writer` for enabling & configuring
+  IO buffering
+
+### Fixed
+
+- `ParquetDataset.[metadata/approx_num_rows/column_statistics]` now does not crash on datasets with less than 10 files
+- `ParquetFile.read_row_group` now actually checks whether the full row group was read into a singular `RecordBatch`
+  instead of silently potentially omitting output
+
+### Changed
+
+- Write parquet files with `WriterVersion::V2` by default (V1 was the default before, while most tools such as `pyarrow`
+  also write parquet files with V2 per default as this has both compression and performance benefits)
+- Re-enabled Rust tests again
+- Enforce a lot of stricter linting rules and apply them to all packages in the workspace
+- `repartition_dataset` now logs a message on start and end of the repartitioning, as well as status messages during
+  repartitioning.
+- `repartition_dataset` now no longer artificially hardcodes the record batch size it uses for reading to 1024, but sets
+  it to `target_rows_per_row_group` by default or is configurable through `batch_size`
+- `repartition_dataset` now releases the GIL during the reading & writing operation of each batch
+- All functions across `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter` now release GIL
+  in operations that might take a long time
+- All file IOs are by default buffered with a 1 MiB buffer
+
+## [0.3.2] - 2025-09-26
+
+### Fixed
+
+- Correctly export `cast_arrow` and `cast_record_batch`
+
+## [0.3.1] - 2025-09-26
+
+### Added
+
+- Methods `cast_record_batch` & `cast_arrow` that expose the type coercion methods introduced in 0.3.0
+- Python Protocols `ArrowSchemaExportable`, `ArrowArrayExportable` and `ArrowStreamExportable` for checking whether a
+  Python object implements the required PyCapsule interface methods (https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)
+- Wrapper classes `PyCapsuleArrowSchemaAdapter`, `PyCapsuleArrowArrayAdapter` and `PyCapsuleArrowStreamAdapter` for
+  testing whether a certain object behaves correctly with objects solely exposing the PyCapsuleInterface and nothing
+  else
+
+### Changed
+
+- Parameter `schema` now correctly type hinted with `ArrowSchemaExportable` as an additional allowed input type in
+  - `ParquetFile.read_row_batches`
+  - `ParquetFile.read_row_group`
+  - `ParquetDataset.read_row_batches`
+  - `repartition_dataset`
+  - `ParquetFileWriter.__init__`
+  - `ParquetDatasetWriter.__init__`
+- Parameter `batch` now correctly type hinted with `ArrowArrayExportable` as an additional allowed input type in
+  - `ParquetFileWriter.write_batch`
+  - `ParquetDatasetWriter.write_batch`
+- All the above-mentioned methods are tested whether they work both normally and with the `PyCapsule[...]Adapter`s
+
+## [0.3.0] - 2025-09-16
+
+### Added
+- `schema` parameter is added to perform best-effort data coercion on read/write via:
+    - `repartition_dataset`
+    - `ParquetDataset.read_row_batches`
+    - `ParquetFile.read_row_batches`
+    - `ParquetFile.read_row_group`
+- New `additional_schemas` property on `ParquetMetadata`
+
+### Changed
+- Major refactor of monolithic crate into 3 more granular crates in one workspace:
+    - `disco-parquet-core`: Core functionality for performing IO and metadata inspection
+    - `disco-parquet-compute`: Auxiliary functionality for statistics
+    - `disco-parquet-pyo3`: Python bindings layer
+
+## [0.2.3] - 2025-08-06
+
+### Fixed
+
+- `gather_parquet_file_info` of `ParquetDataset` no longer skips files that are empty, but returns a `ParquetFileInfo`
+  object with `num_row_groups` == 0
+
+## [0.2.2] - 2025-07-04
+
+### Added
+
+- `ParquetDataset.exclude_files` property:
+  - Accepts a sequence of relative and/or absolute paths inside the dataset which shall be excluded from all
+    computations on the dataset
+
+### Changed
+
+- Begin using `fs_err` crate for filesystem operations, resulting in more descriptive error messages which should
+  always contain the absolute paths of files for which operations failed
+
+### Fixed
+
+- Enable truncation of page-level statistic headers, which previously could not be truncated, causing PyArrow to
+  be unable to read some files written through `disco-parquet`.
+
+## [0.2.1] - 2025-06-03
+
+### Added
+
+- Expose new `coerce_types`, `statistics_enabled`, `statistics_truncate_length` and `column_index_truncate_length`
+  parameters for all classes and functions writing parquet output
+  - Current issues:
+    - `statistics_truncate_length` and/or `column_index_truncate_length` appear to still be bugged somehow though
+      (https://github.com/apache/arrow-rs/issues/7489#issuecomment-2877156966)
+    - `coerce_type` seems to not solve an issue with slightly different list array schemata between `pyarrow` and
+      `disco-parquet`
+- New `DEFAULT_STATISTICS_TRUNCATE_LENGTH` and `DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH` constants
+- New `EnabledStatistics` Enum-esque class
+
+### Changed
+
+- `ParquetDataset` now also reads datasets which consist of symlinks
+
+## [0.2.0] - 2025-04-28
+
+### Changed
+- **Breaking** - Begin building Python 3.12 wheels instead of 3.10
+- `Parquet[File/Dataset]Writer` implement `Send` now, making it possible to use them in a multi-threaded context
+    as long as they are not directly passed between threads.
+        - Note that they still perform writes in a blocking fashion, therefore this is not providing any
+          direct performance gain but simply unblocking usage in a threaded context.
+
+## [0.1.12] - 2025-04-10
+
+### Fixed
+
+- `Parquet[File/Dataset]Writer` now also write user-defined key-value file metadata into the Parquet metadata, not only
+  implicitly as part of the Arrow schema
+- Declared `pyarrow` version `19.0.0` as explicitly incompatible with `disco-parquet` since files written with
+  `Parquet[File/Dataset]Writer` can't be read with `pyarrow.ParquetFile` in this `pyarrow` version
+- Let `cargo clippy` warnings also fail the CI job instead of just emitting a silent warning in stderr
+
+## [0.1.11] - 2025-04-04
+
+### Added
+
+- `ParquetFileWriter` and `ParquetDatasetWriter` for writing parquet files and datasets
+  - They can write larger than memory files and only keep buffers of as little data as possible
+- `ParquetDataset.metadata()` method which mirrors `ParquetFile.metadata()`
+  - This will look at all files in the dataset per default to retrieve the total row count, although for performance
+    reasons this can be limited to a subset of the files, whose results will be extrapolated
+- Parameters `compression` and `column_compression` on everything which writes data to set which compression algorithm
+  shall be used
+- `DEFAULT_NUM_ROWS_PER_ROW_GROUP`, `DEFAULT_NUM_ROWS_PER_FILE` and `DEFAULT_COMPRESSION` constants 
+- `Compression` and `ColumnPath` classes
+- CI jobs for building Backstage & API documentation (using `pdoc`)
+
+### Changed
+
+- Update `arrow-rs` to the current git dev version (move to 55.0.0 as soon as that releases) to enable updating PyO3 to 
+  0.24
+- Update `PyO3` to 0.24.1
+- Extensively documented all classes, attributes and methods which are exposed to Python
+- Expose compression algorith in `RowGroupMetadata`
+
+### Fixed
+
+- `repartition_dataset()` does no longer crash on an empty dataset
+- `ParquetDataset.read_row_batches()` does no longer prematurely exit if one of the parquet files happens to be empty
+
+## [0.1.10] - 2025-03-24
+
+### Added
+
+- The `repartition_dataset` function was added: for now, this is single-threaded 
+
+### Changed
+
+- Sort parquet dataset files in `ParquetDataset.traverse()` alphanumerically instead of lexicographically
+- Various test improvements
+
+### Fixed
+
+- Fix 1-indexing padding bug on dataset with exactly 10\*\*N files
+- Consume parquet files in `ParquetDataset` the right way round (front-to-back)
+
+## [0.1.9] - 2025-03-07
+
+### Added
+
+- The `column_statistics` function was also added to `ParquetFile`
+
+### Changed
+
+- The `column_statistics` call now has a `num_rows` parameter instead of `num_row_batches` and `num_rows_per_row_batch`
+- Extensive internal code cleanup, moved `ParquetFile` and `ParquetDataset` implementations into their own dedicated 
+  files
+
+## [0.1.8] - 2025-03-04
+
+### Added
+
+- A bunch more documentation to commonly used functions of `ParquetFile` and `ParquetDataset`
+- A `column_names` parameter to every RowGroup reader which can be used to limit the columns to read
+  - Done with a new `get_column_filter_projection` function copied over from `rust-pqrs`
+    (let's merge these two codebases ASAP)
+- A `approx_num_rows` function to `ParquetDataset` for approximating the total number of rows of a dataset by looking
+  at a subset of its file footers
+- A `column_statistics` function to `ParquetDataset` for computing statistics (with `utils::statistics`) for a given set
+  of columns
+- A `num_files` property to `ParquetDataset` to determine the number of files that the dataset consists of
+- Add CI job for executing Rust unittests with `cargo test`
+- A new `TakeOptIterator` trait in new `utils::itertools` module which enables every `Iterator` to have a `take_opt` 
+  method which can be used to either not do anything or to limit the amount of items retrieved from an iterator
+- `utf8_length` and `length_flattened` methods in a new `utils::compute` module
+- `utils::statistics` for column specific statistics such as `num_rows`, `num_lines`, `num_bytes`, `num_chars` for 
+  list-type arrays
+
+### Changed
+
+- Sped up builds even more by implement platform specific caches (instead of caching all build artifacts of all 
+  platforms in one key)
+- Use new modern `k8s-arm` ARM CI runners instead of `macos-arm-container`
+- Overhauled test data generation, now an arbitrary amount of columns with arbitrary types can be requested
+
+## [0.1.7] - 2025-02-06
+
+### Added
+
+- A proper `__version__` module constant + tests that validate that `Cargo.toml` is up to date with the `__version__` 
+  constant
+
+### Changed
+
+- Instead of Python version specific wheels, `disco-parquet` is now built in stable ABI mode,
+  which should allow consuming this package from every Python version >= 3.10
+- Build improvements
+  - Implemented caching of the `CARGO_HOME` and `CARGO_TARGET_DIR`
+  - macOS wheels are now built with a new custom macOS VM image that has most tools already installed

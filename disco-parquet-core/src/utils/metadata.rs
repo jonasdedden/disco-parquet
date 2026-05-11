@@ -1,0 +1,144 @@
+use backon::Retryable;
+use bytes::Bytes;
+use core::ops::Range;
+use fs_err::File;
+use fs_err::tokio::File as AsyncFile;
+use futures::{FutureExt, future::BoxFuture};
+use object_store::ObjectStore;
+use object_store::path::Path as ObjectStorePath;
+use parquet::arrow::async_reader::ParquetObjectReader;
+use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, MetadataFetch};
+use parquet::errors::ParquetError;
+use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
+use std::collections::HashSet;
+use std::io::SeekFrom;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::Semaphore;
+
+use crate::errors::DiscoParquetError;
+use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder};
+
+struct AsyncFileMetadata {
+    file: AsyncFile,
+}
+
+impl MetadataFetch for AsyncFileMetadata {
+    fn fetch(&mut self, range: Range<u64>) -> BoxFuture<'_, Result<Bytes, ParquetError>> {
+        async move {
+            let mut buf = vec![0; (range.end - range.start) as usize];
+            self.file.seek(SeekFrom::Start(range.start)).await?;
+            self.file.read_exact(&mut buf).await?;
+            Ok(Bytes::from(buf))
+        }
+        .boxed()
+    }
+}
+
+pub async fn get_metadata_for_path_async(
+    store: Arc<dyn ObjectStore>,
+    path: &str,
+    semaphore: Option<Arc<Semaphore>>,
+) -> Result<ParquetMetaData, DiscoParquetError> {
+    let _permit = if let Some(sem) = semaphore {
+        Some(sem.acquire_owned().await.unwrap())
+    } else {
+        None
+    };
+    let object_path = ObjectStorePath::from(path);
+    let try_fetch = || async {
+        let mut reader = ParquetObjectReader::new(Arc::clone(&store), object_path.clone());
+        let arc_meta = reader
+            .get_metadata(None)
+            .await
+            .map_err(DiscoParquetError::from)?;
+        Ok::<_, DiscoParquetError>(Arc::unwrap_or_clone(arc_meta))
+    };
+    try_fetch
+        .retry(retry_builder())
+        .when(|e: &DiscoParquetError| match e {
+            DiscoParquetError::ObjectStoreError(store_err) => !matches!(
+                store_err,
+                object_store::Error::NotFound { .. } | object_store::Error::PermissionDenied { .. }
+            ),
+            _ => false,
+        })
+        .await
+}
+
+async fn try_get_metadata_for_file_async(
+    path: &PathBuf,
+) -> Result<ParquetMetaData, DiscoParquetError> {
+    let file = AsyncFile::open(path).await?;
+    let file_size = file.metadata().await?.len();
+    let metadata_reader = ParquetMetaDataReader::new();
+    Ok(metadata_reader
+        .load_and_finish(AsyncFileMetadata { file }, file_size)
+        .await?)
+}
+
+/// Asynchronously read Parquet metadata for a local file path, retrying on transient IO errors.
+pub async fn get_metadata_for_file_async(
+    path: PathBuf,
+    semaphore: Arc<Semaphore>,
+) -> Result<(PathBuf, ParquetMetaData), DiscoParquetError> {
+    let permit = semaphore.acquire_owned().await.unwrap();
+    let try_fetch = || async { try_get_metadata_for_file_async(&path).await };
+    let metadata = try_fetch
+        .retry(retry_builder())
+        .when(|e: &DiscoParquetError| match e {
+            DiscoParquetError::IOError(io_err) => !NON_RETRYABLE_IO_ERRORS.contains(&io_err.kind()),
+            _ => false,
+        })
+        .await?;
+    drop(permit);
+    Ok((path, metadata))
+}
+
+/// Synchronously read the Parquet metadata footer for a local file.
+///
+/// Used by `ParquetDataset` (sidecar path) and tests.
+pub fn get_metadata_for_file(path: PathBuf) -> Result<ParquetMetaData, DiscoParquetError> {
+    let open_file = File::open(&path)?.into_file();
+    let mut reader = ParquetMetaDataReader::new();
+    reader.try_parse(&open_file)?;
+    reader
+        .finish()
+        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(path))
+}
+
+pub fn derive_file_path_from_rowgroup_meta(
+    row_group_metadata: &RowGroupMetaData,
+) -> Result<PathBuf, DiscoParquetError> {
+    /*
+    File path for each row group is stored at ColumnChunkMetaData.file_path.
+    Check that each ColumnChunkMetaData object inside the RowGroupMetaData
+    points to the same file for the row group. If one single file path is found,
+    return it. Else, fail, because it is not clear how to resolve inconsistencies.
+    */
+    let mut file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
+        .columns()
+        .iter()
+        .filter_map(|column| column.file_path())
+        .collect::<HashSet<&str>>()
+        .into_iter()
+        .collect();
+
+    if file_paths_in_rowgroup.len() != 1 {
+        return Err(DiscoParquetError::InvalidMetadata(format!(
+            "Found row group over {:?} files from metadata",
+            file_paths_in_rowgroup.len()
+        )));
+    }
+
+    let file_path = match file_paths_in_rowgroup.drain().next() {
+        Some(path) => path,
+        None => {
+            return Err(DiscoParquetError::InvalidMetadata(
+                "Found row group over no files from metadata".to_owned(),
+            ));
+        }
+    };
+    Ok(file_path.into())
+}

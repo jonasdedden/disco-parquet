@@ -1,0 +1,135 @@
+set dotenv-load
+
+tmpdir := "/tmp" / "tmp." + choose('20', HEX)  # workaround to not create a tmpdir everytime this script is being run
+
+@_default:
+    just --list
+
+# Run command.
+[group('misc')]
+run +cmd:
+    uv run --frozen {{cmd}}
+
+# Run command (using single dependency group).
+[group('misc')]
+run_grp group +cmd:
+    uv run --frozen --no-build --only-group {{group}} {{cmd}}
+
+# Sync venv.
+[group('misc')]
+sync *args:
+    uv sync --frozen --no-install-project --inexact {{args}}
+
+# Run python interpreter
+[group('misc')]
+@python:
+    uv run --no-project python
+
+# Updates uv lock file.
+[group('misc')]
+lock:
+    uv lock
+
+# Update venv.
+[group('misc')]
+@update: lock sync
+
+# Builds wheel in 'out_dir'.
+[group('building')]
+@wheel out_dir="dist":
+    mkdir -p {{tmpdir}}
+    just run_grp build -- uv build --wheel --no-build-isolation --out-dir {{tmpdir}}
+    just run_grp build -- repairwheel -o {{out_dir}} {{tmpdir}}/disco_parquet*.whl
+    rm -r {{tmpdir}}
+
+# Builds source distribution in 'out_dir'.
+[group('building')]
+@sdist out_dir="dist":
+    uv build --sdist --out-dir {{out_dir}}
+
+# Builds package in debug mode after ensuring build dependencies are present.
+[group('misc')]
+@develop:
+    just run_grp build -- maturin develop --uv
+
+# Builds package in release mode after ensuring build dependencies are present.
+[group('misc')]
+@develop-release:
+    just run_grp build -- maturin develop --uv -r
+
+# Builds and locally serves the API reference documentation.
+[group('docs')]
+@pdoc: base-install
+    just run_grp lint -- pdoc -t docs/themes/rust -d google disco.parquet._lib
+
+# Installs dependencies, but no dev dependencies. Will skip building the package.
+[group('misc')]
+@base-install:
+    just sync --no-dev
+
+# Installs dependencies. Will build in debug mode.
+[group('misc')]
+@install: && develop
+    just sync
+
+# Installs dependencies. Will build in release mode.
+[group('misc')]
+@install-release: && develop-release
+    just sync
+
+# Run all linting steps. Try to fix errors.
+[group('linting')]
+@lint:
+    echo mypy
+    just --justfile {{justfile()}} mypy
+    echo ruff
+    just --justfile {{justfile()}} ruff
+    echo ruff formatting
+    just --justfile {{justfile()}} ruff-format
+
+# Run all linting steps.
+[group('linting')]
+@lint-check:
+    echo mypy
+    just --justfile {{justfile()}} mypy
+    echo ruff check
+    just --justfile {{justfile()}} ruff-check
+    echo ruff formatting check
+    just --justfile {{justfile()}} ruff-format-check
+
+# Checks the Python package for type errors.
+[group('linting - Python')]
+@mypy: base-install
+    just run_grp lint -- mypy python tests
+
+# Lints the Python package, tries to fix errors.
+[group('linting - Python')]
+@ruff: base-install
+    just run_grp lint -- ruff check python tests --fix
+
+# Lints the Python package.
+[group('linting - Python')]
+@ruff-check: base-install
+    just run_grp lint -- ruff check python tests --no-fix
+
+# Formats the Python package.
+[group('linting - Python')]
+@ruff-format: base-install
+    just run_grp lint -- ruff format python tests
+
+# Checks the Python package for formatting errors.
+[group('linting - Python')]
+@ruff-format-check: base-install
+    just run_grp lint -- ruff format python tests --check
+
+# Runs specified tests. Defaults to all.
+[group('testing')]
+@test *args="": base-install develop
+    just run_grp test -- pytest {{args}}
+
+# Run specified tests on given wheel (CI mode). Defaults to all.
+[group('testing')]
+@test-wheel python_version wheel *args="":
+    uv venv --python {{python_version}}
+    uv pip install {{wheel}}
+    just run_grp test -- pytest {{args}}

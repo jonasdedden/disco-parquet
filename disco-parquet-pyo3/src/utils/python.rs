@@ -1,0 +1,392 @@
+use arrow::array::RecordBatch;
+use arrow::pyarrow::{PyArrowType, Table};
+use disco_parquet_core::parquet::constants::DEFAULT_WRITER_VERSION;
+use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
+use log::warn;
+use parquet::arrow::arrow_reader::RowSelectionPolicy;
+use parquet::basic::{BrotliLevel, Compression, GzipLevel, ZstdLevel};
+use parquet::errors::ParquetError;
+use parquet::file::metadata::PageIndexPolicy;
+use parquet::file::properties::{EnabledStatistics, WriterVersion};
+use parquet::schema::types::ColumnPath;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::PyAnyMethods;
+use pyo3::types::PyType;
+use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyResult, pyclass};
+use pyo3::{Python, pymethods};
+use std::str::FromStr;
+
+/// Allowed compression schemes for Parquet.
+///
+/// Possible compression schemes are:
+/// - uncompressed
+/// - snappy
+/// - gzip*
+/// - lzo
+/// - brotli*
+/// - lz4
+/// - zstd*
+///
+/// Note that there are compression schemes with need an additional "compression level". Those are
+/// denoted with an asterix (gzip, brotli and zstd).
+///
+/// Possible compression level values are (including the interval end; default value in
+/// parentheses):
+/// - gzip: 0..10 (6)
+/// - brotli: 0..11 (1)
+/// - zstd: 1..22 (1)
+#[pyclass]
+#[pyo3(name = "Compression")]
+pub struct PyCompression(pub Compression);
+
+// LZ4 is deprecated in the parquet standard in favour of LZ4_RAW.
+// To make this clearer, the Python interface exposes "lz4" under the name "lz4_raw" and "lz4_raw"
+// under the name "lz4". This is consistent with the PyArrow interface for compression, which even
+// disallows using LZ4 entirely, and maps the name "LZ4" internally to the LZ4_RAW codec with no
+// way to use the deprecated LZ4.
+const PY_TO_RUST_CODECS: [(&str, Compression); 2] = [
+    ("lz4_legacy", Compression::LZ4),
+    ("lz4", Compression::LZ4_RAW),
+];
+
+#[pymethods]
+impl PyCompression {
+    #[new]
+    #[pyo3(signature=(
+        compression=None,
+        compression_level=None,
+    ))]
+    fn try_new(compression: Option<&str>, compression_level: Option<usize>) -> PyResult<Self> {
+        let compression_str = match compression {
+            Some(compression) => match compression_level {
+                Some(level) => format!("{compression}({level})"),
+                None => compression.to_owned(),
+            },
+            None => "uncompressed".to_owned(),
+        };
+        compression_str
+            .as_str()
+            .try_into()
+            .map_err(|err: ParquetError| PyValueError::new_err(err.to_string()))
+    }
+
+    /// Instantiate a Compression object from a string with or without compression level included.
+    /// If the compression level is omitted for an algorithm that requires a compression level, the
+    /// default level for that codec will be used.
+    ///
+    /// Args:
+    ///     compression_str: String representing a compression codec and optional compression level
+    ///
+    /// Examples:
+    ///     ```python
+    ///     >>> Compression.from_string("gzip(2)")
+    ///     Compression(gzip(2))
+    ///     >>> Compression.from_string("gzip")
+    ///     WARNING:No compression level supplied for 'gzip': choosing default level GzipLevel(6)
+    ///     Compression(gzip(6))
+    ///     >>> Compression.from_string("snappy")
+    ///     Compression(snappy)
+    ///     ```
+    #[classmethod]
+    fn from_string(_: &Bound<'_, PyType>, compression_str: &str) -> PyResult<Self> {
+        compression_str
+            .try_into()
+            .map_err(|err: ParquetError| PyValueError::new_err(err.to_string()))
+    }
+
+    pub fn __str__(&self) -> String {
+        format!(
+            "{}{}",
+            self.codec_to_string(),
+            self.compression_level()
+                .map_or("".to_owned(), |level| format!("({level})"))
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        let compression_str = self.__str__();
+        format!("Compression({compression_str})")
+    }
+
+    #[getter]
+    pub fn compression(&self) -> String {
+        self.codec_to_string()
+    }
+
+    #[getter]
+    pub fn compression_level(&self) -> Option<u32> {
+        self.level()
+    }
+}
+
+impl PyCompression {
+    fn codec_to_string(&self) -> String {
+        let wrapped = self.0;
+        match PY_TO_RUST_CODECS
+            .iter()
+            .find(|(_, rust_enum)| *rust_enum == wrapped)
+            .map(|(py_name, _)| py_name)
+        {
+            Some(remapped_codec) => remapped_codec.to_string(),
+            None => wrapped
+                .to_string()
+                .split('(')
+                .next()
+                .unwrap()
+                .to_lowercase(),
+        }
+    }
+
+    fn level(&self) -> Option<u32> {
+        match self.0 {
+            Compression::ZSTD(level) => Some(level.compression_level() as u32),
+            Compression::GZIP(level) => Some(level.compression_level()),
+            Compression::BROTLI(level) => Some(level.compression_level()),
+            _ => None,
+        }
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyCompression {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(compression) = obj.cast::<Self>() {
+            Ok(Self(compression.borrow().0))
+        } else if let Ok(compression_string) = obj.extract::<&str>() {
+            Ok(compression_string
+                .try_into()
+                .map_err(|err: ParquetError| PyValueError::new_err(err.to_string()))?)
+        } else {
+            Err(PyTypeError::new_err(
+                "Expected string or `Compression` object.",
+            ))
+        }
+    }
+}
+
+impl TryInto<PyCompression> for &str {
+    type Error = ParquetError;
+    fn try_into(self) -> Result<PyCompression, Self::Error> {
+        if let Some(remapped_codec) = PY_TO_RUST_CODECS
+            .iter()
+            .find(|(py_name, _)| *py_name == self)
+            .map(|(_, rust_codec)| rust_codec)
+        {
+            return Ok(PyCompression(*remapped_codec));
+        }
+        match self {
+            "GZIP" | "gzip" => {
+                warn!(
+                    "No compression level supplied for 'gzip': choosing default level {:?}",
+                    GzipLevel::default()
+                );
+                Ok(PyCompression(Compression::GZIP(GzipLevel::default())))
+            }
+            "BROTLI" | "brotli" => {
+                warn!(
+                    "No compression level supplied for 'brotli': choosing default level {:?}",
+                    BrotliLevel::default()
+                );
+                Ok(PyCompression(Compression::BROTLI(BrotliLevel::default())))
+            }
+            "ZSTD" | "zstd" => {
+                warn!(
+                    "No compression level supplied for 'zstd': choosing default level {:?}",
+                    ZstdLevel::default()
+                );
+                Ok(PyCompression(Compression::ZSTD(ZstdLevel::default())))
+            }
+            _ => Ok(PyCompression(Compression::from_str(self)?)),
+        }
+    }
+}
+
+#[pyclass]
+#[pyo3(name = "ColumnPath")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct PyColumnPath(pub ColumnPath);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyColumnPath {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(path) = obj.extract::<String>() {
+            Ok(Self(path.into()))
+        } else if let Ok(path) = obj.extract::<Vec<String>>() {
+            Ok(Self(path.into()))
+        } else {
+            Err(PyTypeError::new_err(
+                "Expected string or list of string input for column path.",
+            ))
+        }
+    }
+}
+
+#[pymethods]
+impl PyColumnPath {
+    #[new]
+    fn try_new(path: &Bound<'_, PyAny>) -> PyResult<Self> {
+        path.extract::<Self>()
+    }
+
+    pub fn __str__(&self) -> String {
+        self.0.string()
+    }
+
+    fn __repr__(&self) -> String {
+        let path_str = self
+            .0
+            .parts()
+            .iter()
+            .map(|part| format!("'{part}'"))
+            .collect::<Vec<String>>()
+            .join(",");
+        format!("ColumnPath([{path_str}])")
+    }
+}
+
+/// Enum for setting which statistics (max/min/...) shall be computed for predicate pushdown
+///
+/// Variants:
+/// - NONE: Compute no statistics.
+/// - CHUNK: Compute column chunk-level statistics but not page-level.
+///         Setting this option will store one set of statistics for each relevant
+///         column for each row group. The more row groups written, the more
+///         statistics will be stored.
+/// - PAGE: Compute page-level and column chunk-level statistics.
+///         Setting this option will store one set of statistics for each relevant
+///         column for each page and row group. The more row groups and the more
+///         pages written, the more statistics will be stored.
+#[pyclass(rename_all = "UPPERCASE", from_py_object)]
+#[pyo3(name = "EnabledStatistics")]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum PyEnabledStatistics {
+    None,
+    Chunk,
+    Page,
+}
+
+impl From<PyEnabledStatistics> for EnabledStatistics {
+    fn from(val: PyEnabledStatistics) -> Self {
+        match val {
+            PyEnabledStatistics::None => Self::None,
+            PyEnabledStatistics::Chunk => Self::Chunk,
+            PyEnabledStatistics::Page => Self::Page,
+        }
+    }
+}
+
+#[derive(FromPyObject)]
+pub enum PyUseMetadataFileParam {
+    PathLike(String),
+    Bool(bool),
+}
+
+impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
+    fn from(val: PyUseMetadataFileParam) -> Self {
+        match val {
+            PyUseMetadataFileParam::PathLike(path) => Self::PathLike(path),
+            PyUseMetadataFileParam::Bool(b) => Self::Bool(b),
+        }
+    }
+}
+
+pub enum PyRowGroupReadResult {
+    Single(PyArrowType<RecordBatch>),
+    Chunks(PyArrowType<Table>),
+}
+
+impl<'py> IntoPyObject<'py> for PyRowGroupReadResult {
+    type Target = PyAny;
+
+    type Output = Bound<'py, Self::Target>;
+
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, PyErr> {
+        match self {
+            Self::Single(batch) => batch.into_pyobject(py),
+            Self::Chunks(chunks) => chunks.into_pyobject(py),
+        }
+    }
+}
+
+#[pyclass(name = "WriterVersion", rename_all = "UPPERCASE", from_py_object)]
+#[derive(Clone)]
+pub enum PyWriterVersion {
+    /// Parquet format version 1.0
+    V1_0,
+    /// Parquet format version 2.0
+    V2_0,
+}
+
+#[pymethods]
+impl PyWriterVersion {
+    #[staticmethod]
+    fn default() -> Self {
+        DEFAULT_WRITER_VERSION.into()
+    }
+}
+
+impl From<PyWriterVersion> for WriterVersion {
+    fn from(value: PyWriterVersion) -> Self {
+        match value {
+            PyWriterVersion::V1_0 => Self::PARQUET_1_0,
+            PyWriterVersion::V2_0 => Self::PARQUET_2_0,
+        }
+    }
+}
+
+impl From<WriterVersion> for PyWriterVersion {
+    fn from(value: WriterVersion) -> Self {
+        match value {
+            WriterVersion::PARQUET_1_0 => Self::V1_0,
+            WriterVersion::PARQUET_2_0 => Self::V2_0,
+        }
+    }
+}
+
+/// Describes the policy for reading page indexes
+#[pyclass(name = "PageIndexPolicy", rename_all = "UPPERCASE", from_py_object)]
+#[derive(Clone)]
+pub enum PyPageIndexPolicy {
+    /// Do not read the page index.
+    Skip,
+    /// Read the page index if it exists, otherwise do not error.
+    Optional,
+    /// Require the page index to exist, and error if it does not.
+    Required,
+}
+
+impl From<PyPageIndexPolicy> for PageIndexPolicy {
+    fn from(value: PyPageIndexPolicy) -> Self {
+        match value {
+            PyPageIndexPolicy::Skip => Self::Skip,
+            PyPageIndexPolicy::Optional => Self::Optional,
+            PyPageIndexPolicy::Required => Self::Required,
+        }
+    }
+}
+
+/// Policy for picking a strategy to materialise [`RowSelection`] during execution.
+///
+/// Note that this is a user-provided preference, and the actual strategy used
+/// may differ based on safety considerations (e.g. page skipping).
+#[pyclass(name = "RowSelectionPolicy", rename_all = "UPPERCASE", from_py_object)]
+#[derive(Clone)]
+pub enum PyRowSelectionPolicy {
+    /// Use a queue of [`RowSelector`] values
+    Selectors,
+    /// Use a boolean mask to materialise the selection
+    Mask,
+}
+
+impl From<PyRowSelectionPolicy> for RowSelectionPolicy {
+    fn from(value: PyRowSelectionPolicy) -> Self {
+        match value {
+            PyRowSelectionPolicy::Selectors => Self::Selectors,
+            PyRowSelectionPolicy::Mask => Self::Mask,
+        }
+    }
+}

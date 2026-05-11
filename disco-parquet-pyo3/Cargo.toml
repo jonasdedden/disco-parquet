@@ -1,0 +1,33 @@
+[package]
+name = "disco-parquet-pyo3"
+description = "Python binding layer for disco-parquet."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+disco-parquet-core = { path = "../disco-parquet-core" }
+disco-parquet-compute = { path = "../disco-parquet-compute" }
+object_store = { workspace = true }
+
+arrow = { workspace = true, features = ["pyarrow"] }
+parquet = { workspace = true }
+log = { workspace = true }
+pyo3 = { version = "0.28.2", features = ["abi3-py312"] }
+# pyo3-file 0.28 support is pending release, using PR #35 in the meantime
+# https://github.com/omerbenamram/pyo3-file/pull/35
+pyo3-file = { git = "https://github.com/omerbenamram/pyo3-file.git", rev = "f724ceaa7e06e7d227bf40b1d60adbb842963a44" }
+pyo3-log = "0.13.3"
+fs-err = { workspace = true }
+either = { workspace = true }
+
+[lints]
+workspace = true
+
+[features]
+extension-module = ["pyo3/extension-module"]
+default = ["extension-module"]

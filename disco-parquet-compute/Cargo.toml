@@ -1,0 +1,14 @@
+[package]
+name = "disco-parquet-compute"
+description = "Compute & statistics tooling for parquet files."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+
+[dependencies]
+disco-parquet-core = { path = "../disco-parquet-core" }
+arrow = { workspace = true }
+
+[lints]
+workspace = true
+

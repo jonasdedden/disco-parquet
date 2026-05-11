@@ -1,0 +1,65 @@
+[workspace]
+members = [
+    "disco-parquet-core",
+    "disco-parquet-pyo3",
+    "disco-parquet-compute",
+]
+resolver = "3"
+
+[workspace.dependencies]
+# Upstream release version
+arrow = { version = "58.0.0", features = [] }
+parquet = { version = "58.0.0", features = ["async", "object_store"] }
+# Upstream git version
+# arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = [] }
+# parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = ["async", "object_store"] }
+fs-err = { version = "3.1.2", features = ["tokio"] }
+log = { version = "0.4.29" }
+either = { version = "1.15.0" }
+object_store = { version = "0.13.1", features = ["aws"] }
+
+[workspace.package]
+version = "0.1.0"  # dummy version, will be dynamically set through dynamic versioning
+authors = ["Johanna Görgen <johanna.goergen@gmail.com>", "Jonas Dedden <university@jonas-dedden.de>"]
+description = "Rust tooling to interact with parquet files."
+edition = "2024"
+rust-version = "1.89"
+
+[workspace.lints.rust]
+warnings = "deny"
+
+[workspace.lints.clippy]
+# From: https://rust-lang.github.io/rust-clippy/master/index.html
+
+# Make clones as explicit as possible and forbid unnecessary ones
+assigning_clones = "deny"
+clone_on_ref_ptr = "deny"
+cloned_instead_of_copied = "deny"
+copy_iterator = "deny"
+expl_impl_clone_on_copy = "deny"
+implicit_clone = "deny"
+redundant_clone = "deny"
+# redundant_iter_cloned = "deny"  # Will be added in 1.90
+trivially_copy_pass_by_ref = "deny"
+waker_clone_wake = "deny"
+# Use atomics instead of mutexes where possible
+mutex_atomic = "deny"
+mutex_integer = "deny"
+# Forbid needless, unnecessary or redundant operations
+needless_collect = "deny"
+needless_for_each = "deny"
+needless_pass_by_value = "deny"
+needless_pass_by_ref_mut = "deny"
+unnecessary_wraps = "deny"
+unnecessary_semicolon = "deny"
+redundant_pattern_matching = "deny"
+redundant_closure_for_method_calls = "deny"
+# Generic style checks
+explicit_into_iter_loop = "deny"
+from_iter_instead_of_collect = "deny"
+ignored_unit_patterns = "deny"
+match_bool = "deny"
+ref_option = "deny"
+single_match_else = "deny"
+str_to_string = "deny"
+use_self = "deny"
