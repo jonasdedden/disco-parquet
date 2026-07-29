@@ -1,4 +1,4 @@
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::StreamExt;
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, ObjectStore};
 use parquet::file::metadata::ParquetMetaData as RustParquetMetadata;
@@ -7,6 +7,7 @@ use std::path::StripPrefixError;
 use std::time::SystemTime;
 use std::{ffi::OsStr, path::PathBuf, sync::Arc};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use walkdir::WalkDir;
 
 use crate::errors::DiscoParquetError;
@@ -330,22 +331,23 @@ impl ParquetDataset {
                     Some(n) => all_files[..n.min(all_files.len())].to_vec(),
                     None => all_files.clone(),
                 };
-                let mut tasks: FuturesUnordered<_> = files_used_for_approximation
-                    .iter()
-                    .map(|file| {
-                        tokio::spawn(get_metadata_for_file_async(
-                            file.clone(),
-                            Arc::clone(&semaphore),
-                        ))
-                    })
-                    .collect();
+                // A `JoinSet` rather than `FuturesUnordered<JoinHandle>`: dropping it on an early
+                // return aborts the outstanding fetches, whereas dropping join handles merely
+                // detaches them, leaving them to finish IO nobody is waiting for.
+                let mut tasks = JoinSet::new();
+                for file in &files_used_for_approximation {
+                    tasks.spawn(get_metadata_for_file_async(
+                        file.clone(),
+                        Arc::clone(&semaphore),
+                    ));
+                }
                 let approx_paths: Result<HashSet<PathBuf>, _> = files_used_for_approximation
                     .iter()
                     .map(|p| p.strip_prefix(&source).map(ToOwned::to_owned))
                     .collect();
                 let mut builder =
                     ParquetMetadataBuilder::new(source.clone(), all_files.len(), approx_paths?);
-                while let Some(result) = tasks.next().await {
+                while let Some(result) = tasks.join_next().await {
                     match result.map_err(DiscoParquetError::from)? {
                         Ok((file_path, file_metadata)) => {
                             let relative = file_path.strip_prefix(&source)?.to_path_buf();
@@ -373,23 +375,22 @@ impl ParquetDataset {
                     .iter()
                     .map(|k| PathBuf::from(k.strip_prefix(&prefix).unwrap_or(k)))
                     .collect();
-                let mut tasks: FuturesUnordered<_> = keys_for_approx
-                    .iter()
-                    .map(|key| {
-                        let s = Arc::clone(&store);
-                        let k = key.clone();
-                        let sem = Arc::clone(&semaphore);
-                        tokio::spawn(async move {
-                            let meta = get_metadata_for_path_async(s, &k, Some(sem)).await?;
-                            Ok::<_, DiscoParquetError>((k, meta))
-                        })
-                    })
-                    .collect();
+                let mut tasks = JoinSet::new();
+                for key in &keys_for_approx {
+                    let store = Arc::clone(&store);
+                    let key = key.clone();
+                    let semaphore = Arc::clone(&semaphore);
+                    tasks.spawn(async move {
+                        let meta =
+                            get_metadata_for_path_async(store, &key, Some(semaphore)).await?;
+                        Ok::<_, DiscoParquetError>((key, meta))
+                    });
+                }
                 // Use the prefix as a pseudo-source path for the builder
                 let source_path = PathBuf::from(&prefix);
                 let mut builder =
                     ParquetMetadataBuilder::new(source_path, total_files, approx_paths);
-                while let Some(result) = tasks.next().await {
+                while let Some(result) = tasks.join_next().await {
                     match result.map_err(DiscoParquetError::from)? {
                         Ok((key, file_metadata)) => {
                             let relative = PathBuf::from(key.strip_prefix(&prefix).unwrap_or(&key));
@@ -580,17 +581,16 @@ impl ParquetDataset {
         }
     }
 
+    /// Approximate the dataset's total row count by reading at most `num_footers` file footers.
+    ///
+    /// `get_metadata` already scales `num_rows` from the sampled footers up to the full file count,
+    /// using exactly the same ratio, so this simply reports that value. Recomputing it here also
+    /// cost a second traversal for `num_files` and a full `Vec<ParquetFileInfo>` just to sum it.
     pub fn approx_num_rows(
         &mut self,
         num_footers: Option<usize>,
     ) -> Result<i64, DiscoParquetError> {
-        let row_group_infos = self.row_groups_by_file(num_footers)?;
-        let rows_per_file: Vec<i64> = row_group_infos
-            .iter()
-            .map(|file_info| file_info.num_rows_per_row_group.iter().sum::<i64>())
-            .collect();
-        let extrapolation_factor = self.num_files()? as f64 / rows_per_file.len() as f64;
-        Ok((rows_per_file.iter().sum::<i64>() as f64 * extrapolation_factor).round() as i64)
+        Ok(self.get_metadata(num_footers)?.num_rows as i64)
     }
 
     pub fn gather_parquet_file_info(&mut self) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
