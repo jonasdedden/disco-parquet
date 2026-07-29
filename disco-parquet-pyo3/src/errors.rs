@@ -99,6 +99,10 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
             DiscoParquetError::ObjectStoreError(err) => {
                 PyIOError::new_err(format!("Object store error: {err}"))
             }
+            // Mirrors what Python raises for I/O on a closed file object.
+            DiscoParquetError::WriterClosed => {
+                PyValueError::new_err("I/O operation on closed writer")
+            }
         }
     }
 }

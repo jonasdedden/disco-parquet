@@ -502,3 +502,76 @@ def test_write_over_existing_file(tmp_path: Path) -> None:
     with ParquetFileWriter(file_path, schema) as writer:
         writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1]}, schema=schema))
     assert ParquetFile(file_path).metadata().num_rows == 1
+
+
+@pytest.mark.parametrize("writer_type", [ParquetFileWriter, ParquetDatasetWriter])
+def test_writer_lifecycle__is_closed_tracks_state(
+    tmp_path: Path, writer_type: type[ParquetFileWriter] | type[ParquetDatasetWriter]
+) -> None:
+    """`is_closed` must distinguish "nothing written yet" from "closed".
+
+    The dataset writer used to represent both as an absent writer, so a brand-new writer reported
+    itself as already closed.
+    """
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    target = tmp_path / ("out.parquet" if writer_type is ParquetFileWriter else "out")
+    writer = writer_type(target, schema)
+
+    assert not writer.is_closed()
+    writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1, 2, 3]}, schema=schema))
+    assert not writer.is_closed()
+    writer.close()
+    assert writer.is_closed()
+
+
+@pytest.mark.parametrize("writer_type", [ParquetFileWriter, ParquetDatasetWriter])
+def test_writer_lifecycle__close_is_idempotent(
+    tmp_path: Path, writer_type: type[ParquetFileWriter] | type[ParquetDatasetWriter]
+) -> None:
+    """`__exit__` calls `close` unconditionally, so a second `close` must not raise and mask the
+    error that caused the block to exit early."""
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    target = tmp_path / ("out.parquet" if writer_type is ParquetFileWriter else "out")
+
+    with writer_type(target, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1]}, schema=schema))
+        writer.close()
+    writer.close()
+
+    assert writer.is_closed()
+
+
+@pytest.mark.parametrize("writer_type", [ParquetFileWriter, ParquetDatasetWriter])
+def test_writer_lifecycle__write_after_close_is_rejected(
+    tmp_path: Path, writer_type: type[ParquetFileWriter] | type[ParquetDatasetWriter]
+) -> None:
+    """The dataset writer used to silently reopen and truncate `part-1` on a write after close."""
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    target = tmp_path / ("out.parquet" if writer_type is ParquetFileWriter else "out")
+
+    with writer_type(target, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [1, 2, 3]}, schema=schema))
+
+    with pytest.raises(ValueError, match="I/O operation on closed writer"):
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": [4]}, schema=schema))
+
+    # The already-written data must be intact, not truncated by the rejected write.
+    reader = ParquetFile(target) if writer_type is ParquetFileWriter else ParquetDataset(target)
+    assert [row["A"] for batch in reader.read_row_batches() for row in batch.to_pylist()] == [1, 2, 3]
+
+
+def test_dataset_writer__close_without_writes_creates_missing_directory(tmp_path: Path) -> None:
+    """Closing a dataset writer that never received a batch still emits one empty output file.
+
+    The directory was only created by `write_batch`, so this failed with a `FileNotFoundError`
+    whenever the output directory did not already exist.
+    """
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    output_dir = tmp_path / "does" / "not" / "exist"
+
+    with ParquetDatasetWriter(output_dir, schema):
+        pass
+
+    dataset = ParquetDataset(output_dir)
+    assert dataset.num_files == 1
+    assert dataset.metadata().num_rows == 0

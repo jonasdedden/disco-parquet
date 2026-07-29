@@ -43,6 +43,8 @@ pub enum DiscoParquetError {
     SchemaCoercionError { message: String },
     #[error("Object store error: {0}")]
     ObjectStoreError(#[from] ObjectStoreError),
+    #[error("Writer is already closed")]
+    WriterClosed,
 }
 
 impl<T> From<PoisonError<T>> for DiscoParquetError {
