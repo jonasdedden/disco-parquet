@@ -1515,3 +1515,39 @@ def test_read_dataset_with_io_buffering(
         IOEvent.GETDENTS64: 4,
         IOEvent.IOCTL: 3,
     }
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [
+        ParquetDataRequestParams(
+            num_rows=100,
+            num_rows_per_row_group=10,
+            num_rows_per_file=50,
+            metadata_filename="special_metadata_location.parquet",
+        ),
+    ],
+    indirect=["parquet_data_request"],
+)
+def test_set_metadata_sidecar_file_invalidates_cached_file_list(
+    parquet_data_request: ParquetDataRequest,
+) -> None:
+    """Changing the sidecar changes which files count as dataset members.
+
+    The cached file listing is filtered by the sidecar name, so it has to be dropped alongside the
+    cached metadata. A local dataset would not notice otherwise: its cache is only revalidated
+    against the directory mtime, and the directory has not changed.
+    """
+    path, _, _ = parquet_data_request
+    sidecar = Path("special_metadata_location.parquet")
+    assert (path / sidecar).exists()
+
+    dataset = ParquetDataset(source=path)
+    # Populate the file-list cache while the sidecar still counts as a plain data file.
+    files_before = [file_path.relative_to(path) for file_path in dataset.files]
+    assert sidecar in files_before
+
+    dataset.metadata_sidecar_file = str(sidecar)
+
+    assert sidecar not in [file_path.relative_to(path) for file_path in dataset.files]
+    assert dataset.num_files == len(files_before) - 1

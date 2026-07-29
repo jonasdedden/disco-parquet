@@ -99,6 +99,13 @@ impl DatasetSourceTraversal for LocalDatasetState {
         &mut self,
         metadata_sidecar_file: Option<&str>,
     ) -> Result<Vec<PathBuf>, DiscoParquetError> {
+        // MTIME CHECK WILL BE REMOVED AND THE CODE WILL BE MASSIVELY SIMPLIFIED IN THE FUTURE.
+        // Caches are to become load-once with no filesystem revalidation, matching what other
+        // Parquet libraries do and dropping a stat call from every single call.
+        //
+        // Note this check is also incomplete as it stands: it only looks at the root directory's
+        // mtime while `WalkDir` below recurses, so a file added inside a subdirectory does not
+        // invalidate the cache. Deliberately not patched, since the mechanism is going away.
         let current_mtime = fs::metadata(&self.source)?.modified()?;
         let should_update = match &self.cached_files {
             Some(cached) => cached
@@ -488,8 +495,6 @@ impl ParquetDataset {
                         generate_valid_exclusion_paths_in_dataset(paths.as_ref(), &state.source)
                     })
                     .transpose()?;
-                self.cached_metadata = None;
-                state.cached_files = None;
             }
             DatasetSource::Remote(state) => {
                 state.exclude_keys = exclude_files.map(|paths| {
@@ -506,10 +511,9 @@ impl ParquetDataset {
                         })
                         .collect()
                 });
-                self.cached_metadata = None;
-                state.cached_files = None;
             }
         }
+        self.invalidate_caches();
         Ok(())
     }
 
@@ -542,7 +546,21 @@ impl ParquetDataset {
 
     pub fn set_metadata_sidecar_file(&mut self, sidecar: Option<String>) {
         self.metadata_sidecar_file = sidecar;
+        // The file list is filtered by the sidecar name, so it has to go too. Local datasets would
+        // not notice via their mtime check (the directory itself has not changed) and remote
+        // datasets cache their key listing indefinitely.
+        self.invalidate_caches();
+    }
+
+    /// Drop both the cached file listing and the cached metadata.
+    ///
+    /// Called from the setters that change what those caches were computed from.
+    fn invalidate_caches(&mut self) {
         self.cached_metadata = None;
+        match &mut self.source {
+            DatasetSource::Local(state) => state.cached_files = None,
+            DatasetSource::Remote(state) => state.cached_files = None,
+        }
     }
 
     pub fn exclude_files(&self) -> Option<Vec<PathBuf>> {

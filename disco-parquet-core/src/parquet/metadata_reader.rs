@@ -374,6 +374,10 @@ impl MetadataReader for ParquetDataset {
         &mut self,
         max_files: Option<usize>,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
+        // MTIME CHECK WILL BE REMOVED AND THE CODE WILL BE MASSIVELY SIMPLIFIED IN THE FUTURE.
+        // Caches are to become load-once with no filesystem revalidation. Note that this stats the
+        // dataset directory on every call, before even looking at whether a cache entry exists,
+        // and that it only covers the root directory rather than the whole recursive walk.
         let local_last_modified: Option<std::time::SystemTime> =
             if let DatasetSource::Local(state) = &self.source {
                 Some(fs::metadata(&state.source)?.modified()?)
