@@ -78,7 +78,7 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
                 "Unexpected Array type. Seen: '{seen_type}', expected: '{expected_type}' ({reason})"
             )),
             DiscoParquetError::ColumnNotFound(column) => {
-                PyKeyError::new_err(format!("Not not find column '{column}'"))
+                PyKeyError::new_err(format!("Could not find column '{column}'"))
             }
             DiscoParquetError::InvalidParameters(parameters) => {
                 PyValueError::new_err(format!("Invalid parameters: {parameters}"))

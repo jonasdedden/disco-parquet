@@ -194,9 +194,14 @@ impl PyParquetDataset {
     ///         the actual dataset's data, this will result in a SchemaCoercionError.
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
-    ///         Use `RowSelection.head([N])`, `RowSelection.tail([N], [num_rows])`,
+    ///         Use `RowSelection.range([start], [end])`,
     ///         `RowSelection.from_indices([list of indices])` or
     ///         `RowSelection.from_selectors([list of RowSelectors])` to create selections.
+    ///
+    ///         IMPORTANT: the selection is applied **per file**, not across the dataset as a
+    ///         whole. `RowSelection.range(0, 5)` therefore yields the first 5 rows of *every*
+    ///         file in the dataset, not the first 5 rows overall. Row indices are relative to
+    ///         the start of each file.
     #[pyo3(signature = (batch_size=1024, column_names=None, schema=None, row_selection=None))]
     fn read_row_batches(
         &mut self,

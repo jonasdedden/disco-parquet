@@ -11,7 +11,7 @@ from .protocols import ArrowArrayExportable as ArrowArrayExportable
 from .protocols import ArrowSchemaExportable as ArrowSchemaExportable
 from .protocols import ArrowStreamExportable as ArrowStreamExportable
 
-__version__: int
+__version__: str
 
 DEFAULT_NUM_ROWS_PER_ROW_GROUP: int = 5120
 DEFAULT_NUM_ROWS_PER_FILE: int = 5120 * 256
@@ -35,7 +35,7 @@ DEFAULT_WRITER_VERSION: WriterVersion = WriterVersion.default()
 ParquetCompression = Literal["brotli", "gzip", "lzo", "lz4", "lz4_raw", "snappy", "uncompressed", "zstd"]
 
 class RowGroupMetadata:
-    file_name: str
+    file_name: Path
     num_rows: int
     total_byte_size: int
     file_offset: int | None
@@ -129,13 +129,18 @@ class ParquetFile:
     ) -> Iterator[RecordBatch]: ...
     def head(self, n: int) -> RowSelection: ...
     def tail(self, n: int) -> RowSelection: ...
+    # `table_batch_size` is what discriminates the return type, so it is keyword-only here even
+    # though the underlying signature also accepts it as the fourth positional argument. Its
+    # position in these overloads must otherwise match that signature: it used to be declared
+    # second, which meant a positional call bound the value to `column_names` instead.
     @overload
     def read_row_group(
         self,
         row_group_id: int,
-        table_batch_size: int,
         column_names: list[str] | None = None,
         schema: Schema | ArrowSchemaExportable | None = None,
+        *,
+        table_batch_size: int,
         row_selection: RowSelection | None = None,
         row_selection_policy: RowSelectionPolicy | None = None,
     ) -> Table: ...
@@ -145,6 +150,7 @@ class ParquetFile:
         row_group_id: int,
         column_names: list[str] | None = None,
         schema: Schema | ArrowSchemaExportable | None = None,
+        *,
         table_batch_size: None = None,
         row_selection: RowSelection | None = None,
         row_selection_policy: RowSelectionPolicy | None = None,
@@ -171,7 +177,7 @@ class ParquetDataset:
         self,
         source: str | PathLike[str],
         metadata_sidecar_file: bool | str | PathLike[str] = False,
-        max_concurrent_io_ops: int | None = 100,
+        max_concurrent_io_ops: int = 100,
         exclude_files: Sequence[Path] | None = None,
         file_buffer_size: int | None = DEFAULT_FILE_BUFFER_SIZE,
     ) -> None: ...

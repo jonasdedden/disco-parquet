@@ -68,8 +68,7 @@ def concat(
     if not schema:
         if not cleaned_inputs:
             raise ValueError("No inputs and schema provided. Can't write output.")
-        first_inp = cleaned_inputs[0]
-        schema = first_inp.metadata().schema if isinstance(first_inp, ParquetFile) else first_inp.metadata().schema
+        schema = cleaned_inputs[0].metadata().schema
 
     writer: ParquetFileWriter | ParquetDatasetWriter
     if output_as_dataset:
@@ -132,7 +131,7 @@ def concat(
 
     total_num_rows_written = 0
     for inp_index, inp in enumerate(cleaned_inputs):
-        num_rows = inp.metadata().num_rows if isinstance(inp, ParquetFile) else inp.metadata().num_rows
+        num_rows = inp.metadata().num_rows
         LOGGER.info(
             f"Start writing {num_rows:_} rows from input {determine_parquet_type(inp)} '{inp.source}' ({inp_index + 1:_} of {len(cleaned_inputs):_})."
         )
@@ -140,13 +139,15 @@ def concat(
         for batch_index, batch in enumerate(
             inp.read_row_batches(column_names=column_names, schema=schema, batch_size=batch_size)
         ):
-            if logging_frequency and batch_index % logging_frequency == 0:
-                LOGGER.info(
-                    f"Writing {batch.num_rows} rows from batch number {batch_index + 1}. "
-                    f"{num_rows_written} rows of {num_rows} ({num_rows_written / num_rows * 100:.2f}%) written so far."
-                )
             writer.write_batch(batch)
             num_rows_written += batch.num_rows
+            if logging_frequency and batch_index % logging_frequency == 0:
+                # Guard against an empty input, where the percentage would divide by zero.
+                progress = f" ({num_rows_written / num_rows * 100:.2f}%)" if num_rows else ""
+                LOGGER.info(
+                    f"Wrote {batch.num_rows} rows from batch number {batch_index + 1}. "
+                    f"{num_rows_written} rows of {num_rows}{progress} written so far."
+                )
         LOGGER.info(
             f"Done writing {num_rows_written:_} rows from input {determine_parquet_type(inp)} '{inp.source}' ({inp_index + 1:_} of {len(cleaned_inputs):_})."
         )

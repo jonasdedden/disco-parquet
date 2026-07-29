@@ -153,7 +153,8 @@ impl PyParquetFile {
     ///         the actual file's data, this will result in a SchemaCoercionError.
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
-    ///         Use `RowSelection.head([N])`, `RowSelection.tail([N], [num_rows])`,
+    ///         Use `ParquetFile.head([N])`, `ParquetFile.tail([N])`,
+    ///         `RowSelection.range([start], [end])`,
     ///         `RowSelection.from_indices([list of indices])` or
     ///         `RowSelection.from_selectors([list of RowSelectors])` to create selections.
     ///         Note that when applying `row_selection` together with `row_group_ids`, the
