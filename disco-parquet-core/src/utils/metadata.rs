@@ -131,28 +131,18 @@ pub fn derive_file_path_from_rowgroup_meta(
     points to the same file for the row group. If one single file path is found,
     return it. Else, fail, because it is not clear how to resolve inconsistencies.
     */
-    let mut file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
+    let file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
         .columns()
         .iter()
         .filter_map(|column| column.file_path())
-        .collect::<HashSet<&str>>()
-        .into_iter()
         .collect();
 
-    if file_paths_in_rowgroup.len() != 1 {
-        return Err(DiscoParquetError::InvalidMetadata(format!(
-            "Found row group over {:?} files from metadata",
-            file_paths_in_rowgroup.len()
-        )));
+    let num_paths = file_paths_in_rowgroup.len();
+    let mut paths = file_paths_in_rowgroup.into_iter();
+    match (paths.next(), paths.next()) {
+        (Some(file_path), None) => Ok(PathBuf::from(file_path)),
+        _ => Err(DiscoParquetError::InvalidMetadata(format!(
+            "Expected each row group to span exactly one file, but metadata named {num_paths}"
+        ))),
     }
-
-    let file_path = match file_paths_in_rowgroup.drain().next() {
-        Some(path) => path,
-        None => {
-            return Err(DiscoParquetError::InvalidMetadata(
-                "Found row group over no files from metadata".to_owned(),
-            ));
-        }
-    };
-    Ok(file_path.into())
 }

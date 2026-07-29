@@ -9,16 +9,14 @@ use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::PyStatistics;
+use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::utils::python::PyUseMetadataFileParam;
-use disco_parquet_compute::statistics::{accumulate_statistics, extrapolate_statistics};
 use disco_parquet_core::parquet::constants::{
     DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS,
     DEFAULT_METADATA_FILE_NAME, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
-use disco_parquet_core::utils::itertools::TakeOptIterator;
 
 /// Reader for a directory of parquet files (a parquet dataset).
 ///
@@ -316,35 +314,28 @@ impl PyParquetDataset {
         num_footers: usize,
     ) -> PyResult<HashMap<String, PyStatistics>> {
         py.detach(|| {
-            let num_row_batches = num_rows.map(|rows| rows.div_ceil(DEFAULT_BATCH_SIZE));
-
-            let raw_result = accumulate_statistics(
-                self.0
-                    .try_init_row_batch_iterator(ReadOptions {
-                        batch_size: Some(DEFAULT_BATCH_SIZE),
-                        column_names: Some(column_names.clone()),
-                        // No row selection for statistics.
-                        ..Default::default()
-                    })
-                    .into_py()?
-                    .take_opt(num_row_batches),
-                &column_names,
+            let request = StatisticsRequest {
+                column_names,
+                num_rows,
                 count_lines,
                 count_bytes,
                 count_chars,
+            };
+            let batches = self
+                .0
+                .try_init_row_batch_iterator(ReadOptions {
+                    batch_size: Some(DEFAULT_BATCH_SIZE),
+                    column_names: Some(request.column_names.clone()),
+                    // No row selection for statistics.
+                    ..Default::default()
+                })
+                .into_py()?;
+            collect_column_statistics(
+                batches,
+                &request,
+                // A dataset only samples `num_footers` footers, so this is itself an estimate.
+                extrapolate.then_some(|| self.0.approx_num_rows(Some(num_footers)).into_py()),
             )
-            .into_py()?;
-
-            Ok(if extrapolate {
-                let approx_num_rows = self.0.approx_num_rows(Some(num_footers)).into_py()?;
-
-                extrapolate_statistics(&raw_result, approx_num_rows)
-            } else {
-                raw_result
-            }
-            .into_iter()
-            .map(|(key, stats)| (key, PyStatistics(stats)))
-            .collect())
         })
     }
 

@@ -2,18 +2,16 @@ use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::PyStatistics;
+use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::storage::PyS3Config;
 use crate::utils::python::{PyPageIndexPolicy, PyRowGroupReadResult, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
 use arrow::pyarrow::{PyArrowType, Table};
-use disco_parquet_compute::statistics::{accumulate_statistics, extrapolate_statistics};
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::{ReadOptions, RowGroupReadResult};
 use disco_parquet_core::storage::RemoteFile;
-use disco_parquet_core::utils::itertools::TakeOptIterator;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -326,35 +324,28 @@ impl PyParquetFile {
         extrapolate: bool,
     ) -> PyResult<HashMap<String, PyStatistics>> {
         py.detach(|| {
-            let num_row_batches = num_rows.map(|rows| rows.div_ceil(DEFAULT_BATCH_SIZE));
-
-            let raw_result = accumulate_statistics(
-                self.0
-                    .init_row_batch_iterator(Arc::new(ReadOptions {
-                        batch_size: Some(DEFAULT_BATCH_SIZE),
-                        column_names: Some(column_names.clone()),
-                        // No row selection for statistics.
-                        ..Default::default()
-                    }))
-                    .into_py()?
-                    .take_opt(num_row_batches),
-                &column_names,
+            let request = StatisticsRequest {
+                column_names,
+                num_rows,
                 count_lines,
                 count_bytes,
                 count_chars,
+            };
+            let batches = self
+                .0
+                .init_row_batch_iterator(Arc::new(ReadOptions {
+                    batch_size: Some(DEFAULT_BATCH_SIZE),
+                    column_names: Some(request.column_names.clone()),
+                    // No row selection for statistics.
+                    ..Default::default()
+                }))
+                .into_py()?;
+            collect_column_statistics(
+                batches,
+                &request,
+                // A single file knows its exact row count from the footer.
+                extrapolate.then_some(|| Ok(self.0.metadata().into_py()?.num_rows as i64)),
             )
-            .into_py()?;
-
-            Ok(if extrapolate {
-                let num_rows: i64 = self.0.metadata().into_py()?.num_rows as i64;
-
-                extrapolate_statistics(&raw_result, num_rows)
-            } else {
-                raw_result
-            }
-            .into_iter()
-            .map(|(key, stats)| (key, PyStatistics(stats)))
-            .collect())
         })
     }
 

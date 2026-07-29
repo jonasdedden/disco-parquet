@@ -16,8 +16,8 @@ use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ParquetRecordBatchReader, ParquetRecordBatchReaderBuilder, RowSelection,
-    RowSelectionPolicy,
+    ArrowReaderBuilder, ArrowReaderMetadata, ParquetRecordBatchReader,
+    ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::{ParquetObjectReader, ParquetRecordBatchStreamBuilder};
 use parquet::schema::types::SchemaDescriptor;
@@ -78,6 +78,38 @@ fn column_projection_mask(
         .map(|(idx, _)| idx)
         .collect();
     ProjectionMask::roots(parquet_schema, column_idx)
+}
+
+/// Apply a read request to a reader builder.
+///
+/// Both `ParquetRecordBatchReaderBuilder` and `ParquetRecordBatchStreamBuilder` are aliases of
+/// `ArrowReaderBuilder`, so the synchronous and asynchronous readers share this one implementation
+/// rather than each carrying its own copy that has to be kept in step.
+fn apply_read_options<T>(
+    mut builder: ArrowReaderBuilder<T>,
+    options: &ReadOptions,
+) -> ArrowReaderBuilder<T> {
+    builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
+
+    if let Some(ids) = &options.row_group_ids {
+        builder = builder.with_row_groups(ids.clone());
+    }
+    if let Some(col_names) = &options.column_names {
+        let parquet_schema = builder.parquet_schema().clone();
+        let arrow_schema = Arc::clone(builder.schema());
+        builder = builder.with_projection(column_projection_mask(
+            &parquet_schema,
+            &arrow_schema,
+            col_names,
+        ));
+    }
+    if let Some(selection) = &options.row_selection {
+        builder = builder.with_row_selection(selection.clone());
+    }
+    if let Some(policy) = options.row_selection_policy {
+        builder = builder.with_row_selection_policy(policy);
+    }
+    builder
 }
 
 pub enum RowGroupReadResult {
@@ -211,31 +243,11 @@ impl LocalFileRecordBatchReader {
     ) -> Result<Self, DiscoParquetError> {
         let file = FileReader::new(path.to_path_buf(), file_buffer_size)?;
 
-        let mut builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
+        let builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
             Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
             None => ParquetRecordBatchReaderBuilder::try_new(file)?,
         };
-
-        builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
-
-        if let Some(ids) = &options.row_group_ids {
-            builder = builder.with_row_groups(ids.clone());
-        }
-        if let Some(col_names) = &options.column_names {
-            let parquet_schema = builder.parquet_schema().clone();
-            let arrow_schema = Arc::clone(builder.schema());
-            builder = builder.with_projection(column_projection_mask(
-                &parquet_schema,
-                &arrow_schema,
-                col_names,
-            ));
-        }
-        if let Some(selection) = &options.row_selection {
-            builder = builder.with_row_selection(selection.clone());
-        }
-        if let Some(policy) = options.row_selection_policy {
-            builder = builder.with_row_selection_policy(policy);
-        }
+        let builder = apply_read_options(builder, &options);
 
         Ok(Self {
             reader: builder.build()?,
@@ -318,33 +330,13 @@ impl RemoteFileRecordBatchReader {
                     async_reader = async_reader.with_file_size(len);
                 }
 
-                let mut builder = match cached_metadata {
+                let builder = match cached_metadata {
                     Some(meta) => {
                         ParquetRecordBatchStreamBuilder::new_with_metadata(async_reader, meta)
                     }
                     None => ParquetRecordBatchStreamBuilder::new(async_reader).await?,
                 };
-
-                builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
-
-                if let Some(ids) = &options.row_group_ids {
-                    builder = builder.with_row_groups(ids.clone());
-                }
-                if let Some(col_names) = &options.column_names {
-                    let parquet_schema = builder.parquet_schema().clone();
-                    let arrow_schema = Arc::clone(builder.schema());
-                    builder = builder.with_projection(column_projection_mask(
-                        &parquet_schema,
-                        &arrow_schema,
-                        col_names,
-                    ));
-                }
-                if let Some(selection) = &options.row_selection {
-                    builder = builder.with_row_selection(selection.clone());
-                }
-                if let Some(policy) = options.row_selection_policy {
-                    builder = builder.with_row_selection_policy(policy);
-                }
+                let builder = apply_read_options(builder, &options);
 
                 let mut stream = builder.build().map_err(DiscoParquetError::from)?;
                 while let Some(result) = stream.next().await {
