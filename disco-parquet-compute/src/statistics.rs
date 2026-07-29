@@ -1,7 +1,5 @@
-use arrow::array::{
-    Array, ArrowPrimitiveType, AsArray, GenericListArray, OffsetSizeTrait, RecordBatch,
-};
-use arrow::datatypes::{DataType, Int32Type, Int64Type};
+use arrow::array::{Array, AsArray, GenericListArray, OffsetSizeTrait, RecordBatch};
+use arrow::datatypes::DataType;
 use std::collections::HashMap;
 use std::ops::AddAssign;
 
@@ -84,73 +82,77 @@ impl AddAssign for Statistics {
     }
 }
 
-pub fn calc_statistics_impl<ListOffsetType>(
-    list_array: &GenericListArray<ListOffsetType::Native>,
+/// Sum `measure` over the list items of every non-null row.
+///
+/// Deliberately goes row by row rather than measuring `list_array.values()` in one shot. Slicing a
+/// list array narrows its offsets window but leaves the child values buffer whole, and a null row's
+/// offset range is not guaranteed to be empty, so measuring the child array directly would count
+/// values belonging to neither the slice nor any present row.
+///
+/// If this ever shows up in a profile, the kernel could be run once over the child array and the
+/// per-element results summed only across the in-scope, non-null ranges.
+fn sum_over_rows<O: OffsetSizeTrait>(
+    list_array: &GenericListArray<O>,
+    measure: impl Fn(&dyn Array) -> Result<i64, DiscoParquetError>,
+) -> Result<i64, DiscoParquetError> {
+    list_array
+        .iter()
+        .flatten()
+        .try_fold(0i64, |total, item| Ok(total + measure(item.as_ref())?))
+}
+
+pub fn calc_statistics_impl<O: OffsetSizeTrait>(
+    list_array: &GenericListArray<O>,
     count_lines: bool,
     count_bytes: bool,
     count_chars: bool,
-) -> Result<Statistics, DiscoParquetError>
-where
-    ListOffsetType: ArrowPrimitiveType,
-    ListOffsetType::Native: OffsetSizeTrait,
-{
+) -> Result<Statistics, DiscoParquetError> {
     let item_data_type = list_array.values().data_type();
+
+    // `length` on the list array itself already reports per-row item counts, which respects both
+    // the slice window and row validity.
+    let num_lines = if count_lines {
+        Some(length_flattened(list_array)?)
+    } else {
+        None
+    };
+
+    let num_bytes = if count_bytes {
+        if !matches!(
+            item_data_type,
+            DataType::Binary | DataType::LargeBinary | DataType::Utf8 | DataType::LargeUtf8
+        ) {
+            return Err(DiscoParquetError::ArrayTypeError {
+                seen_type: item_data_type.to_string(),
+                expected_type: "Binary || LargeBinary || Utf8 || LargeUtf8".to_owned(),
+                reason: "Can only compute num_bytes on variable list item length types".to_owned(),
+            });
+        }
+        Some(sum_over_rows(list_array, length_flattened)?)
+    } else {
+        None
+    };
+
+    let num_chars = if count_chars {
+        if !matches!(item_data_type, DataType::Utf8 | DataType::LargeUtf8) {
+            return Err(DiscoParquetError::ArrayTypeError {
+                seen_type: item_data_type.to_string(),
+                expected_type: "Utf8 || LargeUtf8".to_owned(),
+                reason: "Can only compute num_chars on UTF-8 list item length types".to_owned(),
+            });
+        }
+        Some(sum_over_rows(list_array, |item| {
+            Ok(arrow::compute::sum(&utf8_length(item)?).unwrap_or_default())
+        })?)
+    } else {
+        None
+    };
+
     Ok(Statistics {
         num_rows: list_array.len() as i64,
-        num_lines: {
-            if count_lines {
-                Some(length_flattened(list_array)?)
-            } else {
-                None
-            }
-        },
-        num_bytes: {
-            if count_bytes {
-                match item_data_type {
-                    DataType::Binary
-                    | DataType::LargeBinary
-                    | DataType::Utf8
-                    | DataType::LargeUtf8 => Some(length_flattened(list_array.values())?),
-                    _ => {
-                        return Err(DiscoParquetError::ArrayTypeError {
-                            seen_type: item_data_type.to_string(),
-                            expected_type: "Binary || LargeBinary || Utf8 || LargeUtf8".to_owned(),
-                            reason: "Can only compute num_bytes on variable list item length types"
-                                .to_owned(),
-                        });
-                    }
-                }
-            } else {
-                None
-            }
-        },
-        num_chars: {
-            if count_chars {
-                let item_data_type = list_array.values().data_type();
-                match item_data_type {
-                    DataType::Utf8 | DataType::LargeUtf8 => Some(
-                        list_array
-                            .iter()
-                            .map(|maybe_item| match maybe_item {
-                                Some(item) => arrow::compute::sum(&utf8_length(&item).unwrap())
-                                    .unwrap_or_default(),
-                                None => 0i64,
-                            })
-                            .sum(),
-                    ),
-                    _ => {
-                        return Err(DiscoParquetError::ArrayTypeError {
-                            seen_type: item_data_type.to_string(),
-                            expected_type: "Utf8 || LargeUtf8".to_owned(),
-                            reason: "Can only compute num_chars on UTF-8 list item length types"
-                                .to_owned(),
-                        });
-                    }
-                }
-            } else {
-                None
-            }
-        },
+        num_lines,
+        num_bytes,
+        num_chars,
     })
 }
 
@@ -162,18 +164,12 @@ pub fn calc_statistics(
 ) -> Result<Statistics, DiscoParquetError> {
     let data_type = array.data_type();
     match data_type {
-        DataType::List(_) => calc_statistics_impl::<Int32Type>(
-            array.as_list(),
-            count_lines,
-            count_bytes,
-            count_chars,
-        ),
-        DataType::LargeList(_) => calc_statistics_impl::<Int64Type>(
-            array.as_list(),
-            count_lines,
-            count_bytes,
-            count_chars,
-        ),
+        DataType::List(_) => {
+            calc_statistics_impl::<i32>(array.as_list(), count_lines, count_bytes, count_chars)
+        }
+        DataType::LargeList(_) => {
+            calc_statistics_impl::<i64>(array.as_list(), count_lines, count_bytes, count_chars)
+        }
         _ => Err(DiscoParquetError::ArrayTypeError {
             seen_type: data_type.to_string(),
             expected_type: "List || LargeList".to_owned(),
@@ -418,6 +414,39 @@ mod tests {
         assert_eq!(
             calc_statistics(&array, true, true, false).unwrap(),
             expected_statistics,
+        );
+    }
+
+    /// Slicing a list array narrows its offsets window but leaves the child values buffer whole,
+    /// so statistics computed from `values()` would report the totals of the *whole* array
+    /// regardless of the slice.
+    #[test]
+    fn test_statistics_of_sliced_list_array() {
+        let (data, _) = gen_string_test_data();
+        let array = build_string_list_array_from_iter::<_, _, i32, i32>(data);
+
+        // Rows 3 and 4 on their own: ["foo", None, "bar"] and ["😁", "ä"].
+        let sliced = array.slice(3, 2);
+        assert_eq!(
+            calc_statistics(&sliced, true, true, true).unwrap(),
+            Statistics {
+                num_rows: 2,
+                num_lines: Some(5),  // 3 + 2
+                num_bytes: Some(13), // (3+0+3) + (4+3)
+                num_chars: Some(9),  // (3+0+3) + (1+2)
+            },
+        );
+
+        // A slice covering no rows at all must report nothing, not the whole child array.
+        let empty = array.slice(1, 1);
+        assert_eq!(
+            calc_statistics(&empty, true, true, true).unwrap(),
+            Statistics {
+                num_rows: 1,
+                num_lines: Some(0),
+                num_bytes: Some(0),
+                num_chars: Some(0),
+            },
         );
     }
 
