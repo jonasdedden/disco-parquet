@@ -1551,3 +1551,50 @@ def test_set_metadata_sidecar_file_invalidates_cached_file_list(
 
     assert sidecar not in [file_path.relative_to(path) for file_path in dataset.files]
     assert dataset.num_files == len(files_before) - 1
+
+
+@pytest.mark.parametrize("dirname", ["weird[name]", "weird[name", "star*name"])
+def test_sidecar_lookup_with_glob_metacharacters_in_path(tmp_path: Path, dirname: str) -> None:
+    """The dataset path and sidecar name were spliced into a glob pattern unescaped.
+
+    Two distinct failures came out of that. An unbalanced `[` made `glob` return a pattern error
+    that was `expect`ed on, so the call panicked. A *balanced* `[...]` or a `*` parsed fine but was
+    then interpreted, so a sidecar that really existed was not found under its literal path.
+    """
+    dataset_dir = tmp_path / dirname
+    dataset_dir.mkdir()
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    collected: list[Any] = []
+    pyarrow.parquet.write_table(
+        pyarrow.table({"A": [1, 2, 3]}, schema=schema),
+        where=dataset_dir / "part-0.parquet",
+        metadata_collector=collected,
+    )
+    collected[0].set_file_path("part-0.parquet")
+    pyarrow.parquet.write_metadata(schema, str(dataset_dir / "_metadata"), metadata_collector=collected)
+
+    dataset = ParquetDataset(source=dataset_dir, metadata_sidecar_file=True)
+    assert dataset.metadata().num_rows == 3
+    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [ParquetDataRequestParams(num_rows=100, num_rows_per_row_group=10, num_rows_per_file=50)],
+    indirect=["parquet_data_request"],
+)
+def test_repartition_with_zero_logging_frequency(parquet_data_request: ParquetDataRequest) -> None:
+    """`logging_frequency=0` reached a `% frequency`, panicking on division by zero. It now means
+    "disabled", the same as `None`."""
+    path, data, _ = parquet_data_request
+    output_dir = path.parent / "repartitioned"
+
+    repartition_dataset(
+        ParquetDataset(source=path),
+        output_dir,
+        target_rows_per_row_group=10,
+        target_rows_per_file=50,
+        logging_frequency=0,
+    )
+
+    assert read_entire_dataset(ParquetDataset(source=output_dir)) == data

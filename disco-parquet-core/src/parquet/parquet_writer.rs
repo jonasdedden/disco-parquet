@@ -120,9 +120,12 @@ pub trait Log10Ceil {
 }
 
 impl Log10Ceil for usize {
+    /// Returns 0 for an input of 0, whose logarithm is undefined. `ilog10` would panic there.
     fn log10_ceil(self) -> Self {
         // Calculate floor(log10(n)) using integer division
-        let floor_log10 = self.ilog10();
+        let Some(floor_log10) = self.checked_ilog10() else {
+            return 0;
+        };
 
         // Check if n is exactly a power of 10
         if self == 10_usize.pow(floor_log10) {

@@ -123,6 +123,9 @@ pub fn repartition_dataset(
         .into_py();
     }
 
+    // A frequency of 0 would divide by zero below, so treat it as "disabled", same as `None`.
+    let logging_frequency = logging_frequency.filter(|frequency| *frequency > 0);
+
     let explicit_schema = schema.map(|py_schema| py_schema.0);
     let metadata = dataset.0.get_metadata(None).into_py()?;
 

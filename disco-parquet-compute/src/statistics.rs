@@ -220,7 +220,14 @@ pub fn extrapolate_statistics(
     raw_result
         .iter()
         .map(|(column, statistics)| {
-            let extrapolation_factor = total_num_rows as f64 / statistics.num_rows as f64;
+            let extrapolation_factor = if statistics.num_rows == 0 {
+                // Nothing was measured, so there is no ratio to scale by, and every counter is
+                // already zero. Dividing by zero here would reach the same result through `inf`
+                // and `NaN as i64`, which is far too subtle to rely on.
+                0.0
+            } else {
+                total_num_rows as f64 / statistics.num_rows as f64
+            };
             (column.clone(), statistics.extrapolate(extrapolation_factor))
         })
         .collect()

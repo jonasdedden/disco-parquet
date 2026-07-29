@@ -1,6 +1,5 @@
 use arrow::datatypes::Schema;
 use futures::{StreamExt, stream::FuturesUnordered};
-use glob::glob;
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, ObjectStore};
 use parquet::arrow::arrow_reader::RowSelection;
@@ -351,10 +350,9 @@ impl ParquetDataset {
                 while let Some(result) = tasks.next().await {
                     match result.map_err(DiscoParquetError::from)? {
                         Ok((file_path, file_metadata)) => {
-                            builder = builder.append_file_footer_metadata(
-                                &file_metadata,
-                                Some(&file_path.strip_prefix(&source).unwrap().to_path_buf()),
-                            )?;
+                            let relative = file_path.strip_prefix(&source)?.to_path_buf();
+                            builder = builder
+                                .append_file_footer_metadata(&file_metadata, Some(&relative))?;
                         }
                         Err(err) => return Err(err),
                     }
@@ -416,21 +414,20 @@ impl ParquetDataset {
         match &self.source {
             DatasetSource::Local(state) => {
                 let sidecar_path = PathBuf::from(sidecar);
-                if let Some(entry) = glob(&format!(
-                    "{}/**/{}",
-                    state.source.display(),
-                    sidecar_path.display()
-                ))
-                .expect("Unexpected glob error")
-                .next()
-                {
-                    let path = entry.map_err(|_| {
-                        DiscoParquetError::CouldNotReadMetadata(sidecar_path.clone())
-                    })?;
-                    return get_metadata_for_file(path)
-                        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(sidecar_path));
+                // Walk rather than glob. Both the sidecar name and the dataset path used to be
+                // spliced unescaped into a glob pattern, so a `[` in either made `glob` return an
+                // error that was then `expect`ed on. `Path::ends_with` compares whole path
+                // components, which is what the `**/{sidecar}` pattern meant here.
+                let found = WalkDir::new(&state.source)
+                    .sort_by_file_name()
+                    .into_iter()
+                    .filter_map(Result::ok)
+                    .find(|entry| entry.path().ends_with(&sidecar_path));
+                match found {
+                    Some(entry) => get_metadata_for_file(entry.path().to_path_buf())
+                        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(sidecar_path)),
+                    None => Err(DiscoParquetError::CouldNotReadMetadata(sidecar_path)),
                 }
-                Err(DiscoParquetError::CouldNotReadMetadata(sidecar_path))
             }
             DatasetSource::Remote(state) => {
                 let store = Arc::clone(&state.store);

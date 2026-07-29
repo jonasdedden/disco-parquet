@@ -11,6 +11,7 @@ use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, Meta
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use std::collections::HashSet;
+use std::io;
 use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,15 +37,28 @@ impl MetadataFetch for AsyncFileMetadata {
     }
 }
 
+/// Acquire a concurrency-limiting permit.
+///
+/// Acquisition only fails if the semaphore has been closed, which nothing in this crate does, but
+/// surfacing that as an error beats panicking on it.
+async fn acquire_permit(
+    semaphore: Arc<Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, DiscoParquetError> {
+    semaphore.acquire_owned().await.map_err(|err| {
+        DiscoParquetError::IOError(io::Error::other(format!(
+            "Could not acquire a concurrency permit: {err}"
+        )))
+    })
+}
+
 pub async fn get_metadata_for_path_async(
     store: Arc<dyn ObjectStore>,
     path: &str,
     semaphore: Option<Arc<Semaphore>>,
 ) -> Result<ParquetMetaData, DiscoParquetError> {
-    let _permit = if let Some(sem) = semaphore {
-        Some(sem.acquire_owned().await.unwrap())
-    } else {
-        None
+    let _permit = match semaphore {
+        Some(semaphore) => Some(acquire_permit(semaphore).await?),
+        None => None,
     };
     let object_path = ObjectStorePath::from(path);
     let try_fetch = || async {
@@ -83,7 +97,7 @@ pub async fn get_metadata_for_file_async(
     path: PathBuf,
     semaphore: Arc<Semaphore>,
 ) -> Result<(PathBuf, ParquetMetaData), DiscoParquetError> {
-    let permit = semaphore.acquire_owned().await.unwrap();
+    let permit = acquire_permit(semaphore).await?;
     let try_fetch = || async { try_get_metadata_for_file_async(&path).await };
     let metadata = try_fetch
         .retry(retry_builder())
