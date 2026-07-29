@@ -1,4 +1,4 @@
-use crate::utils::fileutils::FileReader;
+use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
@@ -152,8 +152,7 @@ impl DatasetRecordBatchIterator {
             Some(store) => Ok(FileRecordBatchIterator::Remote(
                 RemoteFileRecordBatchReader::new(
                     store,
-                    path.to_str()
-                        .expect("object-store keys are always valid UTF-8"),
+                    key_from_path(path)?,
                     None,
                     None,
                     self.read_ahead_batches,
@@ -483,7 +482,7 @@ impl ParquetFile {
 
 impl ParquetDataset {
     pub fn try_init_row_batch_iterator(
-        &mut self,
+        &self,
         options: ReadOptions,
     ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
         let (store, file_buffer_size, prefetch_files, read_ahead_batches) = match &self.source {
@@ -496,7 +495,7 @@ impl ParquetDataset {
             ),
         };
         let mut iter = DatasetRecordBatchIterator {
-            parquet_paths: self.traverse()?.into(),
+            parquet_paths: self.traverse()?.iter().cloned().collect(),
             store,
             current_batch_reader: None,
             prefetched_readers: VecDeque::new(),

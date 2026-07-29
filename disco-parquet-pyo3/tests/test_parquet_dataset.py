@@ -90,7 +90,14 @@ def test_basic_roundtrip(parquet_data_request: ParquetDataRequest) -> None:
     assert schema.field("idx").metadata == params.columns["idx"].metadata
 
 
-def test_incremental_writes(tmp_path: Path) -> None:
+def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
+    """A `ParquetDataset` lists its files once and then keeps that listing.
+
+    The listing is deliberately never revalidated against the filesystem, which is how other
+    Parquet libraries behave and which keeps a `stat` off every call. A dataset instance is
+    therefore a snapshot: files added afterwards are picked up by a new instance, not by the
+    existing one.
+    """
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -105,16 +112,43 @@ def test_incremental_writes(tmp_path: Path) -> None:
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
     assert dataset.approx_num_rows(None) == 3
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
     second_file = dataset_dir / "part-2.parquet"
     pyarrow.parquet.write_table(table, second_file)
 
+    # The existing instance still reports its snapshot.
+    assert dataset.num_files == 1
+    assert dataset.files == [first_file]
+    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
+    assert dataset.approx_num_rows(None) == 3
+
+    # A fresh instance sees both files.
+    reopened = ParquetDataset(source=dataset_dir)
+    assert reopened.num_files == 2
+    assert reopened.files == [first_file, second_file]
+    assert read_entire_dataset(reopened) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
+    assert reopened.approx_num_rows(None) == 6
+
+
+def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
+    """Assigning to `exclude_files` invalidates the cache, so the same instance re-lists."""
+    dataset_dir = tmp_path / "dataset"
+    dataset_dir.mkdir()
+
+    table = pyarrow.Table.from_pydict({"A": [1, 2, 3]})
+    first_file = dataset_dir / "part-1.parquet"
+    pyarrow.parquet.write_table(table, first_file)
+
+    dataset = ParquetDataset(source=dataset_dir)
+    assert dataset.num_files == 1
+
+    second_file = dataset_dir / "part-2.parquet"
+    pyarrow.parquet.write_table(table, second_file)
+
+    # Explicitly changing configuration is the one thing that forces a re-listing.
+    dataset.exclude_files = None
     assert dataset.num_files == 2
     assert dataset.files == [first_file, second_file]
-    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
-    assert dataset.approx_num_rows(None) == 6
 
 
 @pytest.mark.parametrize(
@@ -783,7 +817,12 @@ def test_metadata_from_sidecar_file(parquet_data_request: ParquetDataRequest) ->
     assert actual_metadata.total_num_files == expected_total_num_files
 
 
-def test_metadata_recalculated_after_write(tmp_path: Path) -> None:
+def test_metadata_is_cached_per_instance(tmp_path: Path) -> None:
+    """Metadata is computed once per (instance, max_files) and then reused.
+
+    As with the file listing, it is not revalidated against the filesystem; a new instance picks
+    up files written since.
+    """
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -797,18 +836,21 @@ def test_metadata_recalculated_after_write(tmp_path: Path) -> None:
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
-    second_file = dataset_dir / "part-2.parquet"
-    pyarrow.parquet.write_table(table, second_file)
+    pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
+
     metadata = dataset.metadata()
+    assert metadata.total_num_files == 1
+    assert len(metadata.row_groups) == 1
+    assert metadata.num_rows == 3
+
+    metadata = ParquetDataset(source=dataset_dir).metadata()
     assert metadata.total_num_files == 2
     assert len(metadata.row_groups) == 2
     assert metadata.num_rows == 6
 
 
-def test_parquet_file_info_recalculated_after_write(tmp_path: Path) -> None:
+def test_parquet_file_info_follows_the_cached_snapshot(tmp_path: Path) -> None:
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -822,13 +864,12 @@ def test_parquet_file_info_recalculated_after_write(tmp_path: Path) -> None:
     assert file_infos[0].num_row_groups == 1
     assert file_infos[0].num_rows_per_row_group == [3]
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
-    second_file = dataset_dir / "part-2.parquet"
-    pyarrow.parquet.write_table(table, second_file)
-    file_infos = dataset.gather_parquet_file_info()
+    pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
 
+    assert len(dataset.gather_parquet_file_info()) == 1
+
+    file_infos = ParquetDataset(source=dataset_dir).gather_parquet_file_info()
     assert len(file_infos) == 2
     for file_info in file_infos:
         assert file_info.num_row_groups == 1

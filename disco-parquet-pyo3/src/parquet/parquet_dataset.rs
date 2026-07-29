@@ -202,7 +202,7 @@ impl PyParquetDataset {
     ///         the start of each file.
     #[pyo3(signature = (batch_size=1024, column_names=None, schema=None, row_selection=None))]
     fn read_row_batches(
-        &mut self,
+        &self,
         py: Python<'_>,
         batch_size: Option<usize>,
         column_names: Option<Vec<String>>,
@@ -225,7 +225,7 @@ impl PyParquetDataset {
 
     /// Given a dataset, return a list of ParquetFileInfo objects,
     /// containing the file name and the number of row groups for each file in the dataset.
-    fn gather_parquet_file_info(&mut self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
+    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
         py.detach(|| {
             Ok(self
                 .0
@@ -245,7 +245,7 @@ impl PyParquetDataset {
     ///         read all file footers in the dataset and the result of this will no longer be an
     ///         approximation.
     #[pyo3(signature = (num_footers=10))]
-    pub fn approx_num_rows(&mut self, py: Python<'_>, num_footers: Option<usize>) -> PyResult<i64> {
+    pub fn approx_num_rows(&self, py: Python<'_>, num_footers: Option<usize>) -> PyResult<i64> {
         py.detach(|| self.0.approx_num_rows(num_footers).into_py())
     }
 
@@ -258,7 +258,7 @@ impl PyParquetDataset {
     ///         the parameter or explicitly provide `None`.
     #[pyo3(signature = (max_files=None))]
     pub fn metadata(
-        &mut self,
+        &self,
         py: Python<'_>,
         max_files: Option<usize>,
     ) -> PyResult<PyParquetMetadata> {
@@ -302,7 +302,7 @@ impl PyParquetDataset {
             num_footers=10
         ))]
     fn column_statistics(
-        &mut self,
+        &self,
         py: Python<'_>,
         column_names: Vec<String>,
         num_rows: Option<usize>,
@@ -340,15 +340,15 @@ impl PyParquetDataset {
 
     /// Determine how many files the dataset consists of. Its underlying implementation is cached.
     #[getter]
-    pub fn num_files(&mut self, py: Python<'_>) -> PyResult<usize> {
+    pub fn num_files(&self, py: Python<'_>) -> PyResult<usize> {
         py.detach(|| self.0.num_files().into_py())
     }
 
     /// Return all parquet data files that the dataset consists of. Its underlying implementation is
     /// cached.
     #[getter]
-    pub fn files(&mut self, py: Python<'_>) -> PyResult<Vec<PathBuf>> {
-        py.detach(|| self.0.files().into_py())
+    pub fn files(&self, py: Python<'_>) -> PyResult<Vec<PathBuf>> {
+        py.detach(|| Ok(self.0.files().into_py()?.as_ref().clone()))
     }
 
     fn __str__(&self) -> String {

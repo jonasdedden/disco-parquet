@@ -4,6 +4,7 @@ use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::{ParquetFileInfo, RowGroupMetadata};
 use pyo3::{pyclass, pymethods};
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf};
 
 /// RowGroupMetadata class for metadata about a row group.
@@ -73,7 +74,7 @@ impl PyRowGroupMetadata {
 #[pyclass(skip_from_py_object)]
 #[pyo3(name = "ParquetMetadata")]
 #[derive(Clone)]
-pub struct PyParquetMetadata(pub ParquetMetadata);
+pub struct PyParquetMetadata(pub Arc<ParquetMetadata>);
 
 #[pymethods]
 impl PyParquetMetadata {

@@ -114,7 +114,7 @@ impl PyParquetFile {
     ///
     /// This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
     /// `.file_info` can be more canonical to use for a single file and is returning the same data.
-    fn gather_parquet_file_info(&mut self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
+    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
         // A single file has exactly one entry. The list only exists so that the signature matches
         // `ParquetDataset`, so it is built here at the boundary rather than in the core crate.
         py.detach(|| Ok(vec![PyParquetFileInfo(self.0.file_info().into_py()?)]))
@@ -122,7 +122,7 @@ impl PyParquetFile {
 
     /// Given a parquet file, return a ParquetFileInfo object,
     /// containing the file name and the number of row groups in that file.
-    fn file_info(&mut self, py: Python<'_>) -> PyResult<PyParquetFileInfo> {
+    fn file_info(&self, py: Python<'_>) -> PyResult<PyParquetFileInfo> {
         py.detach(|| self.0.file_info().into_py().map(PyParquetFileInfo))
     }
 
@@ -186,7 +186,7 @@ impl PyParquetFile {
     ///
     /// Args:
     ///     n: Number of rows to select from the beginning
-    fn head(&mut self, n: usize) -> PyResult<PyRowSelection> {
+    fn head(&self, n: usize) -> PyResult<PyRowSelection> {
         self.0.head(n).into_py().map(PyRowSelection)
     }
 
@@ -194,7 +194,7 @@ impl PyParquetFile {
     ///
     /// Args:
     ///     n: Number of rows to select from the end
-    fn tail(&mut self, n: usize) -> PyResult<PyRowSelection> {
+    fn tail(&self, n: usize) -> PyResult<PyRowSelection> {
         self.0.tail(n).into_py().map(PyRowSelection)
     }
 
@@ -269,8 +269,13 @@ impl PyParquetFile {
     }
 
     /// Will read & parse the parquet file footer and store it in a queryable Python object.
-    fn metadata(&mut self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
-        py.detach(|| self.0.metadata().into_py().map(PyParquetMetadata))
+    fn metadata(&self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
+        py.detach(|| {
+            self.0
+                .metadata()
+                .into_py()
+                .map(|m| PyParquetMetadata(Arc::new(m)))
+        })
     }
 
     /// Calculate statistics (line, byte and/or UTF8 character count) of given columns.
@@ -306,7 +311,7 @@ impl PyParquetFile {
             extrapolate=true,
         ))]
     fn column_statistics(
-        &mut self,
+        &self,
         py: Python<'_>,
         column_names: Vec<String>,
         num_rows: Option<usize>,

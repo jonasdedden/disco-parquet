@@ -1,5 +1,4 @@
 use arrow::datatypes::Schema;
-use fs_err as fs;
 use log::warn;
 use parquet::arrow::parquet_to_arrow_schema;
 use parquet::basic::Compression;
@@ -9,6 +8,7 @@ use parquet::file::metadata::{
 use parquet::schema::types::ColumnPath;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf};
 
 use crate::{
@@ -301,10 +301,10 @@ pub struct ParquetFileInfo {
     pub num_rows_per_row_group: Vec<i64>,
 }
 
-impl TryFrom<ParquetMetadata> for Vec<ParquetFileInfo> {
+impl TryFrom<&ParquetMetadata> for Vec<ParquetFileInfo> {
     type Error = DiscoParquetError;
 
-    fn try_from(metadata: ParquetMetadata) -> Result<Self, Self::Error> {
+    fn try_from(metadata: &ParquetMetadata) -> Result<Self, Self::Error> {
         let mut file_path_to_file_info: HashMap<PathBuf, ParquetFileInfo> = metadata
             .approximated_with_files
             .iter()
@@ -320,9 +320,8 @@ impl TryFrom<ParquetMetadata> for Vec<ParquetFileInfo> {
             })
             .collect();
 
-        let row_groups = metadata.row_groups;
-        for rg in row_groups {
-            let file_path = metadata.source.join(rg.file_name);
+        for rg in &metadata.row_groups {
+            let file_path = metadata.source.join(&rg.file_name);
             let fileinfo = file_path_to_file_info
                 .get_mut(&file_path)
                 .ok_or_else(|| DiscoParquetError::InvalidParameters(format!("Row group found with path {file_path:?} that wasn't expected to part of the dataset.")))?;
@@ -338,11 +337,11 @@ impl ParquetDataset {
     ///
     /// Reads at most `max_files` footers; see [`Self::get_metadata`].
     pub fn row_groups_by_file(
-        &mut self,
+        &self,
         max_files: Option<usize>,
     ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
         let mut file_info_result: Vec<ParquetFileInfo> =
-            self.get_metadata(max_files)?.try_into()?;
+            self.get_metadata(max_files)?.as_ref().try_into()?;
         file_info_result.sort_by(|f1, f2| alphanumeric_sort::compare_path(&f1.path, &f2.path));
         Ok(file_info_result)
     }
@@ -352,34 +351,18 @@ impl ParquetDataset {
     /// `max_files` caps how many footers are read; the totals are then extrapolated to the full
     /// file count, making them approximate. `None` reads every footer and is exact.
     pub fn get_metadata(
-        &mut self,
+        &self,
         max_files: Option<usize>,
-    ) -> Result<ParquetMetadata, DiscoParquetError> {
-        // MTIME CHECK WILL BE REMOVED AND THE CODE WILL BE MASSIVELY SIMPLIFIED IN THE FUTURE.
-        // Caches are to become load-once with no filesystem revalidation. Note that this stats the
-        // dataset directory on every call, before even looking at whether a cache entry exists,
-        // and that it only covers the root directory rather than the whole recursive walk.
-        let local_last_modified: Option<std::time::SystemTime> =
-            if let DatasetSource::Local(state) = &self.source {
-                Some(fs::metadata(&state.source)?.modified()?)
-            } else {
-                None
-            };
-
-        if let Some(cached) = self.get_cached_metadata() {
-            let cache_valid = match &self.source {
-                DatasetSource::Local(_) => {
-                    matches!(local_last_modified, Some(current_mtime) if matches!(cached.last_modified_timestamp, Some(cached_mtime) if current_mtime <= cached_mtime))
-                        && max_files.eq(&cached.computed_with_max_files)
-                }
-                DatasetSource::Remote(_) => max_files.eq(&cached.computed_with_max_files),
-            };
-            if cache_valid {
-                return Ok(cached.metadata.clone());
-            }
+    ) -> Result<Arc<ParquetMetadata>, DiscoParquetError> {
+        // Load-once: no filesystem revalidation, so nothing is stat'd here. `max_files` is still
+        // checked because it changes what the cached answer means, not whether it is stale.
+        if let Some(cached) = self.cached_metadata.load_full()
+            && cached.computed_with_max_files == max_files
+        {
+            return Ok(Arc::clone(&cached.metadata));
         }
 
-        let metadata = if self.metadata_sidecar_file.is_some() {
+        let metadata = Arc::new(if self.metadata_sidecar_file.is_some() {
             let source_path = match &self.source {
                 DatasetSource::Local(s) => s.source.clone(),
                 DatasetSource::Remote(s) => PathBuf::from(&s.prefix),
@@ -391,9 +374,9 @@ impl ParquetDataset {
                 .build()?
         } else {
             block_on(self.gather_metadata_from_file_footers(max_files))?
-        };
+        });
 
-        self.cache_metadata(metadata.clone(), local_last_modified, max_files);
+        self.store_cached_metadata(&metadata, max_files);
         Ok(metadata)
     }
 }
@@ -402,7 +385,7 @@ impl ParquetFile {
     /// Row group information for this file.
     ///
     /// Unlike the dataset equivalent there is no sampling to do, so no `max_files` and no `Vec`.
-    pub fn row_group_info(&mut self) -> Result<ParquetFileInfo, DiscoParquetError> {
+    pub fn row_group_info(&self) -> Result<ParquetFileInfo, DiscoParquetError> {
         let metadata = self.get_metadata()?;
         let path = match &self.source {
             FileSource::Local(p) => p.clone(),
@@ -416,7 +399,7 @@ impl ParquetFile {
     }
 
     /// Metadata read from this file's footer. Always exact.
-    pub fn get_metadata(&mut self) -> Result<ParquetMetadata, DiscoParquetError> {
+    pub fn get_metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
         let (raw_meta, path_buf) = match &self.source {
             FileSource::Local(path) => {
                 let meta = get_metadata_for_file(path.clone())?;

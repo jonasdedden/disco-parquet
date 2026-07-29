@@ -114,7 +114,7 @@ impl ParquetFile {
         self.cached_metadata = None;
     }
 
-    pub fn head(&mut self, n: usize) -> Result<RowSelection, DiscoParquetError> {
+    pub fn head(&self, n: usize) -> Result<RowSelection, DiscoParquetError> {
         let total_rows = self.num_rows_as_usize()?;
         if n >= total_rows {
             Ok(vec![RowSelector::select(total_rows)].into())
@@ -126,7 +126,7 @@ impl ParquetFile {
     /// The file's row count as a `usize`, for the row-selection API.
     ///
     /// Parquet stores row counts as `i64`; a negative one means the footer is corrupt.
-    fn num_rows_as_usize(&mut self) -> Result<usize, DiscoParquetError> {
+    fn num_rows_as_usize(&self) -> Result<usize, DiscoParquetError> {
         let num_rows = self.metadata()?.num_rows;
         usize::try_from(num_rows).map_err(|_| {
             DiscoParquetError::InvalidMetadata(format!(
@@ -135,7 +135,7 @@ impl ParquetFile {
         })
     }
 
-    pub fn tail(&mut self, n: usize) -> Result<RowSelection, DiscoParquetError> {
+    pub fn tail(&self, n: usize) -> Result<RowSelection, DiscoParquetError> {
         let total_rows = self.num_rows_as_usize()?;
         if n >= total_rows {
             Ok(vec![RowSelector::select(total_rows)].into())
@@ -144,7 +144,7 @@ impl ParquetFile {
         }
     }
 
-    pub fn file_info(&mut self) -> Result<ParquetFileInfo, DiscoParquetError> {
+    pub fn file_info(&self) -> Result<ParquetFileInfo, DiscoParquetError> {
         self.row_group_info()
     }
 
@@ -164,7 +164,7 @@ impl ParquetFile {
         self.read_single_row_group(row_group_id, table_internal_batch_size, options)
     }
 
-    pub fn metadata(&mut self) -> Result<ParquetMetadata, DiscoParquetError> {
+    pub fn metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
         self.get_metadata()
     }
 }

@@ -101,7 +101,7 @@ use std::path::PathBuf;
 ))]
 pub fn repartition_dataset(
     py: Python<'_>,
-    dataset: &mut PyParquetDataset,
+    dataset: &PyParquetDataset,
     output_dir: PathBuf,
     target_rows_per_row_group: NonZeroUsize,
     target_rows_per_file: NonZeroUsize,
@@ -156,6 +156,7 @@ pub fn repartition_dataset(
                 } else {
                     let column_compression_from_source_dataset = metadata
                         .column_compression
+                        .as_ref()
                         .ok_or(DiscoParquetError::InvalidMetadata(String::from(
                             "Unable to determine compression of source dataset from parquet metadata",
                         ))).into_py()?
@@ -179,7 +180,10 @@ pub fn repartition_dataset(
 
         ParquetDatasetWriter::try_new(
             output_dir,
-            explicit_schema.clone().unwrap_or(metadata.schema).into(),
+            explicit_schema
+                .clone()
+                .unwrap_or_else(|| metadata.schema.clone())
+                .into(),
             &WriterOptions {
                 writer_version: writer_version.into(),
                 target_rows_per_row_group,

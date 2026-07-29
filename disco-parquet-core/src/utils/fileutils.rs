@@ -129,3 +129,17 @@ impl FileWriter {
         }))
     }
 }
+
+/// Recover an object-store key from the `PathBuf` the traversal API stores it in.
+///
+/// Remote datasets keep their keys as `PathBuf` so that local and remote sources share one
+/// listing type. Keys originate as `String`s from the object store, so this conversion cannot
+/// actually fail; it returns a `Result` rather than panicking because the type system cannot say so.
+pub fn key_from_path(path: &std::path::Path) -> Result<&str, crate::errors::DiscoParquetError> {
+    path.to_str().ok_or_else(|| {
+        crate::errors::DiscoParquetError::InvalidParameters(format!(
+            "Object-store key is not valid UTF-8: {}",
+            path.display()
+        ))
+    })
+}
