@@ -93,7 +93,7 @@ impl PyParquetMetadata {
     /// approximated. Check whether `approximated_with_num_files` is equal to `total_num_files` to
     /// determine if it is precise or not.
     #[getter]
-    fn num_rows(&self) -> usize {
+    fn num_rows(&self) -> i64 {
         self.0.num_rows
     }
 

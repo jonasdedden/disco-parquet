@@ -1,7 +1,6 @@
 use arrow::datatypes::Schema;
 use fs_err as fs;
 use log::warn;
-use num::{Integer, ToPrimitive};
 use parquet::arrow::parquet_to_arrow_schema;
 use parquet::basic::Compression;
 use parquet::file::metadata::{
@@ -187,10 +186,10 @@ impl ParquetMetadataBuilder {
         row_groups
             .sort_by(|rg1, rg2| alphanumeric_sort::compare_path(&rg1.file_name, &rg2.file_name));
 
-        let memory_size = self.extrapolate_value_to_all_files(&self.memory_size, "memory_size")?;
-        let num_row_groups =
-            self.extrapolate_value_to_all_files(&self.num_row_groups, "num_row_groups")?;
-        let num_rows = self.extrapolate_value_to_all_files(&self.num_rows, "num_rows")?;
+        let ratio = self.extrapolation_ratio();
+        let memory_size = (self.memory_size as f64 * ratio).round() as usize;
+        let num_row_groups = (self.num_row_groups as f64 * ratio).round() as usize;
+        let num_rows = (self.num_rows as f64 * ratio).round() as i64;
 
         let FileMetadataFields {
             version,
@@ -254,30 +253,16 @@ impl ParquetMetadataBuilder {
         Ok(())
     }
 
-    fn extrapolate_value_to_all_files<N>(
-        &self,
-        value: &N,
-        field_name: &str,
-    ) -> Result<usize, DiscoParquetError>
-    where
-        N: ToPrimitive + Integer,
-    {
-        let approx_len = self.approximated_with_files.len();
-        let value_usize = value
-            .to_usize()
-            .ok_or(DiscoParquetError::InvalidMetadata(format!(
-                "Invalid value {:?} for field: {}. Value lies out of range: [0, {}].",
-                value.to_isize().or(None),
-                field_name,
-                usize::MAX
-            )))?;
-
-        if approx_len == 0 {
-            return Ok(value_usize);
+    /// How much to scale the sampled totals by to cover the whole dataset.
+    ///
+    /// 1.0 when no sampling took place, which is the case for a single file and for sidecar
+    /// metadata that already describes every file.
+    fn extrapolation_ratio(&self) -> f64 {
+        let num_sampled_files = self.approximated_with_files.len();
+        if num_sampled_files == 0 {
+            return 1.0;
         }
-
-        let ratio: f64 = self.total_all_files as f64 / approx_len as f64;
-        Ok((value_usize as f64 * ratio).round() as usize)
+        self.total_all_files as f64 / num_sampled_files as f64
     }
 }
 
@@ -287,7 +272,8 @@ pub struct ParquetMetadata {
     pub created_by: Option<String>,
     pub memory_size: usize,
     pub total_num_files: usize,
-    pub num_rows: usize,
+    /// `i64` to match `RowGroupMetadata::num_rows` and the Parquet format itself.
+    pub num_rows: i64,
     pub num_row_groups: usize,
     pub row_groups: Vec<RowGroupMetadata>,
     pub column_compression: Option<ColumnCompressionMap>,
@@ -315,18 +301,18 @@ pub struct ParquetFileInfo {
     pub num_rows_per_row_group: Vec<i64>,
 }
 
-impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
+impl TryFrom<ParquetMetadata> for Vec<ParquetFileInfo> {
     type Error = DiscoParquetError;
 
-    fn try_into(self) -> Result<Vec<ParquetFileInfo>, Self::Error> {
-        let mut file_path_to_file_info: HashMap<PathBuf, ParquetFileInfo> = self
+    fn try_from(metadata: ParquetMetadata) -> Result<Self, Self::Error> {
+        let mut file_path_to_file_info: HashMap<PathBuf, ParquetFileInfo> = metadata
             .approximated_with_files
             .iter()
             .map(|file| {
                 (
-                    self.source.join(file),
+                    metadata.source.join(file),
                     ParquetFileInfo {
-                        path: self.source.join(file),
+                        path: metadata.source.join(file),
                         num_row_groups: 0,
                         num_rows_per_row_group: Vec::new(),
                     },
@@ -334,9 +320,9 @@ impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
             })
             .collect();
 
-        let row_groups = self.row_groups;
+        let row_groups = metadata.row_groups;
         for rg in row_groups {
-            let file_path = self.source.join(rg.file_name);
+            let file_path = metadata.source.join(rg.file_name);
             let fileinfo = file_path_to_file_info
                 .get_mut(&file_path)
                 .ok_or_else(|| DiscoParquetError::InvalidParameters(format!("Row group found with path {file_path:?} that wasn't expected to part of the dataset.")))?;
@@ -347,20 +333,11 @@ impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
     }
 }
 
-pub trait MetadataReader {
-    fn row_groups_by_file(
-        &mut self,
-        max_files: Option<usize>,
-    ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError>;
-
-    fn get_metadata(
-        &mut self,
-        max_files: Option<usize>,
-    ) -> Result<ParquetMetadata, DiscoParquetError>;
-}
-
-impl MetadataReader for ParquetDataset {
-    fn row_groups_by_file(
+impl ParquetDataset {
+    /// Per-file row group information, ordered by path.
+    ///
+    /// Reads at most `max_files` footers; see [`Self::get_metadata`].
+    pub fn row_groups_by_file(
         &mut self,
         max_files: Option<usize>,
     ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
@@ -370,7 +347,11 @@ impl MetadataReader for ParquetDataset {
         Ok(file_info_result)
     }
 
-    fn get_metadata(
+    /// Metadata for the dataset, aggregated across file footers.
+    ///
+    /// `max_files` caps how many footers are read; the totals are then extrapolated to the full
+    /// file count, making them approximate. `None` reads every footer and is exact.
+    pub fn get_metadata(
         &mut self,
         max_files: Option<usize>,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
@@ -417,25 +398,25 @@ impl MetadataReader for ParquetDataset {
     }
 }
 
-impl MetadataReader for ParquetFile {
-    fn row_groups_by_file(
-        &mut self,
-        _: Option<usize>,
-    ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
-        let metadata = self.get_metadata(None)?;
+impl ParquetFile {
+    /// Row group information for this file.
+    ///
+    /// Unlike the dataset equivalent there is no sampling to do, so no `max_files` and no `Vec`.
+    pub fn row_group_info(&mut self) -> Result<ParquetFileInfo, DiscoParquetError> {
+        let metadata = self.get_metadata()?;
         let path = match &self.source {
             FileSource::Local(p) => p.clone(),
             FileSource::Remote { path, .. } => PathBuf::from(path),
         };
-        let parquet_info = ParquetFileInfo {
+        Ok(ParquetFileInfo {
             path,
             num_row_groups: metadata.row_groups.len(),
             num_rows_per_row_group: metadata.row_groups.iter().map(|rg| rg.num_rows).collect(),
-        };
-        Ok(vec![parquet_info])
+        })
     }
 
-    fn get_metadata(&mut self, _: Option<usize>) -> Result<ParquetMetadata, DiscoParquetError> {
+    /// Metadata read from this file's footer. Always exact.
+    pub fn get_metadata(&mut self) -> Result<ParquetMetadata, DiscoParquetError> {
         let (raw_meta, path_buf) = match &self.source {
             FileSource::Local(path) => {
                 let meta = get_metadata_for_file(path.clone())?;

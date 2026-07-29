@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::record_data_reader::RowGroupReadResult;
 use crate::parquet::{
-    metadata_reader::{MetadataReader, ParquetFileInfo},
+    metadata_reader::ParquetFileInfo,
     record_data_reader::{FileRecordBatchIterator, ReadOptions},
 };
 use crate::storage::RemoteFile;
@@ -115,7 +115,7 @@ impl ParquetFile {
     }
 
     pub fn head(&mut self, n: usize) -> Result<RowSelection, DiscoParquetError> {
-        let total_rows = self.metadata()?.num_rows;
+        let total_rows = self.num_rows_as_usize()?;
         if n >= total_rows {
             Ok(vec![RowSelector::select(total_rows)].into())
         } else {
@@ -123,8 +123,20 @@ impl ParquetFile {
         }
     }
 
+    /// The file's row count as a `usize`, for the row-selection API.
+    ///
+    /// Parquet stores row counts as `i64`; a negative one means the footer is corrupt.
+    fn num_rows_as_usize(&mut self) -> Result<usize, DiscoParquetError> {
+        let num_rows = self.metadata()?.num_rows;
+        usize::try_from(num_rows).map_err(|_| {
+            DiscoParquetError::InvalidMetadata(format!(
+                "File reports an invalid row count of {num_rows}"
+            ))
+        })
+    }
+
     pub fn tail(&mut self, n: usize) -> Result<RowSelection, DiscoParquetError> {
-        let total_rows = self.metadata()?.num_rows;
+        let total_rows = self.num_rows_as_usize()?;
         if n >= total_rows {
             Ok(vec![RowSelector::select(total_rows)].into())
         } else {
@@ -132,22 +144,8 @@ impl ParquetFile {
         }
     }
 
-    pub fn gather_parquet_file_info(&mut self) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
-        self.row_groups_by_file(None)
-    }
-
     pub fn file_info(&mut self) -> Result<ParquetFileInfo, DiscoParquetError> {
-        let file_infos = self.gather_parquet_file_info()?;
-        match file_infos.as_slice() {
-            [] => Err(DiscoParquetError::InvalidParameters(
-                "No Parquet file info could be found".to_owned(),
-            )),
-            [file_info] => Ok(file_info.clone()),
-            _ => Err(DiscoParquetError::InvalidParameters(format!(
-                "Expected exactly 1 Parquet file info, found {}",
-                file_infos.len()
-            ))),
-        }
+        self.row_group_info()
     }
 
     pub fn iter_row_batches(
@@ -167,6 +165,6 @@ impl ParquetFile {
     }
 
     pub fn metadata(&mut self) -> Result<ParquetMetadata, DiscoParquetError> {
-        self.get_metadata(None)
+        self.get_metadata()
     }
 }

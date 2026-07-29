@@ -8,7 +8,6 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_FILE_BUFFER_SIZE,
     DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
 };
-use disco_parquet_core::parquet::metadata_reader::MetadataReader;
 use disco_parquet_core::parquet::parquet_writer::{
     DatasetWriterOptions, ParquetDatasetWriter, WriterOptions,
 };
@@ -132,7 +131,9 @@ pub fn repartition_dataset(
     let explicit_schema = schema.map(|py_schema| py_schema.0);
     let metadata = dataset.0.get_metadata(None).into_py()?;
 
-    let total_num_rows = metadata.num_rows;
+    // Clamp rather than fail: a negative row count means corrupt metadata, and treating it as an
+    // empty input still writes a valid (empty) output dataset.
+    let total_num_rows = usize::try_from(metadata.num_rows).unwrap_or(0);
     let expected_amount_of_files = total_num_rows.div_ceil(target_rows_per_file.get()).max(1);
 
     let mut dataset_writer = {

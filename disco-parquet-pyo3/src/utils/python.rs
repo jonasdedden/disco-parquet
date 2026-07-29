@@ -165,39 +165,39 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyCompression {
     }
 }
 
-impl TryInto<PyCompression> for &str {
+impl TryFrom<&str> for PyCompression {
     type Error = ParquetError;
-    fn try_into(self) -> Result<PyCompression, Self::Error> {
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
         if let Some(remapped_codec) = PY_TO_RUST_CODECS
             .iter()
-            .find(|(py_name, _)| *py_name == self)
+            .find(|(py_name, _)| *py_name == value)
             .map(|(_, rust_codec)| rust_codec)
         {
-            return Ok(PyCompression(*remapped_codec));
+            return Ok(Self(*remapped_codec));
         }
-        match self {
+        match value {
             "GZIP" | "gzip" => {
                 warn!(
                     "No compression level supplied for 'gzip': choosing default level {:?}",
                     GzipLevel::default()
                 );
-                Ok(PyCompression(Compression::GZIP(GzipLevel::default())))
+                Ok(Self(Compression::GZIP(GzipLevel::default())))
             }
             "BROTLI" | "brotli" => {
                 warn!(
                     "No compression level supplied for 'brotli': choosing default level {:?}",
                     BrotliLevel::default()
                 );
-                Ok(PyCompression(Compression::BROTLI(BrotliLevel::default())))
+                Ok(Self(Compression::BROTLI(BrotliLevel::default())))
             }
             "ZSTD" | "zstd" => {
                 warn!(
                     "No compression level supplied for 'zstd': choosing default level {:?}",
                     ZstdLevel::default()
                 );
-                Ok(PyCompression(Compression::ZSTD(ZstdLevel::default())))
+                Ok(Self(Compression::ZSTD(ZstdLevel::default())))
             }
-            _ => Ok(PyCompression(Compression::from_str(self)?)),
+            _ => Ok(Self(Compression::from_str(value)?)),
         }
     }
 }

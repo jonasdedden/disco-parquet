@@ -193,19 +193,14 @@ where
         HashMap::<String, Statistics>::new(),
         |mut acc, maybe_batch| {
             let batch = maybe_batch?;
-            for column in column_names.iter() {
-                let statistics = calc_statistics(
-                    batch.column_by_name(column).map_or_else(
-                        || Err(DiscoParquetError::ColumnNotFound(column.to_string())),
-                        Ok,
-                    )?,
-                    count_lines,
-                    count_bytes,
-                    count_chars,
-                )?;
-                acc.entry(column.to_string())
-                    .or_insert(Statistics::new(count_lines, count_bytes, count_chars))
-                    .add_assign(statistics);
+            for column in column_names {
+                let array = batch
+                    .column_by_name(column)
+                    .ok_or_else(|| DiscoParquetError::ColumnNotFound(column.clone()))?;
+                let statistics = calc_statistics(array, count_lines, count_bytes, count_chars)?;
+                *acc.entry(column.clone())
+                    .or_insert_with(|| Statistics::new(count_lines, count_bytes, count_chars)) +=
+                    statistics;
             }
             Ok::<_, DiscoParquetError>(acc)
         },

@@ -115,17 +115,9 @@ impl PyParquetFile {
     /// This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
     /// `.file_info` can be more canonical to use for a single file and is returning the same data.
     fn gather_parquet_file_info(&mut self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
-        // What purpose does it solve that this returns a list of ParquetFileInfos, even though it
-        // fundamentally only makes sense that this has exactly one item?
-        py.detach(|| {
-            Ok(self
-                .0
-                .gather_parquet_file_info()
-                .into_py()?
-                .into_iter()
-                .map(PyParquetFileInfo)
-                .collect())
-        })
+        // A single file has exactly one entry. The list only exists so that the signature matches
+        // `ParquetDataset`, so it is built here at the boundary rather than in the core crate.
+        py.detach(|| Ok(vec![PyParquetFileInfo(self.0.file_info().into_py()?)]))
     }
 
     /// Given a parquet file, return a ParquetFileInfo object,
@@ -344,7 +336,7 @@ impl PyParquetFile {
                 batches,
                 &request,
                 // A single file knows its exact row count from the footer.
-                extrapolate.then_some(|| Ok(self.0.metadata().into_py()?.num_rows as i64)),
+                extrapolate.then_some(|| Ok(self.0.metadata().into_py()?.num_rows)),
             )
         })
     }

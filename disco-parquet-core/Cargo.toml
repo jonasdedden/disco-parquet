@@ -11,7 +11,6 @@ arrow = { workspace = true, features = [] }
 parquet = { workspace = true, features = ["async"] }
 fs-err = { workspace = true, features = ["tokio"] }
 log = { workspace = true }
-num = "0.4.3"
 tokio = { version = "1.47.1", features = ["rt", "rt-multi-thread", "fs", "io-util", "sync"] }
 alphanumeric-sort = "1.5.3"
 

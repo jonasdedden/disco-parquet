@@ -14,8 +14,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::{
     constants::{DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION},
     metadata_reader::{
-        MetadataReader, ParquetFileInfo, ParquetMetadata, ParquetMetadataBuilder,
-        UseMetadataFileParam,
+        ParquetFileInfo, ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam,
     },
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
@@ -590,7 +589,7 @@ impl ParquetDataset {
         &mut self,
         num_footers: Option<usize>,
     ) -> Result<i64, DiscoParquetError> {
-        Ok(self.get_metadata(num_footers)?.num_rows as i64)
+        Ok(self.get_metadata(num_footers)?.num_rows)
     }
 
     pub fn gather_parquet_file_info(&mut self) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {

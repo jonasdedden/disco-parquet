@@ -1,6 +1,5 @@
 use arrow::datatypes::Schema;
 use arrow::pyarrow::PyArrowType;
-use disco_parquet_core::parquet::metadata_reader::MetadataReader;
 use pyo3;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::{collections::HashMap, path::PathBuf};
