@@ -1,8 +1,6 @@
-use arrow::datatypes::Schema;
 use futures::{StreamExt, stream::FuturesUnordered};
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, ObjectStore};
-use parquet::arrow::arrow_reader::RowSelection;
 use parquet::file::metadata::ParquetMetaData as RustParquetMetadata;
 use std::collections::HashSet;
 use std::path::StripPrefixError;
@@ -18,7 +16,7 @@ use crate::parquet::{
         MetadataReader, ParquetFileInfo, ParquetMetadata, ParquetMetadataBuilder,
         UseMetadataFileParam,
     },
-    record_data_reader::DatasetRecordBatchIterator,
+    record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
 use crate::utils::metadata::{
     get_metadata_for_file, get_metadata_for_file_async, get_metadata_for_path_async,
@@ -601,12 +599,9 @@ impl ParquetDataset {
 
     pub fn read_row_batches(
         &mut self,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
+        options: ReadOptions,
     ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
-        self.try_init_row_batch_iterator(batch_size, column_names, schema, row_selection)
+        self.try_init_row_batch_iterator(options)
     }
 
     pub fn num_files(&mut self) -> Result<usize, DiscoParquetError> {

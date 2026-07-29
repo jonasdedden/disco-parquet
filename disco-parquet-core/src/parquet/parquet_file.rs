@@ -3,16 +3,15 @@ use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::record_data_reader::RowGroupReadResult;
 use crate::parquet::{
     metadata_reader::{MetadataReader, ParquetFileInfo},
-    record_data_reader::FileRecordBatchIterator,
+    record_data_reader::{FileRecordBatchIterator, ReadOptions},
 };
 use crate::storage::RemoteFile;
 use crate::utils::metadata::get_metadata_for_path_async;
 use crate::utils::runtime::block_on;
-use arrow::datatypes::Schema;
 use fs_err;
 use object_store::ObjectStore;
 use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, RowSelection, RowSelectionPolicy, RowSelector,
+    ArrowReaderMetadata, ArrowReaderOptions, RowSelection, RowSelector,
 };
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
@@ -153,40 +152,18 @@ impl ParquetFile {
 
     pub fn iter_row_batches(
         &self,
-        row_group_ids: Option<Vec<usize>>,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
-        row_selection_policy: Option<RowSelectionPolicy>,
+        options: ReadOptions,
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
-        self.init_row_batch_iterator(
-            row_group_ids,
-            batch_size,
-            column_names,
-            schema,
-            row_selection,
-            row_selection_policy,
-        )
+        self.init_row_batch_iterator(Arc::new(options))
     }
 
     pub fn read_row_group(
         &self,
         row_group_id: usize,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
         table_internal_batch_size: Option<usize>,
-        row_selection: Option<RowSelection>,
-        row_selection_policy: Option<RowSelectionPolicy>,
+        options: ReadOptions,
     ) -> Result<RowGroupReadResult, DiscoParquetError> {
-        self.read_single_row_group(
-            row_group_id,
-            column_names,
-            schema,
-            table_internal_batch_size,
-            row_selection,
-            row_selection_policy,
-        )
+        self.read_single_row_group(row_group_id, table_internal_batch_size, options)
     }
 
     pub fn metadata(&mut self) -> Result<ParquetMetadata, DiscoParquetError> {

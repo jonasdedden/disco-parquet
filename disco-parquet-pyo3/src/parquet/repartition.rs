@@ -9,7 +9,10 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
 };
 use disco_parquet_core::parquet::metadata_reader::MetadataReader;
-use disco_parquet_core::parquet::parquet_writer::ParquetDatasetWriter;
+use disco_parquet_core::parquet::parquet_writer::{
+    DatasetWriterOptions, ParquetDatasetWriter, WriterOptions,
+};
+use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use log::{info, warn};
 use parquet::basic::Compression;
 use parquet::schema::types::ColumnPath;
@@ -176,30 +179,33 @@ pub fn repartition_dataset(
         ParquetDatasetWriter::try_new(
             output_dir,
             explicit_schema.clone().unwrap_or(metadata.schema).into(),
-            writer_version.into(),
-            target_rows_per_row_group,
-            target_rows_per_file,
-            column_compression,
-            compression,
-            statistics_enabled.map(std::convert::Into::into),
-            statistics_truncate_length,
-            column_index_truncate_length,
-            coerce_types,
-            None,
-            Some(expected_amount_of_files),
-            Some(DEFAULT_FILE_BUFFER_SIZE),
+            &WriterOptions {
+                writer_version: writer_version.into(),
+                target_rows_per_row_group,
+                column_compression,
+                compression,
+                statistics_enabled: statistics_enabled.map(std::convert::Into::into),
+                statistics_truncate_length,
+                column_index_truncate_length,
+                coerce_types,
+            },
+            DatasetWriterOptions {
+                target_rows_per_file,
+                filename_index_digits: None,
+                num_expected_files: Some(expected_amount_of_files),
+                file_buffer_size: Some(DEFAULT_FILE_BUFFER_SIZE),
+            },
         )
         .into_py()?
     };
 
     let mut record_batch_iterator = dataset
         .0
-        .try_init_row_batch_iterator(
-            batch_size.or(Some(target_rows_per_row_group.into())),
-            None,
-            explicit_schema,
-            None,
-        )
+        .try_init_row_batch_iterator(ReadOptions {
+            batch_size: batch_size.or(Some(target_rows_per_row_group.into())),
+            schema: explicit_schema,
+            ..Default::default()
+        })
         .into_py()?
         .enumerate();
 

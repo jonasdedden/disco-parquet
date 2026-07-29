@@ -26,6 +26,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+/// What the caller asked for when reading record batches.
+///
+/// Kept separate from the properties of the thing being read (buffer sizes, cached footers,
+/// read-ahead depth), which belong to the file or dataset rather than to the request.
+///
+/// Readers hold this behind an `Arc`: a dataset applies one request across every file it opens, so
+/// sharing it means opening a file no longer re-clones the projection and target schema.
+#[derive(Default, Clone)]
+pub struct ReadOptions {
+    /// Restrict reading to these row groups. Indices are relative to the file.
+    pub row_group_ids: Option<Vec<usize>>,
+    /// Rows per emitted `RecordBatch`.
+    pub batch_size: Option<usize>,
+    /// Read only these columns. `None` reads all of them.
+    pub column_names: Option<Vec<String>>,
+    /// Coerce each batch to this schema.
+    pub schema: Option<Schema>,
+    /// Skip rows before fetching column data. For datasets this applies per file.
+    pub row_selection: Option<RowSelection>,
+    pub row_selection_policy: Option<RowSelectionPolicy>,
+}
+
 /// Coerce `batch` to `target_schema` if set and if schemas differ; otherwise return as-is.
 fn coerce_batch(
     batch: RecordBatch,
@@ -73,11 +95,8 @@ pub struct DatasetRecordBatchIterator {
     /// Pre-constructed readers for upcoming files (remote only).  Each reader's background
     /// fetch task is started eagerly when the reader is added to this buffer.
     prefetched_readers: VecDeque<FileRecordBatchIterator>,
-    row_group_ids: Option<Vec<usize>>,
-    batch_size: Option<usize>,
-    column_names: Option<Vec<String>>,
-    schema: Option<Schema>,
-    row_selection: Option<RowSelection>,
+    /// The read request, shared by every file this iterator opens.
+    options: Arc<ReadOptions>,
     /// Buffer size for local file reads. `None` disables buffering.
     file_buffer_size: Option<usize>,
     /// Number of additional files to open concurrently ahead of the current file.
@@ -93,14 +112,9 @@ impl DatasetRecordBatchIterator {
         match &self.store {
             None => LocalFileRecordBatchReader::try_new(
                 path,
-                self.row_group_ids.clone(),
-                self.batch_size,
-                self.column_names.clone(),
-                self.schema.clone(),
-                self.row_selection.clone(),
-                None,
                 None,
                 self.file_buffer_size,
+                Arc::clone(&self.options),
             )
             .map(FileRecordBatchIterator::Local),
             Some(store) => Ok(FileRecordBatchIterator::Remote(
@@ -109,14 +123,9 @@ impl DatasetRecordBatchIterator {
                     path.to_str()
                         .expect("object-store keys are always valid UTF-8"),
                     None,
-                    self.row_group_ids.clone(),
-                    self.batch_size,
-                    self.column_names.clone(),
-                    self.schema.clone(),
-                    self.row_selection.clone(),
-                    None,
                     None,
                     self.read_ahead_batches,
+                    Arc::clone(&self.options),
                 ),
             )),
         }
@@ -190,21 +199,15 @@ impl Iterator for DatasetRecordBatchIterator {
 
 pub struct LocalFileRecordBatchReader {
     reader: ParquetRecordBatchReader,
-    schema: Option<Schema>,
+    options: Arc<ReadOptions>,
 }
 
 impl LocalFileRecordBatchReader {
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         path: &std::path::Path,
-        row_group_ids: Option<Vec<usize>>,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
         cached_metadata: Option<ArrowReaderMetadata>,
-        row_selection_policy: Option<RowSelectionPolicy>,
         file_buffer_size: Option<usize>,
+        options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
         let file = FileReader::new(path.to_path_buf(), file_buffer_size)?;
 
@@ -213,30 +216,30 @@ impl LocalFileRecordBatchReader {
             None => ParquetRecordBatchReaderBuilder::try_new(file)?,
         };
 
-        builder = builder.with_batch_size(batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
+        builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
 
-        if let Some(ids) = row_group_ids {
-            builder = builder.with_row_groups(ids);
+        if let Some(ids) = &options.row_group_ids {
+            builder = builder.with_row_groups(ids.clone());
         }
-        if let Some(col_names) = column_names {
+        if let Some(col_names) = &options.column_names {
             let parquet_schema = builder.parquet_schema().clone();
             let arrow_schema = Arc::clone(builder.schema());
             builder = builder.with_projection(column_projection_mask(
                 &parquet_schema,
                 &arrow_schema,
-                &col_names,
+                col_names,
             ));
         }
-        if let Some(selection) = row_selection {
-            builder = builder.with_row_selection(selection);
+        if let Some(selection) = &options.row_selection {
+            builder = builder.with_row_selection(selection.clone());
         }
-        if let Some(policy) = row_selection_policy {
+        if let Some(policy) = options.row_selection_policy {
             builder = builder.with_row_selection_policy(policy);
         }
 
         Ok(Self {
             reader: builder.build()?,
-            schema,
+            options,
         })
     }
 }
@@ -247,7 +250,7 @@ impl Iterator for LocalFileRecordBatchReader {
     fn next(&mut self) -> Option<Self::Item> {
         self.reader.next().map(|res| {
             res.map_err(DiscoParquetError::from)
-                .and_then(|batch| coerce_batch(batch, self.schema.as_ref()))
+                .and_then(|batch| coerce_batch(batch, self.options.schema.as_ref()))
         })
     }
 }
@@ -257,45 +260,29 @@ pub struct RemoteFileRecordBatchReader {
     store: Arc<dyn ObjectStore>,
     path: String,
     content_length: Option<u64>,
-    row_group_ids: Option<Vec<usize>>,
-    batch_size: Option<usize>,
-    column_names: Option<Vec<String>>,
-    schema: Option<Schema>,
-    row_selection: Option<RowSelection>,
     cached_metadata: Option<ArrowReaderMetadata>,
-    row_selection_policy: Option<RowSelectionPolicy>,
     read_ahead_batches: usize,
+    options: Arc<ReadOptions>,
     /// Populated on the first call to `next()`.
     receiver: Option<mpsc::Receiver<Result<RecordBatch, DiscoParquetError>>>,
 }
 
 impl RemoteFileRecordBatchReader {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         store: &Arc<dyn ObjectStore>,
         path: &str,
         content_length: Option<u64>,
-        row_group_ids: Option<Vec<usize>>,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
         cached_metadata: Option<ArrowReaderMetadata>,
-        row_selection_policy: Option<RowSelectionPolicy>,
         read_ahead_batches: usize,
+        options: Arc<ReadOptions>,
     ) -> Self {
         Self {
             store: Arc::clone(store),
             path: path.to_owned(),
             content_length,
-            row_group_ids,
-            batch_size,
-            column_names,
-            schema,
-            row_selection,
             cached_metadata,
-            row_selection_policy,
             read_ahead_batches,
+            options,
             receiver: None,
         }
     }
@@ -320,13 +307,8 @@ impl RemoteFileRecordBatchReader {
         let store = Arc::clone(&self.store);
         let path = self.path.clone();
         let content_length = self.content_length;
-        let row_group_ids = self.row_group_ids.clone();
-        let batch_size = self.batch_size;
-        let column_names = self.column_names.clone();
-        let schema = self.schema.clone();
-        let row_selection = self.row_selection.clone();
         let cached_metadata = self.cached_metadata.clone();
-        let row_selection_policy = self.row_selection_policy;
+        let options = Arc::clone(&self.options);
 
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
@@ -343,24 +325,24 @@ impl RemoteFileRecordBatchReader {
                     None => ParquetRecordBatchStreamBuilder::new(async_reader).await?,
                 };
 
-                builder = builder.with_batch_size(batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
+                builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
 
-                if let Some(ids) = row_group_ids {
-                    builder = builder.with_row_groups(ids);
+                if let Some(ids) = &options.row_group_ids {
+                    builder = builder.with_row_groups(ids.clone());
                 }
-                if let Some(col_names) = column_names {
+                if let Some(col_names) = &options.column_names {
                     let parquet_schema = builder.parquet_schema().clone();
                     let arrow_schema = Arc::clone(builder.schema());
                     builder = builder.with_projection(column_projection_mask(
                         &parquet_schema,
                         &arrow_schema,
-                        &col_names,
+                        col_names,
                     ));
                 }
-                if let Some(selection) = row_selection {
-                    builder = builder.with_row_selection(selection);
+                if let Some(selection) = &options.row_selection {
+                    builder = builder.with_row_selection(selection.clone());
                 }
-                if let Some(policy) = row_selection_policy {
+                if let Some(policy) = options.row_selection_policy {
                     builder = builder.with_row_selection_policy(policy);
                 }
 
@@ -368,7 +350,7 @@ impl RemoteFileRecordBatchReader {
                 while let Some(result) = stream.next().await {
                     let batch = result
                         .map_err(DiscoParquetError::from)
-                        .and_then(|b| coerce_batch(b, schema.as_ref()));
+                        .and_then(|b| coerce_batch(b, options.schema.as_ref()));
                     // If the receiver has been dropped (consumer abandoned iteration),
                     // stop producing.
                     if sender.send(batch).await.is_err() {
@@ -429,28 +411,17 @@ impl Iterator for FileRecordBatchIterator {
 }
 
 impl ParquetFile {
-    #[allow(clippy::too_many_arguments)]
     pub fn init_row_batch_iterator(
         &self,
-        row_group_ids: Option<Vec<usize>>,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
-        row_selection_policy: Option<RowSelectionPolicy>,
+        options: Arc<ReadOptions>,
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.source {
             FileSource::Local(path) => Ok(FileRecordBatchIterator::Local(
                 LocalFileRecordBatchReader::try_new(
                     path,
-                    row_group_ids,
-                    batch_size,
-                    column_names,
-                    schema,
-                    row_selection,
                     self.cached_metadata.clone(),
-                    row_selection_policy,
                     self.file_buffer_size,
+                    options,
                 )?,
             )),
             FileSource::Remote {
@@ -462,42 +433,33 @@ impl ParquetFile {
                     store,
                     path,
                     *content_length,
-                    row_group_ids,
-                    batch_size,
-                    column_names,
-                    schema,
-                    row_selection,
                     self.cached_metadata.clone(),
-                    row_selection_policy,
                     DEFAULT_READ_AHEAD_BATCHES,
+                    options,
                 ),
             )),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Read one row group, either as a single batch or, when `table_internal_batch_size` is set,
+    /// as a series of batches to be assembled into a `Table`.
+    ///
+    /// Overrides `row_group_ids` and `batch_size` on the supplied options; the rest of the request
+    /// (projection, target schema, row selection) is honoured as given.
     pub fn read_single_row_group(
         &self,
         row_group_id: usize,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
         table_internal_batch_size: Option<usize>,
-        row_selection: Option<RowSelection>,
-        row_selection_policy: Option<RowSelectionPolicy>,
+        mut options: ReadOptions,
     ) -> Result<RowGroupReadResult, DiscoParquetError> {
         let path_buf = match &self.source {
             FileSource::Local(p) => p.clone(),
             FileSource::Remote { path, .. } => PathBuf::from(path),
         };
+        options.row_group_ids = Some(vec![row_group_id]);
+        options.batch_size = table_internal_batch_size.or(Some(MAX_BATCH_SIZE));
         let batches: Vec<RecordBatch> = self
-            .init_row_batch_iterator(
-                Some(vec![row_group_id]),
-                table_internal_batch_size.or(Some(MAX_BATCH_SIZE)),
-                column_names,
-                schema,
-                row_selection,
-                row_selection_policy,
-            )?
+            .init_row_batch_iterator(Arc::new(options))?
             .collect::<Result<Vec<_>, _>>()?;
 
         if batches.is_empty() {
@@ -530,10 +492,7 @@ impl ParquetFile {
 impl ParquetDataset {
     pub fn try_init_row_batch_iterator(
         &mut self,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<Schema>,
-        row_selection: Option<RowSelection>,
+        options: ReadOptions,
     ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
         let (store, file_buffer_size, prefetch_files, read_ahead_batches) = match &self.source {
             DatasetSource::Local(s) => (None, s.file_buffer_size, 0, DEFAULT_READ_AHEAD_BATCHES),
@@ -549,11 +508,7 @@ impl ParquetDataset {
             store,
             current_batch_reader: None,
             prefetched_readers: VecDeque::new(),
-            row_group_ids: None,
-            batch_size,
-            column_names,
-            schema,
-            row_selection,
+            options: Arc::new(options),
             file_buffer_size,
             prefetch_files,
             read_ahead_batches,

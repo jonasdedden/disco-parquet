@@ -17,6 +17,7 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_METADATA_FILE_NAME, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
+use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use disco_parquet_core::utils::itertools::TakeOptIterator;
 
 /// Reader for a directory of parquet files (a parquet dataset).
@@ -213,12 +214,13 @@ impl PyParquetDataset {
     ) -> PyResult<PyDatasetRecordBatchIterator> {
         py.detach(|| {
             self.0
-                .read_row_batches(
+                .read_row_batches(ReadOptions {
                     batch_size,
                     column_names,
-                    schema.map(|py_schema| py_schema.0),
-                    row_selection.map(|sel| sel.0),
-                )
+                    schema: schema.map(|py_schema| py_schema.0),
+                    row_selection: row_selection.map(|sel| sel.0),
+                    ..Default::default()
+                })
                 .into_py()
                 .map(PyDatasetRecordBatchIterator)
         })
@@ -318,12 +320,12 @@ impl PyParquetDataset {
 
             let raw_result = accumulate_statistics(
                 self.0
-                    .try_init_row_batch_iterator(
-                        Some(DEFAULT_BATCH_SIZE),
-                        Some(column_names.clone()),
-                        None,
-                        None, // No row selection for statistics
-                    )
+                    .try_init_row_batch_iterator(ReadOptions {
+                        batch_size: Some(DEFAULT_BATCH_SIZE),
+                        column_names: Some(column_names.clone()),
+                        // No row selection for statistics.
+                        ..Default::default()
+                    })
                     .into_py()?
                     .take_opt(num_row_batches),
                 &column_names,

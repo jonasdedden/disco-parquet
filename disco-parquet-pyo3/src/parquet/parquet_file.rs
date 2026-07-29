@@ -11,12 +11,13 @@ use disco_parquet_compute::statistics::{accumulate_statistics, extrapolate_stati
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
-use disco_parquet_core::parquet::record_data_reader::RowGroupReadResult;
+use disco_parquet_core::parquet::record_data_reader::{ReadOptions, RowGroupReadResult};
 use disco_parquet_core::storage::RemoteFile;
 use disco_parquet_core::utils::itertools::TakeOptIterator;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Reader for a single parquet file.
 ///
@@ -178,14 +179,14 @@ impl PyParquetFile {
     ) -> PyResult<PyFileRecordBatchIterator> {
         py.detach(|| {
             self.0
-                .iter_row_batches(
+                .iter_row_batches(ReadOptions {
                     row_group_ids,
                     batch_size,
                     column_names,
-                    schema.map(|py_schema| py_schema.0),
-                    row_selection.map(|sel| sel.0),
-                    row_selection_policy.map(std::convert::Into::into),
-                )
+                    schema: schema.map(|py_schema| py_schema.0),
+                    row_selection: row_selection.map(|sel| sel.0),
+                    row_selection_policy: row_selection_policy.map(std::convert::Into::into),
+                })
                 .into_py()
                 .map(PyFileRecordBatchIterator)
         })
@@ -249,11 +250,14 @@ impl PyParquetFile {
                 .0
                 .read_row_group(
                     row_group_id,
-                    column_names,
-                    schema.map(|py_schema| py_schema.0),
                     table_batch_size,
-                    row_selection.map(|py_selection| py_selection.0),
-                    row_selection_policy.map(std::convert::Into::into),
+                    ReadOptions {
+                        column_names,
+                        schema: schema.map(|py_schema| py_schema.0),
+                        row_selection: row_selection.map(|py_selection| py_selection.0),
+                        row_selection_policy: row_selection_policy.map(std::convert::Into::into),
+                        ..Default::default()
+                    },
                 )
                 .into_py()?;
             Ok(match result {
@@ -326,14 +330,12 @@ impl PyParquetFile {
 
             let raw_result = accumulate_statistics(
                 self.0
-                    .init_row_batch_iterator(
-                        None,
-                        Some(DEFAULT_BATCH_SIZE),
-                        Some(column_names.clone()),
-                        None,
-                        None, // No row selection for statistics
-                        None,
-                    )
+                    .init_row_batch_iterator(Arc::new(ReadOptions {
+                        batch_size: Some(DEFAULT_BATCH_SIZE),
+                        column_names: Some(column_names.clone()),
+                        // No row selection for statistics.
+                        ..Default::default()
+                    }))
                     .into_py()?
                     .take_opt(num_row_batches),
                 &column_names,

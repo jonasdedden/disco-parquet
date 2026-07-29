@@ -23,55 +23,83 @@ pub fn convert_arrow_metadata_to_parquet_metadata(
         .collect()
 }
 
+/// Parquet writer settings shared by the single-file and dataset writers.
+#[derive(Clone)]
+pub struct WriterOptions {
+    pub writer_version: WriterVersion,
+    pub target_rows_per_row_group: NonZeroUsize,
+    /// Per-column compression. Takes precedence over `compression`.
+    pub column_compression: Option<HashMap<ColumnPath, Compression>>,
+    /// Compression applied to every column not named in `column_compression`.
+    pub compression: Option<Compression>,
+    pub statistics_enabled: Option<EnabledStatistics>,
+    pub statistics_truncate_length: Option<NonZeroUsize>,
+    pub column_index_truncate_length: Option<NonZeroUsize>,
+    pub coerce_types: Option<bool>,
+}
+
+/// Settings that only apply when writing a dataset rather than a single file.
+#[derive(Clone, Copy)]
+pub struct DatasetWriterOptions {
+    pub target_rows_per_file: NonZeroUsize,
+    /// Zero-padding width for the index in output filenames. Inferred from
+    /// `num_expected_files` when `None`.
+    pub filename_index_digits: Option<usize>,
+    /// When set, output filenames gain a `-of-{n}` suffix.
+    pub num_expected_files: Option<usize>,
+    pub file_buffer_size: Option<usize>,
+}
+
+/// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
+///
+/// `schema` contributes only its key-value metadata, which is copied into the Parquet footer.
+fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterProperties {
+    let mut builder = WriterProperties::builder()
+        .set_writer_version(options.writer_version)
+        .set_max_row_group_row_count(Some(options.target_rows_per_row_group.get()))
+        .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
+            schema.metadata.clone(),
+        )))
+        .set_statistics_truncate_length(
+            options
+                .statistics_truncate_length
+                .map(std::num::NonZero::get),
+        )
+        .set_column_index_truncate_length(
+            options
+                .column_index_truncate_length
+                .map(std::num::NonZero::get),
+        );
+
+    if let Some(compression) = options.compression {
+        builder = builder.set_compression(compression);
+    }
+    if let Some(column_compression) = &options.column_compression {
+        for (column_path, compression) in column_compression {
+            builder = builder.set_column_compression(column_path.clone(), *compression);
+        }
+    }
+    if let Some(statistics_enabled) = options.statistics_enabled {
+        builder = builder.set_statistics_enabled(statistics_enabled);
+    }
+    if let Some(coerce_types) = options.coerce_types {
+        builder = builder.set_coerce_types(coerce_types);
+    }
+
+    builder.build()
+}
+
 pub struct ParquetFileWriter<W: Write + Send> {
     pub writer: Mutex<Option<ArrowWriter<W>>>,
 }
 
 impl<W: Write + Send> ParquetFileWriter<W> {
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         file: W,
         schema: Schema,
-        writer_version: WriterVersion,
-        target_rows_per_row_group: NonZeroUsize,
-        column_compression: Option<HashMap<ColumnPath, Compression>>,
-        compression: Option<Compression>,
-        statistics_enabled: Option<EnabledStatistics>,
-        statistics_truncate_length: Option<NonZeroUsize>,
-        column_index_truncate_length: Option<NonZeroUsize>,
-        coerce_types: Option<bool>,
+        options: &WriterOptions,
     ) -> Result<Self, DiscoParquetError> {
-        let props = {
-            let mut builder = WriterProperties::builder()
-                .set_writer_version(writer_version)
-                .set_max_row_group_row_count(Some(target_rows_per_row_group.get()))
-                .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
-                    schema.metadata.clone(),
-                )))
-                .set_statistics_truncate_length(
-                    statistics_truncate_length.map(std::num::NonZero::get),
-                )
-                .set_column_index_truncate_length(
-                    column_index_truncate_length.map(std::num::NonZero::get),
-                );
-
-            if let Some(compression) = compression {
-                builder = builder.set_compression(compression);
-            }
-            if let Some(column_compression) = column_compression {
-                for (column_path, compression) in column_compression {
-                    builder = builder.set_column_compression(column_path, compression);
-                }
-            }
-            if let Some(statistics_enabled) = statistics_enabled {
-                builder = builder.set_statistics_enabled(statistics_enabled);
-            }
-            if let Some(coerce_types) = coerce_types {
-                builder = builder.set_coerce_types(coerce_types);
-            }
-
-            builder.build()
-        };
+        let props = build_writer_properties(options, &schema);
 
         Ok(Self {
             writer: Mutex::new(Some(ArrowWriter::try_new_with_options(
@@ -174,71 +202,28 @@ pub struct ParquetDatasetWriter {
 }
 
 impl ParquetDatasetWriter {
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         directory: PathBuf,
         schema: SchemaRef,
-        writer_version: WriterVersion,
-        target_rows_per_row_group: NonZeroUsize,
-        target_rows_per_file: NonZeroUsize,
-        column_compression: Option<HashMap<ColumnPath, Compression>>,
-        compression: Option<Compression>,
-        statistics_enabled: Option<EnabledStatistics>,
-        statistics_truncate_length: Option<NonZeroUsize>,
-        column_index_truncate_length: Option<NonZeroUsize>,
-        coerce_types: Option<bool>,
-        filename_index_digits: Option<usize>,
-        num_expected_files: Option<usize>,
-        file_buffer_size: Option<usize>,
+        options: &WriterOptions,
+        dataset_options: DatasetWriterOptions,
     ) -> Result<Self, DiscoParquetError> {
-        if target_rows_per_file < target_rows_per_row_group {
+        if dataset_options.target_rows_per_file < options.target_rows_per_row_group {
             return Err(DiscoParquetError::InvalidParameters(format!(
                 "'target_rows_per_file' can't be less than 'target_rows_per_row_group'! \
-                (it was {target_rows_per_file} vs. {target_rows_per_row_group})"
+                (it was {} vs. {})",
+                dataset_options.target_rows_per_file, options.target_rows_per_row_group
             )));
         }
 
-        let props = {
-            let writer_props = {
-                let mut props_builder = WriterProperties::builder()
-                    .set_writer_version(writer_version)
-                    .set_max_row_group_row_count(Some(target_rows_per_row_group.get()))
-                    .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
-                        schema.metadata.clone(),
-                    )))
-                    .set_statistics_truncate_length(
-                        statistics_truncate_length.map(std::num::NonZero::get),
-                    )
-                    .set_column_index_truncate_length(
-                        column_index_truncate_length.map(std::num::NonZero::get),
-                    );
-
-                if let Some(compression) = compression {
-                    props_builder = props_builder.set_compression(compression);
-                }
-                if let Some(column_compression) = column_compression {
-                    for (column, compression) in column_compression {
-                        props_builder = props_builder.set_column_compression(column, compression)
-                    }
-                }
-                if let Some(statistics_enabled) = statistics_enabled {
-                    props_builder = props_builder.set_statistics_enabled(statistics_enabled);
-                }
-                if let Some(coerce_types) = coerce_types {
-                    props_builder = props_builder.set_coerce_types(coerce_types);
-                }
-
-                props_builder.build()
-            };
-
-            DatasetWriterProperties {
-                file_writer_properties: writer_props,
-                target_rows_per_file,
-                filename_index_digits: filename_index_digits
-                    .or(num_expected_files.map(|num| (num + 1).log10_ceil())),
-                num_expected_files,
-                file_buffer_size,
-            }
+        let props = DatasetWriterProperties {
+            file_writer_properties: build_writer_properties(options, &schema),
+            target_rows_per_file: dataset_options.target_rows_per_file,
+            filename_index_digits: dataset_options.filename_index_digits.or(dataset_options
+                .num_expected_files
+                .map(|num| (num + 1).log10_ceil())),
+            num_expected_files: dataset_options.num_expected_files,
+            file_buffer_size: dataset_options.file_buffer_size,
         };
 
         Ok(Self {
