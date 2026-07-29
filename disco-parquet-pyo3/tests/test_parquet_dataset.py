@@ -13,7 +13,14 @@ import pyarrow
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile, RowSelection, RowSelector, repartition_dataset
+from disco.parquet import (
+    ParquetDataset,
+    ParquetFile,
+    ParquetFileWriter,
+    RowSelection,
+    RowSelector,
+    repartition_dataset,
+)
 from disco.parquet.utils import div_ceil
 from tests.conftest import (
     DEFAULT_METADATA_FILENAME,
@@ -1156,13 +1163,62 @@ def test_metadata__multiple_schemas_in_dataset(tmp_path: Path) -> None:
 
     actual_metadata = ParquetDataset(source=tmp_path).metadata()
 
-    assert actual_metadata.additional_schemas
+    # The primary schema comes from the alphanumerically first file (`part-0.parquet`), not from
+    # whichever concurrent footer read happened to finish first, so this is stable across runs.
+    assert actual_metadata.schema == first_schema
+    assert actual_metadata.additional_schemas == [second_schema]
 
-    if actual_metadata.schema == first_schema:
+
+def test_metadata__is_deterministic_for_heterogeneous_dataset(tmp_path: Path) -> None:
+    """File footers are fetched concurrently and complete in arbitrary order.
+
+    The metadata fields that necessarily come from one single file (schema, version, created_by,
+    column_compression) must be picked deterministically rather than by completion order.
+    """
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    first_schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+    second_schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.large_string())])
+    data = {"A": ["1", "2", "3"]}
+
+    # `part-00` is the alphanumerically first file and differs from every other file in both
+    # schema and compression, so it must win every single time.
+    pyarrow.parquet.write_table(
+        pyarrow.table(data, schema=first_schema), where=tmp_path / "part-00.parquet", compression="gzip"
+    )
+    for index in range(1, 12):
+        pyarrow.parquet.write_table(
+            pyarrow.table(data, schema=second_schema),
+            where=tmp_path / f"part-{index:02d}.parquet",
+            compression="snappy",
+        )
+
+    # A fresh instance per iteration, since metadata is cached on the instance.
+    for _ in range(15):
+        actual_metadata = ParquetDataset(source=tmp_path).metadata()
+        assert actual_metadata.schema == first_schema
         assert actual_metadata.additional_schemas == [second_schema]
+        assert actual_metadata.column_compression == {"A": "gzip"}
+        assert actual_metadata.num_rows == 12 * 3
 
-    elif actual_metadata.schema == second_schema:
-        assert actual_metadata.additional_schemas == [first_schema]
+
+def test_metadata__compression_ignores_files_without_row_groups(tmp_path: Path) -> None:
+    """A file with no row groups says nothing about compression and must not become authoritative,
+    even when it sorts first.
+
+    Files with zero row groups are what our own writers emit for an empty output (see
+    `ParquetDatasetWriter.close`), so this shape occurs in practice.
+    """
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+
+    with ParquetFileWriter(tmp_path / "part-00.parquet", schema):
+        pass
+    pyarrow.parquet.write_table(
+        pyarrow.table({"A": ["1"]}, schema=schema), where=tmp_path / "part-01.parquet", compression="gzip"
+    )
+
+    actual_metadata = ParquetDataset(source=tmp_path).metadata()
+    assert actual_metadata.column_compression == {"A": "gzip"}
 
 
 def test_metadata__small_dataset(tmp_path: Path) -> None:
