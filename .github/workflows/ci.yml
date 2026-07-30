@@ -72,8 +72,24 @@ jobs:
         working-directory: disco-parquet-pyo3
 
   python-test:
-    name: Python tests
+    # Sharded because the two halves are almost exactly balanced (60s and 51s locally), so running
+    # them in parallel roughly halves this job, which is the whole workflow's critical path. The
+    # marker expression goes through PYTEST_ADDOPTS rather than `just test '-m ...'` because a quoted
+    # space does not survive just's nested interpolation into the recipe.
+    name: Python tests (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: syscall counting
+            addopts: -m file_buffering
+            # strace is installed below, so not one of these may skip.
+            expected-summary: "[0-9]+ passed, [0-9]+ deselected"
+          - name: everything else
+            addopts: -m "not file_buffering"
+            # Exactly one test in the suite skips unconditionally.
+            expected-summary: "[0-9]+ passed, 1 skipped"
     steps:
       - uses: actions/checkout@v4
       # Building the extension module means this job needs the Rust toolchain too, and benefits from
@@ -83,6 +99,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          # Both shards compile the same extension, so they should share one cache entry rather than
+          # each keeping its own copy.
+          shared-key: python-test
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -102,6 +121,8 @@ jobs:
 
       - name: Run the test suite
         working-directory: disco-parquet-pyo3
+        env:
+          PYTEST_ADDOPTS: ${{ matrix.addopts }}
         # `just test` is piped into `tee`, and without pipefail a failing pytest would be masked by
         # the successful tee.
         shell: bash
@@ -109,9 +130,9 @@ jobs:
           set -o pipefail
           just test '-q --no-header -p no:randomly' | tee test-output.txt
 
-      - name: Assert the syscall-counting tests ran rather than skipped
+      - name: Assert the expected tests ran rather than skipped
         working-directory: disco-parquet-pyo3
-        # A skipped test is indistinguishable from a passing one in the exit code, so pin the skip
-        # count instead: exactly one test in the suite skips unconditionally. If this fails after a
-        # deliberate change, update the expected count here.
-        run: grep -Eq "[0-9]+ passed, 1 skipped" test-output.txt
+        # A skipped test is indistinguishable from a passing one in the exit code, so pin the shape
+        # of the summary line. If this fails after deliberately adding or removing a skip, update
+        # the shard's `expected-summary`.
+        run: grep -Eq "${{ matrix.expected-summary }}" test-output.txt
