@@ -1,5 +1,6 @@
 import enum
 import logging
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,9 +29,38 @@ class IOEvent(enum.Enum):
     GETDENTS64 = "getdents64"
 
 
+#: Syscalls that move data, and so carry a byte count worth accounting for.
+DATA_TRANSFER_EVENTS = frozenset({IOEvent.READ, IOEvent.PREAD64, IOEvent.WRITE, IOEvent.PWRITE64})
+
+#: Trailing `, count) = returned` of a read/write line, or `, count, offset) = returned` for the
+#: positioned variants. Anchored at the end of the line, because the quoted data buffer strace
+#: prints can itself contain something that looks like `, 123)`.
+_TRANSFER_SIZES = re.compile(r",\s*(\d+)(?:,\s*\d+)?\)\s*=\s*(\d+)\s*$")
+
+
 class SubprocessOutput(NamedTuple):
     stdout: str
     stderr: str
+
+
+class IOStats(NamedTuple):
+    """Syscall counts and byte volumes for IO against one path.
+
+    `bytes_requested` is what the process asked the kernel for — the `count` argument — and
+    `bytes_transferred` is what it actually got back. Tracking both matters because a read buffer
+    that is filled beyond what the caller needed shows up here and nowhere in the syscall counts:
+    over-large read-ahead trades bytes for syscalls, and can transfer the same data more than once.
+    """
+
+    events: Counter[IOEvent]
+    bytes_requested: Counter[IOEvent]
+    bytes_transferred: Counter[IOEvent]
+
+    def total_bytes_requested(self) -> int:
+        return sum(self.bytes_requested.values())
+
+    def total_bytes_transferred(self) -> int:
+        return sum(self.bytes_transferred.values())
 
 
 def strace_script(
@@ -70,8 +100,13 @@ def strace_script(
 
 def trace_io_syscalls(
     script_path: Path, path_filter: Path, python_executable: str | None = None, additional_args: Sequence[str] = ()
-) -> Counter[IOEvent]:
-    """Helper function for tracing the number of IO syscalls to a certain directory performed by a Python script."""
+) -> IOStats:
+    """Trace the IO a Python script performs against `path_filter`, by count and by byte volume.
+
+    `script_path` must not live inside `path_filter`: lines are matched by substring, and CPython
+    additionally puts a script's own directory on `sys.path`, so a script placed inside the traced
+    directory would have its own reads and every import's directory scan counted as well.
+    """
     # https://man7.org/linux/man-pages/man1/strace.1.html
     # https://unix.stackexchange.com/questions/702244/what-is-the-complete-list-of-file-functions-equivalent-to-the-strace-e-file-o
     # https://gitlab.com/strace/strace/-/blob/master/src/linux/x86_64/syscallent.h
@@ -80,11 +115,17 @@ def trace_io_syscalls(
 
     LOGGER.info(f"Strace output:\nSTDOUT:{output.stdout}\nSTDERR:{output.stderr}")
 
-    # TODO: Besides just an enum of the IOEvent type, this in the future could hold more information about the syscalls
-    io_events: list[IOEvent] = []
+    events: Counter[IOEvent] = Counter()
+    bytes_requested: Counter[IOEvent] = Counter()
+    bytes_transferred: Counter[IOEvent] = Counter()
     for line in output.stderr.split("\n"):
-        if str(path_filter) in line:
-            syscall, _, __ = line.partition("(")
-            io_events.append(IOEvent(syscall.strip()))
+        if str(path_filter) not in line:
+            continue
+        syscall, _, __ = line.partition("(")
+        event = IOEvent(syscall.strip())
+        events[event] += 1
+        if event in DATA_TRANSFER_EVENTS and (sizes := _TRANSFER_SIZES.search(line)):
+            bytes_requested[event] += int(sizes.group(1))
+            bytes_transferred[event] += int(sizes.group(2))
 
-    return Counter(io_events)
+    return IOStats(events, bytes_requested, bytes_transferred)

@@ -1,5 +1,7 @@
 import itertools
+import os
 import re
+import textwrap
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
+from tests.testutils import IOEvent, trace_io_syscalls
 
 
 def test_init_with_invalid_path_raises() -> None:
@@ -604,3 +607,82 @@ def test_parquet_file_from_s3_gather_file_info(
     assert len(infos) == 1
     assert infos[0].num_row_groups == 1
     assert infos[0].num_rows_per_row_group == [len(expected_data)]
+
+
+@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@pytest.mark.file_buffering
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [
+        ParquetDataRequestParams(
+            # `num_rows <= num_rows_per_file`, so the fixture writes a single file — with one row
+            # group per row, giving several ranges per file for the reader to fetch.
+            num_rows=10,
+            num_rows_per_row_group=1,
+            num_rows_per_file=20,
+            columns={
+                "A": ParquetColumnRequestParams(
+                    pyarrow_type=pyarrow.string(),
+                    num_scalar_length=8 * 1024**2,
+                    true_random=False,
+                ),
+            },
+        ),
+    ],
+    indirect=["parquet_data_request"],
+)
+# As for a dataset, read-ahead hits its floor at ~128 B and buys nothing above that, because the
+# column data itself is fetched exactly rather than through the buffer.
+@pytest.mark.parametrize(
+    "file_buffer_size,expected_pread_syscalls",
+    [
+        (None, 432),
+        (1, 432),
+        (128, 42),
+        (1024, 42),
+        (16 * 1024, 42),
+        (1024**2, 42),
+        (16 * 1024**2, 42),
+        (128 * 1024**2, 42),
+    ],
+)
+def test_read_file_with_io_buffering(
+    parquet_data_request: ParquetDataRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    file_buffer_size: int,
+    expected_pread_syscalls: int,
+) -> None:
+    path, _, params = parquet_data_request
+
+    # Outside the traced path, so that neither the helper's own reads nor the directory scans
+    # CPython performs for imports (a script's directory goes on `sys.path`) are counted.
+    helper_script = tmp_path_factory.mktemp("read_helper") / "read_helper.py"
+    helper_script.write_text(
+        textwrap.dedent(
+            f"""
+        from disco.parquet import ParquetFile
+
+        file = ParquetFile({repr(str(path))}, file_buffer_size={file_buffer_size})
+        record_batches = list(file.read_row_batches())
+        assert sum(batch.num_rows for batch in record_batches) == {params.num_rows}
+        """
+        )
+    )
+
+    io_stats = trace_io_syscalls(helper_script, path)
+
+    # One `openat`/`close` for the file, and two `statx`: one validating that the source is a file,
+    # one for its length. Every byte range is served by a positioned read from that single
+    # descriptor, so there is no `lseek` and no duplicated descriptor.
+    assert io_stats.events == {
+        IOEvent.PREAD64: expected_pread_syscalls,
+        IOEvent.STATX: 2,
+        IOEvent.OPENAT: 1,
+        IOEvent.CLOSE: 1,
+        IOEvent.FCNTL: 1,
+    }
+
+    # Reading a file must transfer it about once, whatever the read-ahead is set to.
+    file_bytes = path.stat().st_size
+    assert io_stats.total_bytes_transferred() <= file_bytes * 1.05
+    assert io_stats.total_bytes_requested() <= file_bytes * 1.10
