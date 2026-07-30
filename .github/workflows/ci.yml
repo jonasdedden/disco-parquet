@@ -90,6 +90,33 @@ jobs:
       - run: just lint-check
         working-directory: disco-parquet-pyo3
 
+  stubtest:
+    # `mypy` only proves the stub is self-consistent; nothing there checks it against the API the
+    # extension module actually exposes. `stubtest` imports the built module and compares, which is
+    # what catches a renamed parameter, a getter that grew a setter, or a `#[new]` signature that
+    # drifted. Its own job rather than part of `python-lint` because it needs the compiled
+    # extension, and so a Rust toolchain, which that job otherwise does without.
+    name: Stub check (stubtest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          # Same debug build of the same extension as the test job, so share its cache entry.
+          shared-key: python-test
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just stubtest
+        working-directory: disco-parquet-pyo3
+
   python-test:
     # Sharded because the two halves are almost exactly balanced (60s and 51s locally), so running
     # them in parallel roughly halves this job, which is the whole workflow's critical path. The

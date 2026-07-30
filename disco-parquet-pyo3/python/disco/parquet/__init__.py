@@ -27,6 +27,7 @@ from ._lib import (
     cast_record_batch,
     repartition_dataset,
 )
+from ._types import ParquetCompression
 from ._version import VERSION
 from .protocols import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamExportable
 
@@ -43,6 +44,7 @@ __all__ = [
     "Compression",
     "ColumnPath",
     "EnabledStatistics",
+    "ParquetCompression",
     "ParquetDataset",
     "ParquetFile",
     "ParquetFileInfo",

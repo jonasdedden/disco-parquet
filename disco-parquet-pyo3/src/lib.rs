@@ -6,27 +6,6 @@ mod parquet;
 mod storage;
 mod utils;
 
-use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata, PyRowGroupMetadata};
-use crate::parquet::parquet_dataset::PyParquetDataset;
-use crate::parquet::parquet_file::PyParquetFile;
-use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
-use crate::parquet::repartition::repartition_dataset;
-use crate::parquet::row_selection::{PyRowSelection, PyRowSelector};
-use crate::parquet::schemas::{cast_array, cast_record_batch};
-use crate::parquet::statistics::PyStatistics;
-use crate::storage::PyS3Config;
-use crate::utils::python::{
-    PyColumnPath, PyCompression, PyEnabledStatistics, PyPageIndexPolicy, PyRowSelectionPolicy,
-    PyWriterVersion,
-};
-use disco_parquet_core::parquet::constants::{
-    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_FILE_BUFFER_SIZE,
-    DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
-    DEFAULT_WRITER_VERSION,
-};
-use pyo3::prelude::{PyModule, PyModuleMethods};
-use pyo3::{Bound, PyResult, pymodule, wrap_pyfunction};
-
 /// `disco.parquet` is a package offering both readers and writers for individual Parquet files
 /// as well as Parquet datasets (directories of parquet files).
 ///
@@ -39,47 +18,80 @@ use pyo3::{Bound, PyResult, pymodule, wrap_pyfunction};
 /// (https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html) interface, which
 /// would allow us to interact with a broad array of other tools and frameworks (notable mentions
 /// are `numpy`, `pandas`, `polars` and others) without having to do a roundtrip through `pyarrow`.
-#[pymodule]
-fn _lib(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    pyo3_log::init();
-    m.add_class::<PyParquetFile>()?;
-    m.add_class::<PyParquetDataset>()?;
-    m.add_class::<PyParquetFileInfo>()?;
-    m.add_class::<PyParquetMetadata>()?;
-    m.add_class::<PyRowGroupMetadata>()?;
-    m.add_class::<PyRowSelector>()?;
-    m.add_class::<PyRowSelection>()?;
-    m.add_class::<PyStatistics>()?;
-    m.add_function(wrap_pyfunction!(repartition_dataset, m)?)?;
-    m.add_class::<PyParquetFileWriter>()?;
-    m.add_class::<PyParquetDatasetWriter>()?;
-    m.add(
-        "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
-        DEFAULT_NUM_ROWS_PER_ROW_GROUP,
-    )?;
-    m.add("DEFAULT_NUM_ROWS_PER_FILE", DEFAULT_NUM_ROWS_PER_FILE)?;
-    m.add("DEFAULT_COMPRESSION", DEFAULT_COMPRESSION.to_string())?;
-    m.add(
-        "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
-        DEFAULT_STATISTICS_TRUNCATE_LENGTH,
-    )?;
-    m.add(
-        "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
-        DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
-    )?;
-    m.add("DEFAULT_FILE_BUFFER_SIZE", DEFAULT_FILE_BUFFER_SIZE)?;
-    m.add_class::<PyCompression>()?;
-    m.add_class::<PyColumnPath>()?;
-    m.add_class::<PyEnabledStatistics>()?;
-    m.add_class::<PyWriterVersion>()?;
-    m.add(
-        "DEFAULT_WRITER_VERSION",
-        PyWriterVersion::from(DEFAULT_WRITER_VERSION),
-    )?;
-    m.add_class::<PyPageIndexPolicy>()?;
-    m.add_class::<PyRowSelectionPolicy>()?;
-    m.add_class::<PyS3Config>()?;
-    m.add_function(wrap_pyfunction!(cast_record_batch, m)?)?;
-    m.add_function(wrap_pyfunction!(cast_array, m)?)?;
-    Ok(())
+//
+// Declared as an inline Rust module rather than as a function, because the `experimental-inspect`
+// introspection data that `maturin generate-stubs` reads back out of the built binary can only
+// describe the members of a declarative module. A function body is opaque to the macro, so the
+// function form produces an empty, `__getattr__`-tagged stub no matter what the function adds.
+#[pyo3::pymodule]
+mod _lib {
+    use disco_parquet_core::parquet::constants as core_constants;
+    use pyo3::prelude::PyModule;
+    use pyo3::{Bound, PyResult};
+
+    #[pymodule_export]
+    use crate::parquet::metadata_reader::{
+        PyParquetFileInfo, PyParquetMetadata, PyRowGroupMetadata,
+    };
+    #[pymodule_export]
+    use crate::parquet::parquet_dataset::PyParquetDataset;
+    #[pymodule_export]
+    use crate::parquet::parquet_file::PyParquetFile;
+    #[pymodule_export]
+    use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
+    #[pymodule_export]
+    use crate::parquet::repartition::repartition_dataset;
+    #[pymodule_export]
+    use crate::parquet::row_selection::{PyRowSelection, PyRowSelector};
+    #[pymodule_export]
+    use crate::parquet::schemas::{cast_array, cast_record_batch};
+    #[pymodule_export]
+    use crate::parquet::statistics::PyStatistics;
+    #[pymodule_export]
+    use crate::storage::PyS3Config;
+    #[pymodule_export]
+    use crate::utils::python::{
+        PyColumnPath, PyCompression, PyEnabledStatistics, PyPageIndexPolicy, PyRowSelectionPolicy,
+        PyWriterVersion,
+    };
+
+    /// Number of rows a row group is targeted to hold by default.
+    #[pymodule_export]
+    const DEFAULT_NUM_ROWS_PER_ROW_GROUP: usize =
+        core_constants::DEFAULT_NUM_ROWS_PER_ROW_GROUP.get();
+    /// Number of rows a single file of a dataset is targeted to hold by default.
+    #[pymodule_export]
+    const DEFAULT_NUM_ROWS_PER_FILE: usize = core_constants::DEFAULT_NUM_ROWS_PER_FILE.get();
+    /// Maximum length that statistics values are truncated to by default.
+    #[pymodule_export]
+    const DEFAULT_STATISTICS_TRUNCATE_LENGTH: usize =
+        core_constants::DEFAULT_STATISTICS_TRUNCATE_LENGTH.get();
+    /// Maximum length that column index values are truncated to by default.
+    #[pymodule_export]
+    const DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: usize =
+        core_constants::DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH.get();
+    /// Size in bytes of the buffer used for the structural IO of a file.
+    #[pymodule_export]
+    const DEFAULT_FILE_BUFFER_SIZE: usize = core_constants::DEFAULT_FILE_BUFFER_SIZE;
+
+    /// Name of the compression codec used by default.
+    #[pymodule_export]
+    const DEFAULT_COMPRESSION: &str = crate::utils::python::DEFAULT_COMPRESSION_NAME;
+    /// Parquet format version written by default.
+    #[pymodule_export]
+    const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();
+
+    // `pyo3_log` has to be wired up while the module is initialising, and PyO3 cannot introspect
+    // the body of a `#[pymodule_init]`, so its presence alone makes the generated stub carry a
+    // `def __getattr__(name: str) -> Incomplete: ...` catch-all. Everything that can be stated
+    // declaratively is therefore stated above, leaving this function with only the side effect
+    // that has nowhere else to live.
+    // The macro expands the call as `init(module)?`, so the return type has to be a `Result` even
+    // though nothing in here can fail.
+    #[allow(clippy::unnecessary_wraps)]
+    #[pymodule_init]
+    fn init(_m: &Bound<'_, PyModule>) -> PyResult<()> {
+        pyo3_log::init();
+        Ok(())
+    }
 }
