@@ -1,12 +1,5 @@
 set dotenv-load
 
-# Ray detects a `uv run` driver and launches its own workers through `uv run` too. That triggers a
-# `uv sync` inside the working directory Ray copies to /tmp, which cannot build this crate because
-# the copy has no workspace root for `edition.workspace = true` to resolve against. The worker dies
-# and the Ray tests hang until they time out. Recipes here run pytest via `uv run`, so turn the
-# behaviour off for all of them.
-export RAY_ENABLE_UV_RUN_RUNTIME_ENV := "0"
-
 tmpdir := "/tmp" / "tmp." + choose('20', HEX)  # workaround to not create a tmpdir everytime this script is being run
 
 @_default:

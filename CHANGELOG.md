@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Breaking change**: Ray support is removed. The `disco.parquet.ray_utils` module, the `ray`
+  optional dependency and extra, and their tests are gone. Ray Data changed its default block
+  parallelism in 2.55, so `ray_utils.repartition_dataset` no longer produced the row group sizes it
+  was asked for, and keeping the helper meant pinning Ray and adapting it to a moving target. Use
+  `repartition_dataset` directly, or drive `ParquetDataset` from whichever scheduler you prefer.
 - **Breaking change**: a `ParquetDataset` is now a snapshot of its files. The file listing and
   metadata are read once and never revalidated against storage, matching other Parquet libraries and
   removing a `stat` from every call. Files added after a dataset was first listed require a new

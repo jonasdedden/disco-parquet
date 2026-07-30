@@ -15,9 +15,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The lockfile resolves `ray` for CPython 3.12. Without pinning, uv picks the newest interpreter
-  # satisfying `requires-python` and then finds no wheel for it. The runners already ship 3.12, so
-  # uv uses that rather than downloading a managed one — there is nothing extra to cache.
+  # Pinned so CI tests the oldest interpreter the package supports, which is also the abi3 target
+  # the extension is built against. The runners already ship 3.12, so uv uses that rather than
+  # downloading a managed one — there is nothing extra to cache.
   UV_PYTHON: "3.12"
 
 jobs:
