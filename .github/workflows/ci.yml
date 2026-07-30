@@ -16,7 +16,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The lockfile resolves `ray` for CPython 3.12. Without pinning, uv picks the newest interpreter
-  # satisfying `requires-python` and then finds no wheel for it.
+  # satisfying `requires-python` and then finds no wheel for it. The runners already ship 3.12, so
+  # uv uses that rather than downloading a managed one — there is nothing extra to cache.
   UV_PYTHON: "3.12"
 
 jobs:
@@ -64,13 +65,6 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: disco-parquet-pyo3/uv.lock
-      # `enable-cache` above does not cover uv's managed interpreters, which live elsewhere and are
-      # a ~30 MB download on every cold run.
-      - name: Cache the uv-managed Python interpreter
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/uv/python
-          key: uv-python-${{ runner.os }}-${{ env.UV_PYTHON }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just
@@ -93,11 +87,6 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: disco-parquet-pyo3/uv.lock
-      - name: Cache the uv-managed Python interpreter
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/uv/python
-          key: uv-python-${{ runner.os }}-${{ env.UV_PYTHON }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just
