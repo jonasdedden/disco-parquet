@@ -17,11 +17,9 @@ object_store = { workspace = true }
 arrow = { workspace = true, features = ["pyarrow"] }
 parquet = { workspace = true }
 log = { workspace = true }
-pyo3 = { version = "0.28.2", features = ["abi3-py312"] }
-# pyo3-file 0.28 support is pending release, using PR #35 in the meantime
-# https://github.com/omerbenamram/pyo3-file/pull/35
-pyo3-file = { git = "https://github.com/omerbenamram/pyo3-file.git", rev = "f724ceaa7e06e7d227bf40b1d60adbb842963a44" }
-pyo3-log = "0.13.3"
+pyo3 = { version = "0.29.0", features = ["abi3-py312"] }
+pyo3-file = "0.17.0"
+pyo3-log = "0.13.4"
 fs-err = { workspace = true }
 either = { workspace = true }
 

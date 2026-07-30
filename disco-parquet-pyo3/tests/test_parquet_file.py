@@ -630,19 +630,20 @@ def test_parquet_file_from_s3_gather_file_info(
     ],
     indirect=["parquet_data_request"],
 )
-# As for a dataset, read-ahead hits its floor at ~128 B and buys nothing above that, because the
-# column data itself is fetched exactly rather than through the buffer.
+# Read-ahead only has to absorb the small structural reads — the bulk column data is fetched
+# exactly by `get_bytes` — so it reaches its floor of 42 positioned reads at a mere 32 B and buys
+# nothing above that. These sizes cover the whole range in which the number moves; larger ones were
+# removed because each cost a full dataset read to demonstrate that nothing changes. That read-ahead
+# above `MAX_READ_AHEAD` is clamped rather than honoured is asserted in
+# `fileutils::tests::read_ahead_is_clamped_to_the_useful_maximum`, which needs no IO at all.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_pread_syscalls",
     [
         (None, 432),
         (1, 432),
-        (128, 42),
-        (1024, 42),
-        (16 * 1024, 42),
-        (1024**2, 42),
-        (16 * 1024**2, 42),
-        (128 * 1024**2, 42),
+        (4, 132),
+        (16, 62),
+        (32, 42),
     ],
 )
 def test_read_file_with_io_buffering(

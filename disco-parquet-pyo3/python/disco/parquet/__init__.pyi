@@ -278,6 +278,8 @@ class ParquetFileWriter:
         statistics_enabled: EnabledStatistics | None = None,
         statistics_truncate_length: int | None = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
         column_index_truncate_length: int | None = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        data_page_size_limit: int | None = None,
+        dictionary_page_size_limit: int | None = None,
         coerce_types: bool | None = None,
         file_buffer_size: int | None = DEFAULT_FILE_BUFFER_SIZE,
     ) -> None: ...
@@ -301,6 +303,8 @@ class ParquetDatasetWriter:
         statistics_enabled: EnabledStatistics | None = None,
         statistics_truncate_length: int | None = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
         column_index_truncate_length: int | None = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        data_page_size_limit: int | None = None,
+        dictionary_page_size_limit: int | None = None,
         coerce_types: bool | None = None,
         filename_index_digits: int | None = None,
         num_expected_files: int | None = None,

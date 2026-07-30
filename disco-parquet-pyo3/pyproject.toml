@@ -15,16 +15,11 @@ dependencies = [
     "pyarrow !=19.0.0"  # Avoiding this: https://github.com/apache/arrow/issues/45283
 ]
 
-[project.optional-dependencies]
-ray = ["ray[data]>=2.52.0"]
-
 [dependency-groups]
-# TODO(jonas.dedden): Use `--all-extras` in CI to simplify optional dependencies in test/lint.
 test = [
     "pytest",
     "rtoml",
     "pyarrow >= 20.0.0",
-    "ray[data]>=2.52.0",
     "moto[s3,server]>=5.1.22",
     "boto3>=1.42.72",
 ]

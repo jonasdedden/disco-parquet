@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- `data_page_size_limit` and `dictionary_page_size_limit` on both writers, defaulting to `None`
+  (the arrow-rs default of 1 MiB each). Raise one of them for columns whose individual values are
+  larger than 1 MiB: since parquet 59 each such value lands in its own data page, and both the
+  dictionary and `DELTA_BYTE_ARRAY` only deduplicate within a page, so large repeated or
+  long-shared-prefix values stop being compressed and the column degenerates to `PLAIN`. Sizing the
+  dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
+  restores the previous output size.
 - `file_buffer_size` on `ParquetFile`, which `ParquetDataset` already accepted.
 
 ### Fixed
@@ -49,6 +56,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Breaking change**: Ray support is removed. The `disco.parquet.ray_utils` module, the `ray`
+  optional dependency and extra, and their tests are gone. Ray Data changed its default block
+  parallelism in 2.55, so `ray_utils.repartition_dataset` no longer produced the row group sizes it
+  was asked for, and keeping the helper meant pinning Ray and adapting it to a moving target. Use
+  `repartition_dataset` directly, or drive `ParquetDataset` from whichever scheduler you prefer.
+- `arrow` and `parquet` move to 59.1.0 and `pyo3` to 0.29.0 (`pyo3-file` 0.17.0, `pyo3-log`
+  0.13.4), alongside updates to the rest of the Rust and Python dependency sets. The minimum
+  supported Rust version is now declared as 1.88 in `Cargo.toml`, and the toolchain used to build
+  is 1.97.
 - **Breaking change**: a `ParquetDataset` is now a snapshot of its files. The file listing and
   metadata are read once and never revalidated against storage, matching other Parquet libraries and
   removing a `stat` from every call. Files added after a dataset was first listed require a new
