@@ -1,15 +1,14 @@
 use arrow::datatypes::Schema;
-use fs_err as fs;
 use log::warn;
-use num::{Integer, ToPrimitive};
 use parquet::arrow::parquet_to_arrow_schema;
 use parquet::basic::Compression;
 use parquet::file::metadata::{
-    FileMetaData, ParquetMetaData as UpstreamParquetMetadata,
-    RowGroupMetaData as UpstreamRowGroupMetaData,
+    ParquetMetaData as UpstreamParquetMetadata, RowGroupMetaData as UpstreamRowGroupMetaData,
 };
 use parquet::schema::types::ColumnPath;
+use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf};
 
 use crate::{
@@ -28,6 +27,66 @@ use crate::{
 #[derive(Clone)]
 pub struct ColumnCompressionMap(pub HashMap<ColumnPath, Compression>);
 
+/// A value together with the file it was read from, keeping whichever file sorts first.
+///
+/// Footers are fetched concurrently and complete in arbitrary order, so "whichever we saw first"
+/// is not a reproducible choice. Keeping the alphanumerically smallest path instead makes the
+/// winner a function of the dataset contents alone. Since file listings are already sorted
+/// alphanumerically, the winner is the dataset's first file.
+///
+/// A `None` path means sidecar metadata, which describes the whole dataset and so outranks any
+/// individual file.
+struct FirstByPath<T> {
+    path: Option<PathBuf>,
+    value: T,
+}
+
+impl<T> FirstByPath<T> {
+    /// Offer a candidate for `slot`, replacing the incumbent only if the candidate's file sorts
+    /// first. `value` is only invoked when the candidate wins, so losers cost nothing to build.
+    fn offer(slot: &mut Option<Self>, path: Option<&PathBuf>, value: impl FnOnce() -> T) {
+        let wins = match slot.as_ref() {
+            None => true,
+            Some(incumbent) => match (path, &incumbent.path) {
+                (None, Some(_)) => true,
+                (Some(_), None) | (None, None) => false,
+                (Some(candidate), Some(incumbent)) => {
+                    alphanumeric_sort::compare_path(candidate, incumbent) == Ordering::Less
+                }
+            },
+        };
+        if wins {
+            *slot = Some(Self {
+                path: path.cloned(),
+                value: value(),
+            });
+        }
+    }
+}
+
+/// The footer fields that describe one file rather than the dataset, and so cannot be aggregated.
+struct FileMetadataFields {
+    version: i32,
+    created_by: Option<String>,
+    schema: Schema,
+}
+
+/// Per-column compression, read from the first row group. Every row group in a file is written
+/// with the same properties, so the first is representative. `None` when the file has no row
+/// groups, in which case the file tells us nothing about compression and is skipped.
+fn column_compression_of_first_row_group(
+    row_group_metadata: &[UpstreamRowGroupMetaData],
+) -> Option<ColumnCompressionMap> {
+    let first_row_group = row_group_metadata.first()?;
+    Some(ColumnCompressionMap(
+        first_row_group
+            .columns()
+            .iter()
+            .map(|col| (col.column_descr().path().clone(), col.compression()))
+            .collect(),
+    ))
+}
+
 #[derive(Clone)]
 pub struct RowGroupMetadata {
     pub file_name: PathBuf,
@@ -39,18 +98,21 @@ pub struct RowGroupMetadata {
 
 #[derive(Default)]
 pub struct ParquetMetadataBuilder {
-    created_by: Option<String>,
-    schema: Option<Schema>,
-    version: Option<i32>,
     row_groups: Option<Vec<RowGroupMetadata>>,
     memory_size: usize,
-    column_compression: Option<ColumnCompressionMap>,
     approximated_with_files: HashSet<PathBuf>,
     total_all_files: usize,
     num_rows: i64,
     num_row_groups: usize,
     source: PathBuf,
-    additional_schemas: HashSet<Schema>,
+    /// Authoritative version/created_by/schema; see [`FirstByPath`].
+    file_metadata: Option<FirstByPath<FileMetadataFields>>,
+    /// Authoritative per-column compression; tracked separately from [`Self::file_metadata`]
+    /// because files without row groups carry no compression information and must not win.
+    column_compression: Option<FirstByPath<ColumnCompressionMap>>,
+    /// Every distinct schema seen, the primary one included. [`Self::build`] splits this into
+    /// `schema` plus `additional_schemas`.
+    seen_schemas: HashSet<Schema>,
 }
 
 impl ParquetMetadataBuilder {
@@ -81,45 +143,70 @@ impl ParquetMetadataBuilder {
         file_path: Option<&PathBuf>,
     ) -> Result<Self, DiscoParquetError> {
         let file_metadata = single_file_meta.file_metadata();
-        self.num_rows += file_metadata.num_rows();
         let row_group_metadata = single_file_meta.row_groups();
+
+        // Additive fields, independent of the order footers arrive in.
+        self.num_rows += file_metadata.num_rows();
         self.num_row_groups += row_group_metadata.len();
-        self.version = Some(file_metadata.version());
-        if let Some(created_by) = file_metadata.created_by() {
-            self.created_by = Some(created_by.to_owned())
-        }
-        self = self.update_schema(file_metadata)?;
         self.memory_size += single_file_meta.memory_size();
-        self = self.update_row_groups(row_group_metadata, file_path);
-        self = self.update_column_compression(row_group_metadata);
+
+        let schema = parquet_to_arrow_schema(
+            file_metadata.schema_descr(),
+            file_metadata.key_value_metadata(),
+        )?;
+        // Clones only on a schema we have not seen before, so at most once per distinct schema.
+        if !self.seen_schemas.contains(&schema) {
+            self.seen_schemas.insert(schema.clone());
+        }
+
+        FirstByPath::offer(&mut self.file_metadata, file_path, || FileMetadataFields {
+            version: file_metadata.version(),
+            created_by: file_metadata.created_by().map(ToOwned::to_owned),
+            schema,
+        });
+        if let Some(compression) = column_compression_of_first_row_group(row_group_metadata) {
+            FirstByPath::offer(&mut self.column_compression, file_path, || compression);
+        }
+
+        self.update_row_groups(row_group_metadata, file_path)?;
         Ok(self)
     }
 
     pub fn build(mut self) -> Result<ParquetMetadata, DiscoParquetError> {
-        let schema = self
-            .schema
-            .take()
-            .ok_or(DiscoParquetError::InvalidMetadata(String::from(
-                "Schema could not be found in metadata",
-            )))?;
-        let version = self
-            .version
-            .take()
-            .ok_or(DiscoParquetError::InvalidMetadata(String::from(
-                "Version could not be found in metadata",
-            )))?;
-        let mut row_groups = self
-            .row_groups
-            .take()
-            .ok_or(DiscoParquetError::InvalidMetadata(String::from(
+        let file_metadata = self.file_metadata.take().ok_or_else(|| {
+            DiscoParquetError::InvalidMetadata(String::from(
+                "No Parquet footer metadata was collected, so schema and version are unknown",
+            ))
+        })?;
+        let mut row_groups = self.row_groups.take().ok_or_else(|| {
+            DiscoParquetError::InvalidMetadata(String::from(
                 "Row groups could not be computed from metadata",
-            )))?;
+            ))
+        })?;
         row_groups
             .sort_by(|rg1, rg2| alphanumeric_sort::compare_path(&rg1.file_name, &rg2.file_name));
-        let memory_size = self.extrapolate_value_to_all_files(&self.memory_size, "memory_size")?;
-        let num_row_groups =
-            self.extrapolate_value_to_all_files(&self.num_row_groups, "num_row_groups")?;
-        let num_rows = self.extrapolate_value_to_all_files(&self.num_rows, "num_rows")?;
+
+        let ratio = self.extrapolation_ratio();
+        let memory_size = (self.memory_size as f64 * ratio).round() as usize;
+        let num_row_groups = (self.num_row_groups as f64 * ratio).round() as usize;
+        let num_rows = (self.num_rows as f64 * ratio).round() as i64;
+
+        let FileMetadataFields {
+            version,
+            created_by,
+            schema,
+        } = file_metadata.value;
+
+        let mut additional_schemas = self.seen_schemas;
+        additional_schemas.remove(&schema);
+        if !additional_schemas.is_empty() {
+            // Deliberately not an error: the parquet crate compares schemas more strictly than
+            // PyArrow does, so raising here would produce false alarms.
+            warn!(
+                "Encountered {} additional non-uniform schema(s) in dataset",
+                additional_schemas.len()
+            );
+        }
 
         Ok(ParquetMetadata {
             version,
@@ -128,108 +215,54 @@ impl ParquetMetadataBuilder {
             memory_size,
             num_row_groups,
             num_rows,
-            created_by: self.created_by,
-            column_compression: self.column_compression.take(),
+            created_by,
+            column_compression: self.column_compression.map(|winner| winner.value),
             total_num_files: self.total_all_files,
             source: self.source,
             approximated_with_files: self.approximated_with_files,
-            additional_schemas: self.additional_schemas,
+            additional_schemas,
         })
     }
 
-    fn update_schema(mut self, file_metadata: &FileMetaData) -> Result<Self, DiscoParquetError> {
-        let schema = parquet_to_arrow_schema(
-            file_metadata.schema_descr(),
-            file_metadata.key_value_metadata(),
-        )?;
-
-        match &self.schema {
-            None => self.schema = Some(schema),
-            Some(already_set_schema) => {
-                if *already_set_schema != schema {
-                    // We should raise on this but the equality comparison
-                    // seems to be much more sensitive in the parquet crate
-                    // than in PyArrow, resulting in unnecessary false alarms.
-                    warn!("Encountered non-uniform schemas in dataset");
-                    self.additional_schemas.insert(schema);
-                }
-            }
-        }
-        Ok(self)
-    }
-
     fn update_row_groups(
-        mut self,
+        &mut self,
         row_group_metadata: &[UpstreamRowGroupMetaData],
         file_path: Option<&PathBuf>,
-    ) -> Self {
-        let mut new_row_groups: Vec<RowGroupMetadata> = row_group_metadata
+    ) -> Result<(), DiscoParquetError> {
+        let new_row_groups: Vec<RowGroupMetadata> = row_group_metadata
             .iter()
-            .map(|rg| RowGroupMetadata {
-                file_name: file_path.cloned().unwrap_or_else(|| {
-                    derive_file_path_from_rowgroup_meta(rg).expect("Metadata is invalid")
-                }),
-                num_rows: rg.num_rows(),
-                total_byte_size: rg.total_byte_size(),
-                file_offset: rg.file_offset(),
-                ordinal: rg.ordinal(),
+            .map(|rg| {
+                Ok(RowGroupMetadata {
+                    file_name: match file_path {
+                        Some(path) => path.clone(),
+                        None => derive_file_path_from_rowgroup_meta(rg)?,
+                    },
+                    num_rows: rg.num_rows(),
+                    total_byte_size: rg.total_byte_size(),
+                    file_offset: rg.file_offset(),
+                    ordinal: rg.ordinal(),
+                })
             })
-            .collect();
+            .collect::<Result<_, DiscoParquetError>>()?;
 
-        let new_unique_file_names: HashSet<PathBuf> = new_row_groups
-            .iter()
-            .map(|rg| rg.file_name.clone())
-            .collect();
-
-        self.approximated_with_files.extend(new_unique_file_names);
+        self.approximated_with_files
+            .extend(new_row_groups.iter().map(|rg| rg.file_name.clone()));
         self.row_groups
             .get_or_insert_default()
-            .append(&mut new_row_groups);
-        self
+            .extend(new_row_groups);
+        Ok(())
     }
 
-    fn update_column_compression(
-        mut self,
-        row_group_metadata: &[UpstreamRowGroupMetaData],
-    ) -> Self {
-        if self.column_compression.is_none()
-            && let Some(first_rg) = row_group_metadata.iter().next()
-        {
-            let column_compression = first_rg
-                .columns()
-                .iter()
-                .map(|col| (col.column_descr().path().clone(), col.compression()))
-                .collect::<HashMap<ColumnPath, Compression>>();
-
-            self.column_compression = Some(ColumnCompressionMap(column_compression));
+    /// How much to scale the sampled totals by to cover the whole dataset.
+    ///
+    /// 1.0 when no sampling took place, which is the case for a single file and for sidecar
+    /// metadata that already describes every file.
+    fn extrapolation_ratio(&self) -> f64 {
+        let num_sampled_files = self.approximated_with_files.len();
+        if num_sampled_files == 0 {
+            return 1.0;
         }
-        self
-    }
-
-    fn extrapolate_value_to_all_files<N>(
-        &self,
-        value: &N,
-        field_name: &str,
-    ) -> Result<usize, DiscoParquetError>
-    where
-        N: ToPrimitive + Integer,
-    {
-        let approx_len = self.approximated_with_files.len();
-        let value_usize = value
-            .to_usize()
-            .ok_or(DiscoParquetError::InvalidMetadata(format!(
-                "Invalid value {:?} for field: {}. Value lies out of range: [0, {}].",
-                value.to_isize().or(None),
-                field_name,
-                usize::MAX
-            )))?;
-
-        if approx_len == 0 {
-            return Ok(value_usize);
-        }
-
-        let ratio: f64 = self.total_all_files as f64 / approx_len as f64;
-        Ok((value_usize as f64 * ratio).round() as usize)
+        self.total_all_files as f64 / num_sampled_files as f64
     }
 }
 
@@ -239,7 +272,8 @@ pub struct ParquetMetadata {
     pub created_by: Option<String>,
     pub memory_size: usize,
     pub total_num_files: usize,
-    pub num_rows: usize,
+    /// `i64` to match `RowGroupMetadata::num_rows` and the Parquet format itself.
+    pub num_rows: i64,
     pub num_row_groups: usize,
     pub row_groups: Vec<RowGroupMetadata>,
     pub column_compression: Option<ColumnCompressionMap>,
@@ -267,18 +301,18 @@ pub struct ParquetFileInfo {
     pub num_rows_per_row_group: Vec<i64>,
 }
 
-impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
+impl TryFrom<&ParquetMetadata> for Vec<ParquetFileInfo> {
     type Error = DiscoParquetError;
 
-    fn try_into(self) -> Result<Vec<ParquetFileInfo>, Self::Error> {
-        let mut file_path_to_file_info: HashMap<PathBuf, ParquetFileInfo> = self
+    fn try_from(metadata: &ParquetMetadata) -> Result<Self, Self::Error> {
+        let mut file_path_to_file_info: HashMap<PathBuf, ParquetFileInfo> = metadata
             .approximated_with_files
             .iter()
             .map(|file| {
                 (
-                    self.source.join(file),
+                    metadata.source.join(file),
                     ParquetFileInfo {
-                        path: self.source.join(file),
+                        path: metadata.source.join(file),
                         num_row_groups: 0,
                         num_rows_per_row_group: Vec::new(),
                     },
@@ -286,9 +320,8 @@ impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
             })
             .collect();
 
-        let row_groups = self.row_groups;
-        for rg in row_groups {
-            let file_path = self.source.join(rg.file_name);
+        for rg in &metadata.row_groups {
+            let file_path = metadata.source.join(&rg.file_name);
             let fileinfo = file_path_to_file_info
                 .get_mut(&file_path)
                 .ok_or_else(|| DiscoParquetError::InvalidParameters(format!("Row group found with path {file_path:?} that wasn't expected to part of the dataset.")))?;
@@ -299,54 +332,37 @@ impl TryInto<Vec<ParquetFileInfo>> for ParquetMetadata {
     }
 }
 
-pub trait MetadataReader {
-    fn row_groups_by_file(
-        &mut self,
-        max_files: Option<usize>,
-    ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError>;
-
-    fn get_metadata(
-        &mut self,
-        max_files: Option<usize>,
-    ) -> Result<ParquetMetadata, DiscoParquetError>;
-}
-
-impl MetadataReader for ParquetDataset {
-    fn row_groups_by_file(
-        &mut self,
+impl ParquetDataset {
+    /// Per-file row group information, ordered by path.
+    ///
+    /// Reads at most `max_files` footers; see [`Self::get_metadata`].
+    pub fn row_groups_by_file(
+        &self,
         max_files: Option<usize>,
     ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
         let mut file_info_result: Vec<ParquetFileInfo> =
-            self.get_metadata(max_files)?.try_into()?;
+            self.get_metadata(max_files)?.as_ref().try_into()?;
         file_info_result.sort_by(|f1, f2| alphanumeric_sort::compare_path(&f1.path, &f2.path));
         Ok(file_info_result)
     }
 
-    fn get_metadata(
-        &mut self,
+    /// Metadata for the dataset, aggregated across file footers.
+    ///
+    /// `max_files` caps how many footers are read; the totals are then extrapolated to the full
+    /// file count, making them approximate. `None` reads every footer and is exact.
+    pub fn get_metadata(
+        &self,
         max_files: Option<usize>,
-    ) -> Result<ParquetMetadata, DiscoParquetError> {
-        let local_last_modified: Option<std::time::SystemTime> =
-            if let DatasetSource::Local(state) = &self.source {
-                Some(fs::metadata(&state.source)?.modified()?)
-            } else {
-                None
-            };
-
-        if let Some(cached) = self.get_cached_metadata() {
-            let cache_valid = match &self.source {
-                DatasetSource::Local(_) => {
-                    matches!(local_last_modified, Some(current_mtime) if matches!(cached.last_modified_timestamp, Some(cached_mtime) if current_mtime <= cached_mtime))
-                        && max_files.eq(&cached.computed_with_max_files)
-                }
-                DatasetSource::Remote(_) => max_files.eq(&cached.computed_with_max_files),
-            };
-            if cache_valid {
-                return Ok(cached.metadata.clone());
-            }
+    ) -> Result<Arc<ParquetMetadata>, DiscoParquetError> {
+        // Load-once: no filesystem revalidation, so nothing is stat'd here. `max_files` is still
+        // checked because it changes what the cached answer means, not whether it is stale.
+        if let Some(cached) = self.cached_metadata.load_full()
+            && cached.computed_with_max_files == max_files
+        {
+            return Ok(Arc::clone(&cached.metadata));
         }
 
-        let metadata = if self.metadata_sidecar_file.is_some() {
+        let metadata = Arc::new(if self.metadata_sidecar_file.is_some() {
             let source_path = match &self.source {
                 DatasetSource::Local(s) => s.source.clone(),
                 DatasetSource::Remote(s) => PathBuf::from(&s.prefix),
@@ -358,32 +374,32 @@ impl MetadataReader for ParquetDataset {
                 .build()?
         } else {
             block_on(self.gather_metadata_from_file_footers(max_files))?
-        };
+        });
 
-        self.cache_metadata(metadata.clone(), local_last_modified, max_files);
+        self.store_cached_metadata(&metadata, max_files);
         Ok(metadata)
     }
 }
 
-impl MetadataReader for ParquetFile {
-    fn row_groups_by_file(
-        &mut self,
-        _: Option<usize>,
-    ) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
-        let metadata = self.get_metadata(None)?;
+impl ParquetFile {
+    /// Row group information for this file.
+    ///
+    /// Unlike the dataset equivalent there is no sampling to do, so no `max_files` and no `Vec`.
+    pub fn row_group_info(&self) -> Result<ParquetFileInfo, DiscoParquetError> {
+        let metadata = self.get_metadata()?;
         let path = match &self.source {
             FileSource::Local(p) => p.clone(),
             FileSource::Remote { path, .. } => PathBuf::from(path),
         };
-        let parquet_info = ParquetFileInfo {
+        Ok(ParquetFileInfo {
             path,
             num_row_groups: metadata.row_groups.len(),
             num_rows_per_row_group: metadata.row_groups.iter().map(|rg| rg.num_rows).collect(),
-        };
-        Ok(vec![parquet_info])
+        })
     }
 
-    fn get_metadata(&mut self, _: Option<usize>) -> Result<ParquetMetadata, DiscoParquetError> {
+    /// Metadata read from this file's footer. Always exact.
+    pub fn get_metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
         let (raw_meta, path_buf) = match &self.source {
             FileSource::Local(path) => {
                 let meta = get_metadata_for_file(path.clone())?;

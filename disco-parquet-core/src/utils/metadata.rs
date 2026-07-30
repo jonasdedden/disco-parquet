@@ -11,6 +11,7 @@ use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, Meta
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use std::collections::HashSet;
+use std::io;
 use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,15 +37,28 @@ impl MetadataFetch for AsyncFileMetadata {
     }
 }
 
+/// Acquire a concurrency-limiting permit.
+///
+/// Acquisition only fails if the semaphore has been closed, which nothing in this crate does, but
+/// surfacing that as an error beats panicking on it.
+async fn acquire_permit(
+    semaphore: Arc<Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, DiscoParquetError> {
+    semaphore.acquire_owned().await.map_err(|err| {
+        DiscoParquetError::IOError(io::Error::other(format!(
+            "Could not acquire a concurrency permit: {err}"
+        )))
+    })
+}
+
 pub async fn get_metadata_for_path_async(
     store: Arc<dyn ObjectStore>,
     path: &str,
     semaphore: Option<Arc<Semaphore>>,
 ) -> Result<ParquetMetaData, DiscoParquetError> {
-    let _permit = if let Some(sem) = semaphore {
-        Some(sem.acquire_owned().await.unwrap())
-    } else {
-        None
+    let _permit = match semaphore {
+        Some(semaphore) => Some(acquire_permit(semaphore).await?),
+        None => None,
     };
     let object_path = ObjectStorePath::from(path);
     let try_fetch = || async {
@@ -83,7 +97,7 @@ pub async fn get_metadata_for_file_async(
     path: PathBuf,
     semaphore: Arc<Semaphore>,
 ) -> Result<(PathBuf, ParquetMetaData), DiscoParquetError> {
-    let permit = semaphore.acquire_owned().await.unwrap();
+    let permit = acquire_permit(semaphore).await?;
     let try_fetch = || async { try_get_metadata_for_file_async(&path).await };
     let metadata = try_fetch
         .retry(retry_builder())
@@ -117,28 +131,18 @@ pub fn derive_file_path_from_rowgroup_meta(
     points to the same file for the row group. If one single file path is found,
     return it. Else, fail, because it is not clear how to resolve inconsistencies.
     */
-    let mut file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
+    let file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
         .columns()
         .iter()
         .filter_map(|column| column.file_path())
-        .collect::<HashSet<&str>>()
-        .into_iter()
         .collect();
 
-    if file_paths_in_rowgroup.len() != 1 {
-        return Err(DiscoParquetError::InvalidMetadata(format!(
-            "Found row group over {:?} files from metadata",
-            file_paths_in_rowgroup.len()
-        )));
+    let num_paths = file_paths_in_rowgroup.len();
+    let mut paths = file_paths_in_rowgroup.into_iter();
+    match (paths.next(), paths.next()) {
+        (Some(file_path), None) => Ok(PathBuf::from(file_path)),
+        _ => Err(DiscoParquetError::InvalidMetadata(format!(
+            "Expected each row group to span exactly one file, but metadata named {num_paths}"
+        ))),
     }
-
-    let file_path = match file_paths_in_rowgroup.drain().next() {
-        Some(path) => path,
-        None => {
-            return Err(DiscoParquetError::InvalidMetadata(
-                "Found row group over no files from metadata".to_owned(),
-            ));
-        }
-    };
-    Ok(file_path.into())
 }

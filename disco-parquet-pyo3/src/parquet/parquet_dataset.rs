@@ -1,6 +1,5 @@
 use arrow::datatypes::Schema;
 use arrow::pyarrow::PyArrowType;
-use disco_parquet_core::parquet::metadata_reader::MetadataReader;
 use pyo3;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::{collections::HashMap, path::PathBuf};
@@ -9,15 +8,14 @@ use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::PyStatistics;
+use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::utils::python::PyUseMetadataFileParam;
-use disco_parquet_compute::statistics::{accumulate_statistics, extrapolate_statistics};
 use disco_parquet_core::parquet::constants::{
     DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS,
     DEFAULT_METADATA_FILE_NAME, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
-use disco_parquet_core::utils::itertools::TakeOptIterator;
+use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 
 /// Reader for a directory of parquet files (a parquet dataset).
 ///
@@ -52,9 +50,11 @@ use disco_parquet_core::utils::itertools::TakeOptIterator;
 ///         filesystems for example).
 ///     exclude_files: Files to exclude from the dataset, either relative to the dataset `source`
 ///         or absolute.
-///     file_buffer_size: Buffer size for local file reads. Setting this to `None` will disable
-///         buffering. Buffering can increase throughput massively on latency-heavy filesystems,
-///         such as distributed network-based file systems.
+///     file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
+///         local file. Column data is fetched exactly, in one positioned read per range, so it is
+///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
+///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
+///         read-ahead entirely.
 #[pyclass(subclass)]
 #[pyo3(name = "ParquetDataset")]
 pub struct PyParquetDataset(pub ParquetDataset);
@@ -166,15 +166,18 @@ impl PyParquetDataset {
         read_ahead_batches: usize,
     ) -> PyResult<Self> {
         let store = config.build_store()?;
-        Ok(Self(ParquetDataset::from_remote(
-            store,
-            prefix,
-            max_concurrent_io_ops,
-            exclude_keys,
-            metadata_sidecar_key,
-            prefetch_files,
-            read_ahead_batches,
-        )))
+        Ok(Self(
+            ParquetDataset::from_remote(
+                store,
+                prefix,
+                max_concurrent_io_ops,
+                exclude_keys,
+                metadata_sidecar_key,
+                prefetch_files,
+                read_ahead_batches,
+            )
+            .into_py()?,
+        ))
     }
 
     /// Given a parquet directory, return a batched iterator over batches of rows
@@ -194,12 +197,17 @@ impl PyParquetDataset {
     ///         the actual dataset's data, this will result in a SchemaCoercionError.
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
-    ///         Use `RowSelection.head([N])`, `RowSelection.tail([N], [num_rows])`,
+    ///         Use `RowSelection.range([start], [end])`,
     ///         `RowSelection.from_indices([list of indices])` or
     ///         `RowSelection.from_selectors([list of RowSelectors])` to create selections.
+    ///
+    ///         IMPORTANT: the selection is applied **per file**, not across the dataset as a
+    ///         whole. `RowSelection.range(0, 5)` therefore yields the first 5 rows of *every*
+    ///         file in the dataset, not the first 5 rows overall. Row indices are relative to
+    ///         the start of each file.
     #[pyo3(signature = (batch_size=1024, column_names=None, schema=None, row_selection=None))]
     fn read_row_batches(
-        &mut self,
+        &self,
         py: Python<'_>,
         batch_size: Option<usize>,
         column_names: Option<Vec<String>>,
@@ -208,12 +216,13 @@ impl PyParquetDataset {
     ) -> PyResult<PyDatasetRecordBatchIterator> {
         py.detach(|| {
             self.0
-                .read_row_batches(
+                .read_row_batches(ReadOptions {
                     batch_size,
                     column_names,
-                    schema.map(|py_schema| py_schema.0),
-                    row_selection.map(|sel| sel.0),
-                )
+                    schema: schema.map(|py_schema| py_schema.0),
+                    row_selection: row_selection.map(|sel| sel.0),
+                    ..Default::default()
+                })
                 .into_py()
                 .map(PyDatasetRecordBatchIterator)
         })
@@ -221,7 +230,7 @@ impl PyParquetDataset {
 
     /// Given a dataset, return a list of ParquetFileInfo objects,
     /// containing the file name and the number of row groups for each file in the dataset.
-    fn gather_parquet_file_info(&mut self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
+    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
         py.detach(|| {
             Ok(self
                 .0
@@ -241,7 +250,7 @@ impl PyParquetDataset {
     ///         read all file footers in the dataset and the result of this will no longer be an
     ///         approximation.
     #[pyo3(signature = (num_footers=10))]
-    pub fn approx_num_rows(&mut self, py: Python<'_>, num_footers: Option<usize>) -> PyResult<i64> {
+    pub fn approx_num_rows(&self, py: Python<'_>, num_footers: Option<usize>) -> PyResult<i64> {
         py.detach(|| self.0.approx_num_rows(num_footers).into_py())
     }
 
@@ -254,7 +263,7 @@ impl PyParquetDataset {
     ///         the parameter or explicitly provide `None`.
     #[pyo3(signature = (max_files=None))]
     pub fn metadata(
-        &mut self,
+        &self,
         py: Python<'_>,
         max_files: Option<usize>,
     ) -> PyResult<PyParquetMetadata> {
@@ -298,7 +307,7 @@ impl PyParquetDataset {
             num_footers=10
         ))]
     fn column_statistics(
-        &mut self,
+        &self,
         py: Python<'_>,
         column_names: Vec<String>,
         num_rows: Option<usize>,
@@ -309,49 +318,42 @@ impl PyParquetDataset {
         num_footers: usize,
     ) -> PyResult<HashMap<String, PyStatistics>> {
         py.detach(|| {
-            let num_row_batches = num_rows.map(|rows| rows.div_ceil(DEFAULT_BATCH_SIZE));
-
-            let raw_result = accumulate_statistics(
-                self.0
-                    .try_init_row_batch_iterator(
-                        Some(DEFAULT_BATCH_SIZE),
-                        Some(column_names.clone()),
-                        None,
-                        None, // No row selection for statistics
-                    )
-                    .into_py()?
-                    .take_opt(num_row_batches),
-                &column_names,
+            let request = StatisticsRequest {
+                column_names,
+                num_rows,
                 count_lines,
                 count_bytes,
                 count_chars,
+            };
+            let batches = self
+                .0
+                .try_init_row_batch_iterator(ReadOptions {
+                    batch_size: Some(DEFAULT_BATCH_SIZE),
+                    column_names: Some(request.column_names.clone()),
+                    // No row selection for statistics.
+                    ..Default::default()
+                })
+                .into_py()?;
+            collect_column_statistics(
+                batches,
+                &request,
+                // A dataset only samples `num_footers` footers, so this is itself an estimate.
+                extrapolate.then_some(|| self.0.approx_num_rows(Some(num_footers)).into_py()),
             )
-            .into_py()?;
-
-            Ok(if extrapolate {
-                let approx_num_rows = self.0.approx_num_rows(Some(num_footers)).into_py()?;
-
-                extrapolate_statistics(&raw_result, approx_num_rows)
-            } else {
-                raw_result
-            }
-            .into_iter()
-            .map(|(key, stats)| (key, PyStatistics(stats)))
-            .collect())
         })
     }
 
     /// Determine how many files the dataset consists of. Its underlying implementation is cached.
     #[getter]
-    pub fn num_files(&mut self, py: Python<'_>) -> PyResult<usize> {
+    pub fn num_files(&self, py: Python<'_>) -> PyResult<usize> {
         py.detach(|| self.0.num_files().into_py())
     }
 
     /// Return all parquet data files that the dataset consists of. Its underlying implementation is
     /// cached.
     #[getter]
-    pub fn files(&mut self, py: Python<'_>) -> PyResult<Vec<PathBuf>> {
-        py.detach(|| self.0.files().into_py())
+    pub fn files(&self, py: Python<'_>) -> PyResult<Vec<PathBuf>> {
+        py.detach(|| Ok(self.0.files().into_py()?.as_ref().clone()))
     }
 
     fn __str__(&self) -> String {

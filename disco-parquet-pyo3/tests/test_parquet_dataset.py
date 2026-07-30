@@ -13,7 +13,14 @@ import pyarrow
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile, RowSelection, RowSelector, repartition_dataset
+from disco.parquet import (
+    ParquetDataset,
+    ParquetFile,
+    ParquetFileWriter,
+    RowSelection,
+    RowSelector,
+    repartition_dataset,
+)
 from disco.parquet.utils import div_ceil
 from tests.conftest import (
     DEFAULT_METADATA_FILENAME,
@@ -83,7 +90,14 @@ def test_basic_roundtrip(parquet_data_request: ParquetDataRequest) -> None:
     assert schema.field("idx").metadata == params.columns["idx"].metadata
 
 
-def test_incremental_writes(tmp_path: Path) -> None:
+def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
+    """A `ParquetDataset` lists its files once and then keeps that listing.
+
+    The listing is deliberately never revalidated against the filesystem, which is how other
+    Parquet libraries behave and which keeps a `stat` off every call. A dataset instance is
+    therefore a snapshot: files added afterwards are picked up by a new instance, not by the
+    existing one.
+    """
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -98,16 +112,43 @@ def test_incremental_writes(tmp_path: Path) -> None:
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
     assert dataset.approx_num_rows(None) == 3
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
     second_file = dataset_dir / "part-2.parquet"
     pyarrow.parquet.write_table(table, second_file)
 
+    # The existing instance still reports its snapshot.
+    assert dataset.num_files == 1
+    assert dataset.files == [first_file]
+    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
+    assert dataset.approx_num_rows(None) == 3
+
+    # A fresh instance sees both files.
+    reopened = ParquetDataset(source=dataset_dir)
+    assert reopened.num_files == 2
+    assert reopened.files == [first_file, second_file]
+    assert read_entire_dataset(reopened) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
+    assert reopened.approx_num_rows(None) == 6
+
+
+def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
+    """Assigning to `exclude_files` invalidates the cache, so the same instance re-lists."""
+    dataset_dir = tmp_path / "dataset"
+    dataset_dir.mkdir()
+
+    table = pyarrow.Table.from_pydict({"A": [1, 2, 3]})
+    first_file = dataset_dir / "part-1.parquet"
+    pyarrow.parquet.write_table(table, first_file)
+
+    dataset = ParquetDataset(source=dataset_dir)
+    assert dataset.num_files == 1
+
+    second_file = dataset_dir / "part-2.parquet"
+    pyarrow.parquet.write_table(table, second_file)
+
+    # Explicitly changing configuration is the one thing that forces a re-listing.
+    dataset.exclude_files = None
     assert dataset.num_files == 2
     assert dataset.files == [first_file, second_file]
-    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
-    assert dataset.approx_num_rows(None) == 6
 
 
 @pytest.mark.parametrize(
@@ -776,7 +817,12 @@ def test_metadata_from_sidecar_file(parquet_data_request: ParquetDataRequest) ->
     assert actual_metadata.total_num_files == expected_total_num_files
 
 
-def test_metadata_recalculated_after_write(tmp_path: Path) -> None:
+def test_metadata_is_cached_per_instance(tmp_path: Path) -> None:
+    """Metadata is computed once per (instance, max_files) and then reused.
+
+    As with the file listing, it is not revalidated against the filesystem; a new instance picks
+    up files written since.
+    """
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -790,18 +836,21 @@ def test_metadata_recalculated_after_write(tmp_path: Path) -> None:
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
-    second_file = dataset_dir / "part-2.parquet"
-    pyarrow.parquet.write_table(table, second_file)
+    pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
+
     metadata = dataset.metadata()
+    assert metadata.total_num_files == 1
+    assert len(metadata.row_groups) == 1
+    assert metadata.num_rows == 3
+
+    metadata = ParquetDataset(source=dataset_dir).metadata()
     assert metadata.total_num_files == 2
     assert len(metadata.row_groups) == 2
     assert metadata.num_rows == 6
 
 
-def test_parquet_file_info_recalculated_after_write(tmp_path: Path) -> None:
+def test_parquet_file_info_follows_the_cached_snapshot(tmp_path: Path) -> None:
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
 
@@ -815,13 +864,12 @@ def test_parquet_file_info_recalculated_after_write(tmp_path: Path) -> None:
     assert file_infos[0].num_row_groups == 1
     assert file_infos[0].num_rows_per_row_group == [3]
 
-    time.sleep(0.01)
-
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
-    second_file = dataset_dir / "part-2.parquet"
-    pyarrow.parquet.write_table(table, second_file)
-    file_infos = dataset.gather_parquet_file_info()
+    pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
 
+    assert len(dataset.gather_parquet_file_info()) == 1
+
+    file_infos = ParquetDataset(source=dataset_dir).gather_parquet_file_info()
     assert len(file_infos) == 2
     for file_info in file_infos:
         assert file_info.num_row_groups == 1
@@ -1156,13 +1204,62 @@ def test_metadata__multiple_schemas_in_dataset(tmp_path: Path) -> None:
 
     actual_metadata = ParquetDataset(source=tmp_path).metadata()
 
-    assert actual_metadata.additional_schemas
+    # The primary schema comes from the alphanumerically first file (`part-0.parquet`), not from
+    # whichever concurrent footer read happened to finish first, so this is stable across runs.
+    assert actual_metadata.schema == first_schema
+    assert actual_metadata.additional_schemas == [second_schema]
 
-    if actual_metadata.schema == first_schema:
+
+def test_metadata__is_deterministic_for_heterogeneous_dataset(tmp_path: Path) -> None:
+    """File footers are fetched concurrently and complete in arbitrary order.
+
+    The metadata fields that necessarily come from one single file (schema, version, created_by,
+    column_compression) must be picked deterministically rather than by completion order.
+    """
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    first_schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+    second_schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.large_string())])
+    data = {"A": ["1", "2", "3"]}
+
+    # `part-00` is the alphanumerically first file and differs from every other file in both
+    # schema and compression, so it must win every single time.
+    pyarrow.parquet.write_table(
+        pyarrow.table(data, schema=first_schema), where=tmp_path / "part-00.parquet", compression="gzip"
+    )
+    for index in range(1, 12):
+        pyarrow.parquet.write_table(
+            pyarrow.table(data, schema=second_schema),
+            where=tmp_path / f"part-{index:02d}.parquet",
+            compression="snappy",
+        )
+
+    # A fresh instance per iteration, since metadata is cached on the instance.
+    for _ in range(15):
+        actual_metadata = ParquetDataset(source=tmp_path).metadata()
+        assert actual_metadata.schema == first_schema
         assert actual_metadata.additional_schemas == [second_schema]
+        assert actual_metadata.column_compression == {"A": "gzip"}
+        assert actual_metadata.num_rows == 12 * 3
 
-    elif actual_metadata.schema == second_schema:
-        assert actual_metadata.additional_schemas == [first_schema]
+
+def test_metadata__compression_ignores_files_without_row_groups(tmp_path: Path) -> None:
+    """A file with no row groups says nothing about compression and must not become authoritative,
+    even when it sorts first.
+
+    Files with zero row groups are what our own writers emit for an empty output (see
+    `ParquetDatasetWriter.close`), so this shape occurs in practice.
+    """
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.string())])
+
+    with ParquetFileWriter(tmp_path / "part-00.parquet", schema):
+        pass
+    pyarrow.parquet.write_table(
+        pyarrow.table({"A": ["1"]}, schema=schema), where=tmp_path / "part-01.parquet", compression="gzip"
+    )
+
+    actual_metadata = ParquetDataset(source=tmp_path).metadata()
+    assert actual_metadata.column_compression == {"A": "gzip"}
 
 
 def test_metadata__small_dataset(tmp_path: Path) -> None:
@@ -1414,26 +1511,34 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     ],
     indirect=["parquet_data_request"],
 )
+# Read-ahead reaches its floor of 6 positioned reads per file at ~128 B, and nothing above that
+# buys a single syscall: the bulk column data is fetched exactly by `get_bytes`, so read-ahead only
+# has to absorb the small structural reads. Values above `MAX_READ_AHEAD` are clamped.
 @pytest.mark.parametrize(
-    "file_buffer_size,expected_read_syscalls",
+    "file_buffer_size,expected_pread_syscalls",
     [
-        (None, 556),
-        (1, 556),
-        (128, 166),
-        (1024, 166),
-        (16 * 1024, 166),
-        (1024**2, 106),
-        (16 * 1024**2, 66),
-        (128 * 1024**2, 66),
+        (None, 450),
+        (1, 450),
+        (128, 60),
+        (1024, 60),
+        (16 * 1024, 60),
+        (1024**2, 60),
+        (16 * 1024**2, 60),
+        (128 * 1024**2, 60),
     ],
 )
 def test_read_dataset_with_io_buffering(
-    parquet_data_request: ParquetDataRequest, tmp_path: Path, file_buffer_size: int, expected_read_syscalls: int
+    parquet_data_request: ParquetDataRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    file_buffer_size: int,
+    expected_pread_syscalls: int,
 ) -> None:
     path, data, params = parquet_data_request
 
-    # Create a helper script that performs the read operation
-    helper_script = tmp_path / "read_helper.py"
+    # The helper script must live outside the traced directory. For a multi-file dataset the
+    # fixture returns `tmp_path` itself, so a helper written there would sit inside the dataset and
+    # the path filter would count Python reading its own script as dataset IO.
+    helper_script = tmp_path_factory.mktemp("read_helper") / "read_helper.py"
     helper_script.write_text(
         textwrap.dedent(
             f"""
@@ -1448,14 +1553,146 @@ def test_read_dataset_with_io_buffering(
 
     io_events = trace_io_syscalls(helper_script, path)
 
+    # Every count below is IO on the dataset directory or the parquet files in it, and is close to
+    # the floor for 10 files: one `openat`, one `statx` for the length, N positioned reads and one
+    # `close` each. There is no `lseek` and no descriptor duplication, because every range is served
+    # by a positioned read from one shared descriptor. The `fcntl` calls are CPython's, one per
+    # descriptor the extension opens.
     assert io_events == {
-        IOEvent.READ: expected_read_syscalls,
-        IOEvent.CLOSE: 74,
-        IOEvent.LSEEK: 71,
-        IOEvent.FCNTL: 130,
-        IOEvent.STATX: 23,
-        IOEvent.OPENAT: 14,
-        IOEvent.FSTAT: 6,
-        IOEvent.GETDENTS64: 4,
-        IOEvent.IOCTL: 3,
+        IOEvent.PREAD64: expected_pread_syscalls,
+        IOEvent.CLOSE: 11,
+        IOEvent.FCNTL: 10,
+        # One per file for its length, plus two for the directory. No `statx` to revalidate the
+        # listing against the directory mtime, because caches are load-once.
+        IOEvent.STATX: 12,
+        IOEvent.OPENAT: 11,
+        IOEvent.FSTAT: 1,
+        IOEvent.GETDENTS64: 2,
     }
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [
+        ParquetDataRequestParams(
+            num_rows=100,
+            num_rows_per_row_group=10,
+            num_rows_per_file=50,
+            metadata_filename="special_metadata_location.parquet",
+        ),
+    ],
+    indirect=["parquet_data_request"],
+)
+def test_set_metadata_sidecar_file_invalidates_cached_file_list(
+    parquet_data_request: ParquetDataRequest,
+) -> None:
+    """Changing the sidecar changes which files count as dataset members.
+
+    The cached file listing is filtered by the sidecar name, so it has to be dropped alongside the
+    cached metadata. Nothing else would recompute it: the listing is read once and never
+    revalidated against the filesystem.
+    """
+    path, _, _ = parquet_data_request
+    sidecar = Path("special_metadata_location.parquet")
+    assert (path / sidecar).exists()
+
+    dataset = ParquetDataset(source=path)
+    # Populate the file-list cache while the sidecar still counts as a plain data file.
+    files_before = [file_path.relative_to(path) for file_path in dataset.files]
+    assert sidecar in files_before
+
+    dataset.metadata_sidecar_file = str(sidecar)
+
+    assert sidecar not in [file_path.relative_to(path) for file_path in dataset.files]
+    assert dataset.num_files == len(files_before) - 1
+
+
+@pytest.mark.parametrize("dirname", ["weird[name]", "weird[name", "star*name"])
+def test_sidecar_lookup_with_glob_metacharacters_in_path(tmp_path: Path, dirname: str) -> None:
+    """The dataset path and sidecar name were spliced into a glob pattern unescaped.
+
+    Two distinct failures came out of that. An unbalanced `[` made `glob` return a pattern error
+    that was `expect`ed on, so the call panicked. A *balanced* `[...]` or a `*` parsed fine but was
+    then interpreted, so a sidecar that really existed was not found under its literal path.
+    """
+    dataset_dir = tmp_path / dirname
+    dataset_dir.mkdir()
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    collected: list[Any] = []
+    pyarrow.parquet.write_table(
+        pyarrow.table({"A": [1, 2, 3]}, schema=schema),
+        where=dataset_dir / "part-0.parquet",
+        metadata_collector=collected,
+    )
+    collected[0].set_file_path("part-0.parquet")
+    pyarrow.parquet.write_metadata(schema, str(dataset_dir / "_metadata"), metadata_collector=collected)
+
+    dataset = ParquetDataset(source=dataset_dir, metadata_sidecar_file=True)
+    assert dataset.metadata().num_rows == 3
+    assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [ParquetDataRequestParams(num_rows=100, num_rows_per_row_group=10, num_rows_per_file=50)],
+    indirect=["parquet_data_request"],
+)
+def test_repartition_with_zero_logging_frequency(parquet_data_request: ParquetDataRequest) -> None:
+    """`logging_frequency=0` reached a `% frequency`, panicking on division by zero. It now means
+    "disabled", the same as `None`."""
+    path, data, _ = parquet_data_request
+    output_dir = path.parent / "repartitioned"
+
+    repartition_dataset(
+        ParquetDataset(source=path),
+        output_dir,
+        target_rows_per_row_group=10,
+        target_rows_per_file=50,
+        logging_frequency=0,
+    )
+
+    assert read_entire_dataset(ParquetDataset(source=output_dir)) == data
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [ParquetDataRequestParams(num_rows=10, num_rows_per_row_group=5, num_rows_per_file=5)],
+    indirect=["parquet_data_request"],
+)
+def test_unknown_column_name_raises(parquet_data_request: ParquetDataRequest) -> None:
+    """A column the files do not have used to yield batches silently missing it."""
+    path, _, _ = parquet_data_request
+
+    dataset = ParquetDataset(source=path)
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(dataset.read_row_batches(column_names=["nope"]))
+
+    file = ParquetFile(dataset.files[0])
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(file.read_row_batches(column_names=["nope"]))
+
+    # A real column still works, and a mix of real and unknown still raises.
+    assert list(dataset.read_row_batches(column_names=["A"]))
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(dataset.read_row_batches(column_names=["A", "nope"]))
+
+
+def test_max_concurrent_io_ops_zero_raises(tmp_path: Path) -> None:
+    """Zero permits would make every footer read wait forever, so reject it up front."""
+    with pytest.raises(ValueError, match="'max_concurrent_io_ops' must be at least 1"):
+        ParquetDataset(source=tmp_path, max_concurrent_io_ops=0)
+
+
+def test_sidecar_exclusion_matches_whole_filename(tmp_path: Path) -> None:
+    """The sidecar filter compared a substring of the whole path, so a data file whose name merely
+    ended with the sidecar name was wrongly excluded from the dataset."""
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    table = pyarrow.table({"A": [1, 2, 3]}, schema=schema)
+    # `data_metadata.parquet` ends with the sidecar name `_metadata.parquet` as a string, but is a
+    # different file.
+    pyarrow.parquet.write_table(table, where=tmp_path / "data_metadata.parquet")
+    pyarrow.parquet.write_table(table, where=tmp_path / "part-0.parquet")
+
+    dataset = ParquetDataset(source=tmp_path, metadata_sidecar_file="_metadata.parquet")
+    assert sorted(p.name for p in dataset.files) == ["data_metadata.parquet", "part-0.parquet"]

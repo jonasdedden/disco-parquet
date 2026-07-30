@@ -11,7 +11,7 @@ from .protocols import ArrowArrayExportable as ArrowArrayExportable
 from .protocols import ArrowSchemaExportable as ArrowSchemaExportable
 from .protocols import ArrowStreamExportable as ArrowStreamExportable
 
-__version__: int
+__version__: str
 
 DEFAULT_NUM_ROWS_PER_ROW_GROUP: int = 5120
 DEFAULT_NUM_ROWS_PER_FILE: int = 5120 * 256
@@ -109,7 +109,11 @@ class ParquetFile:
     # str for both local paths and remote (S3) object keys
     source: str
 
-    def __init__(self, source: str | PathLike[str]) -> None: ...
+    def __init__(
+        self,
+        source: str | PathLike[str],
+        file_buffer_size: int | None = DEFAULT_FILE_BUFFER_SIZE,
+    ) -> None: ...
     @staticmethod
     def from_s3(config: S3Config, path: str) -> ParquetFile: ...
     def populate_metadata_cache(
@@ -129,13 +133,15 @@ class ParquetFile:
     ) -> Iterator[RecordBatch]: ...
     def head(self, n: int) -> RowSelection: ...
     def tail(self, n: int) -> RowSelection: ...
+    # `table_batch_size` discriminates the return type, hence the two overloads.
     @overload
     def read_row_group(
         self,
         row_group_id: int,
-        table_batch_size: int,
         column_names: list[str] | None = None,
         schema: Schema | ArrowSchemaExportable | None = None,
+        *,
+        table_batch_size: int,
         row_selection: RowSelection | None = None,
         row_selection_policy: RowSelectionPolicy | None = None,
     ) -> Table: ...
@@ -145,6 +151,7 @@ class ParquetFile:
         row_group_id: int,
         column_names: list[str] | None = None,
         schema: Schema | ArrowSchemaExportable | None = None,
+        *,
         table_batch_size: None = None,
         row_selection: RowSelection | None = None,
         row_selection_policy: RowSelectionPolicy | None = None,
@@ -171,7 +178,7 @@ class ParquetDataset:
         self,
         source: str | PathLike[str],
         metadata_sidecar_file: bool | str | PathLike[str] = False,
-        max_concurrent_io_ops: int | None = 100,
+        max_concurrent_io_ops: int = 100,
         exclude_files: Sequence[Path] | None = None,
         file_buffer_size: int | None = DEFAULT_FILE_BUFFER_SIZE,
     ) -> None: ...

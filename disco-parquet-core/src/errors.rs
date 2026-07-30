@@ -13,9 +13,9 @@ pub enum DiscoParquetError {
     InvalidParquetDatasetSource(PathBuf),
     #[error("{0} is not a single parquet file")]
     InvalidParquetFileSource(PathBuf),
-    #[error("Could not read Parquet File")]
+    #[error("Could not read Parquet File: {0}")]
     ParquetError(#[from] ParquetError),
-    #[error("IOError: {0:?}")]
+    #[error("IOError: {0}")]
     IOError(#[from] io::Error),
     #[error("Unable to read/write arrow data")]
     ArrowReadWriteError(#[from] ArrowError),
@@ -43,6 +43,8 @@ pub enum DiscoParquetError {
     SchemaCoercionError { message: String },
     #[error("Object store error: {0}")]
     ObjectStoreError(#[from] ObjectStoreError),
+    #[error("Writer is already closed")]
+    WriterClosed,
 }
 
 impl<T> From<PoisonError<T>> for DiscoParquetError {

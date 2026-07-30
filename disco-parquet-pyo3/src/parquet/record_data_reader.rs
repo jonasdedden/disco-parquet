@@ -1,10 +1,12 @@
 use crate::errors::IntoPyResult;
 use arrow::array::RecordBatch;
 use arrow::pyarrow::PyArrowType;
+use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::record_data_reader::{
     DatasetRecordBatchIterator, FileRecordBatchIterator,
 };
-use pyo3::{PyRef, PyRefMut, PyResult, Python, pyclass, pymethods};
+use pyo3::pyclass::boolean_struct::False;
+use pyo3::{PyClass, PyRef, PyRefMut, PyResult, Python, pyclass, pymethods};
 
 /// Opaque wrapper that makes a `*mut T` iterator pointer `Send`.
 ///
@@ -27,6 +29,39 @@ impl<T: Iterator> SendPtr<T> {
     }
 }
 
+/// Advance a wrapped Rust iterator with the GIL released, yielding the next pyarrow RecordBatch.
+///
+/// The GIL is dropped for the duration of the (blocking) pull so that tokio worker threads, which
+/// may need to acquire it via pyo3-log, can make progress.
+///
+/// Shared by both iterator wrappers below, which differ only in the type they wrap.
+fn next_batch<T>(
+    slf: &mut PyRefMut<'_, T>,
+    py: Python<'_>,
+) -> PyResult<Option<PyArrowType<RecordBatch>>>
+where
+    T: WrapsBatchIterator + PyClass<Frozen = False>,
+{
+    let mut send_ptr = SendPtr {
+        ptr: slf.inner_mut(),
+    };
+    // SAFETY: `slf` holds a live borrow guard, keeping the Python object and the iterator inside it
+    // alive for this call; `unsendable` on the pyclass prevents concurrent access from another
+    // thread; and `send_ptr` never escapes the closure.
+    let result = py.detach(move || send_ptr.next());
+    result
+        .transpose()
+        .into_py()
+        .map(|maybe_batch| maybe_batch.map(PyArrowType))
+}
+
+/// A `#[pyclass]` wrapper around a Rust iterator of record batches.
+trait WrapsBatchIterator: Sized {
+    type Iter: Iterator<Item = Result<RecordBatch, DiscoParquetError>>;
+
+    fn inner_mut(&mut self) -> *mut Self::Iter;
+}
+
 /// Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
 #[pyclass(unsendable)]
 #[pyo3(name = "DatasetRecordBatchIterator")]
@@ -35,6 +70,14 @@ pub struct PyDatasetRecordBatchIterator(pub DatasetRecordBatchIterator);
 impl PyDatasetRecordBatchIterator {
     pub fn new(iterator: DatasetRecordBatchIterator) -> Self {
         Self(iterator)
+    }
+}
+
+impl WrapsBatchIterator for PyDatasetRecordBatchIterator {
+    type Iter = DatasetRecordBatchIterator;
+
+    fn inner_mut(&mut self) -> *mut Self::Iter {
+        &raw mut self.0
     }
 }
 
@@ -48,18 +91,7 @@ impl PyDatasetRecordBatchIterator {
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
     ) -> PyResult<Option<PyArrowType<RecordBatch>>> {
-        // Release the GIL while the iterator blocks so that tokio worker threads
-        // (which may need to acquire the GIL via pyo3-log) can make progress.
-        let mut send_ptr = SendPtr {
-            ptr: &raw mut slf.0,
-        };
-        // SAFETY: `slf` keeps the PyObject alive; `unsendable` prevents concurrent
-        // Python-side access; `send_ptr` is only used within this closure.
-        let result = py.detach(move || send_ptr.next());
-        result
-            .transpose()
-            .into_py()
-            .map(|maybe_batch| maybe_batch.map(PyArrowType))
+        next_batch(&mut slf, py)
     }
 }
 
@@ -74,6 +106,14 @@ impl PyFileRecordBatchIterator {
     }
 }
 
+impl WrapsBatchIterator for PyFileRecordBatchIterator {
+    type Iter = FileRecordBatchIterator;
+
+    fn inner_mut(&mut self) -> *mut Self::Iter {
+        &raw mut self.0
+    }
+}
+
 #[pymethods]
 impl PyFileRecordBatchIterator {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -84,17 +124,6 @@ impl PyFileRecordBatchIterator {
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
     ) -> PyResult<Option<PyArrowType<RecordBatch>>> {
-        // Release the GIL while the iterator blocks so that tokio worker threads
-        // (which may need to acquire the GIL via pyo3-log) can make progress.
-        let mut send_ptr = SendPtr {
-            ptr: &raw mut slf.0,
-        };
-        // SAFETY: `slf` keeps the PyObject alive; `unsendable` prevents concurrent
-        // Python-side access; `send_ptr` is only used within this closure.
-        let result = py.detach(move || send_ptr.next());
-        result
-            .transpose()
-            .into_py()
-            .map(|maybe_batch| maybe_batch.map(PyArrowType))
+        next_batch(&mut slf, py)
     }
 }

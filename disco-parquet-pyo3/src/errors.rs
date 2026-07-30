@@ -78,7 +78,7 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
                 "Unexpected Array type. Seen: '{seen_type}', expected: '{expected_type}' ({reason})"
             )),
             DiscoParquetError::ColumnNotFound(column) => {
-                PyKeyError::new_err(format!("Not not find column '{column}'"))
+                PyKeyError::new_err(format!("Could not find column '{column}'"))
             }
             DiscoParquetError::InvalidParameters(parameters) => {
                 PyValueError::new_err(format!("Invalid parameters: {parameters}"))
@@ -98,6 +98,10 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
             }
             DiscoParquetError::ObjectStoreError(err) => {
                 PyIOError::new_err(format!("Object store error: {err}"))
+            }
+            // Mirrors what Python raises for I/O on a closed file object.
+            DiscoParquetError::WriterClosed => {
+                PyValueError::new_err("I/O operation on closed writer")
             }
         }
     }

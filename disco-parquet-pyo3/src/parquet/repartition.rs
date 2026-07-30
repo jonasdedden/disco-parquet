@@ -8,8 +8,10 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_FILE_BUFFER_SIZE,
     DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
 };
-use disco_parquet_core::parquet::metadata_reader::MetadataReader;
-use disco_parquet_core::parquet::parquet_writer::ParquetDatasetWriter;
+use disco_parquet_core::parquet::parquet_writer::{
+    DatasetWriterOptions, ParquetDatasetWriter, WriterOptions,
+};
+use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use log::{info, warn};
 use parquet::basic::Compression;
 use parquet::schema::types::ColumnPath;
@@ -99,7 +101,7 @@ use std::path::PathBuf;
 ))]
 pub fn repartition_dataset(
     py: Python<'_>,
-    dataset: &mut PyParquetDataset,
+    dataset: &PyParquetDataset,
     output_dir: PathBuf,
     target_rows_per_row_group: NonZeroUsize,
     target_rows_per_file: NonZeroUsize,
@@ -123,10 +125,15 @@ pub fn repartition_dataset(
         .into_py();
     }
 
+    // A frequency of 0 would divide by zero below, so treat it as "disabled", same as `None`.
+    let logging_frequency = logging_frequency.filter(|frequency| *frequency > 0);
+
     let explicit_schema = schema.map(|py_schema| py_schema.0);
     let metadata = dataset.0.get_metadata(None).into_py()?;
 
-    let total_num_rows = metadata.num_rows;
+    // Clamp rather than fail: a negative row count means corrupt metadata, and treating it as an
+    // empty input still writes a valid (empty) output dataset.
+    let total_num_rows = usize::try_from(metadata.num_rows).unwrap_or(0);
     let expected_amount_of_files = total_num_rows.div_ceil(target_rows_per_file.get()).max(1);
 
     let mut dataset_writer = {
@@ -149,6 +156,7 @@ pub fn repartition_dataset(
                 } else {
                     let column_compression_from_source_dataset = metadata
                         .column_compression
+                        .as_ref()
                         .ok_or(DiscoParquetError::InvalidMetadata(String::from(
                             "Unable to determine compression of source dataset from parquet metadata",
                         ))).into_py()?
@@ -172,31 +180,37 @@ pub fn repartition_dataset(
 
         ParquetDatasetWriter::try_new(
             output_dir,
-            explicit_schema.clone().unwrap_or(metadata.schema).into(),
-            writer_version.into(),
-            target_rows_per_row_group,
-            target_rows_per_file,
-            column_compression,
-            compression,
-            statistics_enabled.map(std::convert::Into::into),
-            statistics_truncate_length,
-            column_index_truncate_length,
-            coerce_types,
-            None,
-            Some(expected_amount_of_files),
-            Some(DEFAULT_FILE_BUFFER_SIZE),
+            explicit_schema
+                .clone()
+                .unwrap_or_else(|| metadata.schema.clone())
+                .into(),
+            &WriterOptions {
+                writer_version: writer_version.into(),
+                target_rows_per_row_group,
+                column_compression,
+                compression,
+                statistics_enabled: statistics_enabled.map(std::convert::Into::into),
+                statistics_truncate_length,
+                column_index_truncate_length,
+                coerce_types,
+            },
+            DatasetWriterOptions {
+                target_rows_per_file,
+                filename_index_digits: None,
+                num_expected_files: Some(expected_amount_of_files),
+                file_buffer_size: Some(DEFAULT_FILE_BUFFER_SIZE),
+            },
         )
         .into_py()?
     };
 
     let mut record_batch_iterator = dataset
         .0
-        .try_init_row_batch_iterator(
-            batch_size.or(Some(target_rows_per_row_group.into())),
-            None,
-            explicit_schema,
-            None,
-        )
+        .try_init_row_batch_iterator(ReadOptions {
+            batch_size: batch_size.or(Some(target_rows_per_row_group.into())),
+            schema: explicit_schema,
+            ..Default::default()
+        })
         .into_py()?
         .enumerate();
 

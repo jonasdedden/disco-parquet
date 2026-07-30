@@ -122,7 +122,6 @@ impl PyRowSelection {
     ///
     /// Args:
     ///     indices: Sorted list of row indices to select (must be sorted and unique)
-    ///     total_rows: Total number of rows in the dataset
     #[classmethod]
     fn from_indices(_: &Bound<'_, PyType>, indices: Vec<usize>) -> PyResult<Self> {
         RowSelectionBuilder::from_indices(indices.as_slice())

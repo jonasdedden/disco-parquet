@@ -2,21 +2,20 @@ use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::PyStatistics;
+use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::storage::PyS3Config;
 use crate::utils::python::{PyPageIndexPolicy, PyRowGroupReadResult, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
 use arrow::pyarrow::{PyArrowType, Table};
-use disco_parquet_compute::statistics::{accumulate_statistics, extrapolate_statistics};
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
-use disco_parquet_core::parquet::record_data_reader::RowGroupReadResult;
+use disco_parquet_core::parquet::record_data_reader::{ReadOptions, RowGroupReadResult};
 use disco_parquet_core::storage::RemoteFile;
-use disco_parquet_core::utils::itertools::TakeOptIterator;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Reader for a single parquet file.
 ///
@@ -39,6 +38,11 @@ use std::path::PathBuf;
 ///
 /// Args:
 ///     source: A `Path` or `str` pointing to a local Parquet file.
+///     file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
+///         local file. Column data is fetched exactly, in one positioned read per range, so it is
+///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
+///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
+///         read-ahead entirely.
 #[pyclass(subclass)]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -53,11 +57,9 @@ impl PyParquetFile {
     }
 
     #[new]
-    #[pyo3(signature = (source,))]
-    pub fn new(source: PathBuf) -> PyResult<Self> {
-        Ok(Self(
-            ParquetFile::new(source, Some(DEFAULT_FILE_BUFFER_SIZE)).into_py()?,
-        ))
+    #[pyo3(signature = (source, file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE)))]
+    pub fn new(source: PathBuf, file_buffer_size: Option<usize>) -> PyResult<Self> {
+        Ok(Self(ParquetFile::new(source, file_buffer_size).into_py()?))
     }
 
     /// Open a Parquet file stored in S3 (or an S3-compatible store).
@@ -115,23 +117,15 @@ impl PyParquetFile {
     ///
     /// This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
     /// `.file_info` can be more canonical to use for a single file and is returning the same data.
-    fn gather_parquet_file_info(&mut self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
-        // What purpose does it solve that this returns a list of ParquetFileInfos, even though it
-        // fundamentally only makes sense that this has exactly one item?
-        py.detach(|| {
-            Ok(self
-                .0
-                .gather_parquet_file_info()
-                .into_py()?
-                .into_iter()
-                .map(PyParquetFileInfo)
-                .collect())
-        })
+    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
+        // A single file has exactly one entry. The list only exists so that the signature matches
+        // `ParquetDataset`, so it is built here at the boundary rather than in the core crate.
+        py.detach(|| Ok(vec![PyParquetFileInfo(self.0.file_info().into_py()?)]))
     }
 
     /// Given a parquet file, return a ParquetFileInfo object,
     /// containing the file name and the number of row groups in that file.
-    fn file_info(&mut self, py: Python<'_>) -> PyResult<PyParquetFileInfo> {
+    fn file_info(&self, py: Python<'_>) -> PyResult<PyParquetFileInfo> {
         py.detach(|| self.0.file_info().into_py().map(PyParquetFileInfo))
     }
 
@@ -153,7 +147,8 @@ impl PyParquetFile {
     ///         the actual file's data, this will result in a SchemaCoercionError.
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
-    ///         Use `RowSelection.head([N])`, `RowSelection.tail([N], [num_rows])`,
+    ///         Use `ParquetFile.head([N])`, `ParquetFile.tail([N])`,
+    ///         `RowSelection.range([start], [end])`,
     ///         `RowSelection.from_indices([list of indices])` or
     ///         `RowSelection.from_selectors([list of RowSelectors])` to create selections.
     ///         Note that when applying `row_selection` together with `row_group_ids`, the
@@ -177,14 +172,14 @@ impl PyParquetFile {
     ) -> PyResult<PyFileRecordBatchIterator> {
         py.detach(|| {
             self.0
-                .iter_row_batches(
+                .iter_row_batches(ReadOptions {
                     row_group_ids,
                     batch_size,
                     column_names,
-                    schema.map(|py_schema| py_schema.0),
-                    row_selection.map(|sel| sel.0),
-                    row_selection_policy.map(std::convert::Into::into),
-                )
+                    schema: schema.map(|py_schema| py_schema.0),
+                    row_selection: row_selection.map(|sel| sel.0),
+                    row_selection_policy: row_selection_policy.map(std::convert::Into::into),
+                })
                 .into_py()
                 .map(PyFileRecordBatchIterator)
         })
@@ -194,7 +189,7 @@ impl PyParquetFile {
     ///
     /// Args:
     ///     n: Number of rows to select from the beginning
-    fn head(&mut self, n: usize) -> PyResult<PyRowSelection> {
+    fn head(&self, n: usize) -> PyResult<PyRowSelection> {
         self.0.head(n).into_py().map(PyRowSelection)
     }
 
@@ -202,7 +197,7 @@ impl PyParquetFile {
     ///
     /// Args:
     ///     n: Number of rows to select from the end
-    fn tail(&mut self, n: usize) -> PyResult<PyRowSelection> {
+    fn tail(&self, n: usize) -> PyResult<PyRowSelection> {
         self.0.tail(n).into_py().map(PyRowSelection)
     }
 
@@ -232,7 +227,7 @@ impl PyParquetFile {
     ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
     ///         during execution.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (row_group_id, column_names=None, schema=None, table_batch_size=None, row_selection=None, row_selection_policy=None))]
+    #[pyo3(signature = (row_group_id, column_names=None, schema=None, *, table_batch_size=None, row_selection=None, row_selection_policy=None))]
     fn read_row_group(
         &self,
         py: Python<'_>,
@@ -248,11 +243,14 @@ impl PyParquetFile {
                 .0
                 .read_row_group(
                     row_group_id,
-                    column_names,
-                    schema.map(|py_schema| py_schema.0),
                     table_batch_size,
-                    row_selection.map(|py_selection| py_selection.0),
-                    row_selection_policy.map(std::convert::Into::into),
+                    ReadOptions {
+                        column_names,
+                        schema: schema.map(|py_schema| py_schema.0),
+                        row_selection: row_selection.map(|py_selection| py_selection.0),
+                        row_selection_policy: row_selection_policy.map(std::convert::Into::into),
+                        ..Default::default()
+                    },
                 )
                 .into_py()?;
             Ok(match result {
@@ -274,8 +272,13 @@ impl PyParquetFile {
     }
 
     /// Will read & parse the parquet file footer and store it in a queryable Python object.
-    fn metadata(&mut self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
-        py.detach(|| self.0.metadata().into_py().map(PyParquetMetadata))
+    fn metadata(&self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
+        py.detach(|| {
+            self.0
+                .metadata()
+                .into_py()
+                .map(|m| PyParquetMetadata(Arc::new(m)))
+        })
     }
 
     /// Calculate statistics (line, byte and/or UTF8 character count) of given columns.
@@ -311,7 +314,7 @@ impl PyParquetFile {
             extrapolate=true,
         ))]
     fn column_statistics(
-        &mut self,
+        &self,
         py: Python<'_>,
         column_names: Vec<String>,
         num_rows: Option<usize>,
@@ -321,37 +324,28 @@ impl PyParquetFile {
         extrapolate: bool,
     ) -> PyResult<HashMap<String, PyStatistics>> {
         py.detach(|| {
-            let num_row_batches = num_rows.map(|rows| rows.div_ceil(DEFAULT_BATCH_SIZE));
-
-            let raw_result = accumulate_statistics(
-                self.0
-                    .init_row_batch_iterator(
-                        None,
-                        Some(DEFAULT_BATCH_SIZE),
-                        Some(column_names.clone()),
-                        None,
-                        None, // No row selection for statistics
-                        None,
-                    )
-                    .into_py()?
-                    .take_opt(num_row_batches),
-                &column_names,
+            let request = StatisticsRequest {
+                column_names,
+                num_rows,
                 count_lines,
                 count_bytes,
                 count_chars,
+            };
+            let batches = self
+                .0
+                .init_row_batch_iterator(Arc::new(ReadOptions {
+                    batch_size: Some(DEFAULT_BATCH_SIZE),
+                    column_names: Some(request.column_names.clone()),
+                    // No row selection for statistics.
+                    ..Default::default()
+                }))
+                .into_py()?;
+            collect_column_statistics(
+                batches,
+                &request,
+                // A single file knows its exact row count from the footer.
+                extrapolate.then_some(|| Ok(self.0.metadata().into_py()?.num_rows)),
             )
-            .into_py()?;
-
-            Ok(if extrapolate {
-                let num_rows: i64 = self.0.metadata().into_py()?.num_rows as i64;
-
-                extrapolate_statistics(&raw_result, num_rows)
-            } else {
-                raw_result
-            }
-            .into_iter()
-            .map(|(key, stats)| (key, PyStatistics(stats)))
-            .collect())
         })
     }
 

@@ -8,8 +8,9 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
 };
-use disco_parquet_core::parquet::parquet_writer::ParquetDatasetWriter;
-use disco_parquet_core::parquet::parquet_writer::ParquetFileWriter;
+use disco_parquet_core::parquet::parquet_writer::{
+    DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
+};
 use disco_parquet_core::utils::fileutils::FileWriter;
 use either::Either;
 use pyo3::{FromPyObject, Py, PyAny, PyResult, Python, pyclass, pymethods};
@@ -19,6 +20,39 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 type PyFileWriter = Either<FileWriter, PyFileLikeObject>;
+
+/// Convert the Python-facing writer keyword arguments into core [`WriterOptions`].
+///
+/// The Python API deliberately keeps flat keyword arguments — that is the natural interface for an
+/// extension module, and options objects would only get in the way there — so the grouping happens
+/// here, at the boundary, and every writer entry point shares this one conversion.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_writer_options(
+    writer_version: PyWriterVersion,
+    target_rows_per_row_group: NonZeroUsize,
+    column_compression: Option<HashMap<PyColumnPath, PyCompression>>,
+    compression: Option<PyCompression>,
+    statistics_enabled: Option<PyEnabledStatistics>,
+    statistics_truncate_length: Option<NonZeroUsize>,
+    column_index_truncate_length: Option<NonZeroUsize>,
+    coerce_types: Option<bool>,
+) -> WriterOptions {
+    WriterOptions {
+        writer_version: writer_version.into(),
+        target_rows_per_row_group,
+        column_compression: column_compression.map(|compression| {
+            compression
+                .into_iter()
+                .map(|(key, value)| (key.0, value.0))
+                .collect()
+        }),
+        compression: compression.map(|item| item.0),
+        statistics_enabled: statistics_enabled.map(std::convert::Into::into),
+        statistics_truncate_length,
+        column_index_truncate_length,
+        coerce_types,
+    }
+}
 
 #[derive(FromPyObject)]
 pub enum PyFileWriterInput {
@@ -89,11 +123,11 @@ pub enum PyFileWriterInput {
 ///           read by more readers, but potentially lose information in the process, for example by
 ///           renaming the internal field names of `List` and `Map` types if necessary to match what
 ///           is required by the newest Parquet specification.
-///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
-///         to `None` will disable buffering. Buffering can increase throughput massively on latency
-///         heavy filesystems, such as distributed network-based file systems. If `file` is a Python
-///         file descriptor, buffering is skipped because it's assumed the underlying Python object
-///         already uses buffering.
+///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
+///         here coalesces many small writes into few large ones without ever transferring a byte
+///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
+///         `None` will disable buffering. If `file` is a Python file descriptor, buffering is
+///         skipped because it's assumed the underlying Python object already uses buffering.
 #[pyclass]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
@@ -141,19 +175,16 @@ impl PyParquetFileWriter {
                     PyFileWriterInput::PyFileLike(pyfile) => Either::Right(pyfile),
                 },
                 schema.0,
-                writer_version.into(),
-                target_rows_per_row_group,
-                column_compression.map(|compression| {
-                    compression
-                        .into_iter()
-                        .map(|(key, value)| (key.0, value.0))
-                        .collect()
-                }),
-                compression.map(|item| item.0),
-                statistics_enabled.map(std::convert::Into::into),
-                statistics_truncate_length,
-                column_index_truncate_length,
-                coerce_types,
+                &build_writer_options(
+                    writer_version,
+                    target_rows_per_row_group,
+                    column_compression,
+                    compression,
+                    statistics_enabled,
+                    statistics_truncate_length,
+                    column_index_truncate_length,
+                    coerce_types,
+                ),
             )
             .into_py()?,
         ))
@@ -266,9 +297,10 @@ impl PyParquetFileWriter {
 ///         For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
 ///         in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
 ///         `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
-///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
-///         to `None` will disable buffering. Buffering can increase throughput massively on latency
-///         heavy filesystems, such as distributed network-based file systems.
+///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
+///         here coalesces many small writes into few large ones without ever transferring a byte
+///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
+///         `None` will disable buffering.
 #[pyclass]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
@@ -314,23 +346,22 @@ impl PyParquetDatasetWriter {
             ParquetDatasetWriter::try_new(
                 directory,
                 SchemaRef::new(schema.0),
-                writer_version.into(),
-                target_rows_per_row_group,
-                target_rows_per_file,
-                column_compression.map(|compression| {
-                    compression
-                        .into_iter()
-                        .map(|(key, value)| (key.0, value.0))
-                        .collect()
-                }),
-                compression.map(|item| item.0),
-                statistics_enabled.map(std::convert::Into::into),
-                statistics_truncate_length,
-                column_index_truncate_length,
-                coerce_types,
-                filename_index_digits,
-                num_expected_files,
-                file_buffer_size,
+                &build_writer_options(
+                    writer_version,
+                    target_rows_per_row_group,
+                    column_compression,
+                    compression,
+                    statistics_enabled,
+                    statistics_truncate_length,
+                    column_index_truncate_length,
+                    coerce_types,
+                ),
+                DatasetWriterOptions {
+                    target_rows_per_file,
+                    filename_index_digits,
+                    num_expected_files,
+                    file_buffer_size,
+                },
             )
             .into_py()?,
         ))

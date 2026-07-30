@@ -23,55 +23,83 @@ pub fn convert_arrow_metadata_to_parquet_metadata(
         .collect()
 }
 
+/// Parquet writer settings shared by the single-file and dataset writers.
+#[derive(Clone)]
+pub struct WriterOptions {
+    pub writer_version: WriterVersion,
+    pub target_rows_per_row_group: NonZeroUsize,
+    /// Per-column compression. Takes precedence over `compression`.
+    pub column_compression: Option<HashMap<ColumnPath, Compression>>,
+    /// Compression applied to every column not named in `column_compression`.
+    pub compression: Option<Compression>,
+    pub statistics_enabled: Option<EnabledStatistics>,
+    pub statistics_truncate_length: Option<NonZeroUsize>,
+    pub column_index_truncate_length: Option<NonZeroUsize>,
+    pub coerce_types: Option<bool>,
+}
+
+/// Settings that only apply when writing a dataset rather than a single file.
+#[derive(Clone, Copy)]
+pub struct DatasetWriterOptions {
+    pub target_rows_per_file: NonZeroUsize,
+    /// Zero-padding width for the index in output filenames. Inferred from
+    /// `num_expected_files` when `None`.
+    pub filename_index_digits: Option<usize>,
+    /// When set, output filenames gain a `-of-{n}` suffix.
+    pub num_expected_files: Option<usize>,
+    pub file_buffer_size: Option<usize>,
+}
+
+/// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
+///
+/// `schema` contributes only its key-value metadata, which is copied into the Parquet footer.
+fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterProperties {
+    let mut builder = WriterProperties::builder()
+        .set_writer_version(options.writer_version)
+        .set_max_row_group_row_count(Some(options.target_rows_per_row_group.get()))
+        .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
+            schema.metadata.clone(),
+        )))
+        .set_statistics_truncate_length(
+            options
+                .statistics_truncate_length
+                .map(std::num::NonZero::get),
+        )
+        .set_column_index_truncate_length(
+            options
+                .column_index_truncate_length
+                .map(std::num::NonZero::get),
+        );
+
+    if let Some(compression) = options.compression {
+        builder = builder.set_compression(compression);
+    }
+    if let Some(column_compression) = &options.column_compression {
+        for (column_path, compression) in column_compression {
+            builder = builder.set_column_compression(column_path.clone(), *compression);
+        }
+    }
+    if let Some(statistics_enabled) = options.statistics_enabled {
+        builder = builder.set_statistics_enabled(statistics_enabled);
+    }
+    if let Some(coerce_types) = options.coerce_types {
+        builder = builder.set_coerce_types(coerce_types);
+    }
+
+    builder.build()
+}
+
 pub struct ParquetFileWriter<W: Write + Send> {
     pub writer: Mutex<Option<ArrowWriter<W>>>,
 }
 
 impl<W: Write + Send> ParquetFileWriter<W> {
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         file: W,
         schema: Schema,
-        writer_version: WriterVersion,
-        target_rows_per_row_group: NonZeroUsize,
-        column_compression: Option<HashMap<ColumnPath, Compression>>,
-        compression: Option<Compression>,
-        statistics_enabled: Option<EnabledStatistics>,
-        statistics_truncate_length: Option<NonZeroUsize>,
-        column_index_truncate_length: Option<NonZeroUsize>,
-        coerce_types: Option<bool>,
+        options: &WriterOptions,
     ) -> Result<Self, DiscoParquetError> {
-        let props = {
-            let mut builder = WriterProperties::builder()
-                .set_writer_version(writer_version)
-                .set_max_row_group_row_count(Some(target_rows_per_row_group.get()))
-                .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
-                    schema.metadata.clone(),
-                )))
-                .set_statistics_truncate_length(
-                    statistics_truncate_length.map(std::num::NonZero::get),
-                )
-                .set_column_index_truncate_length(
-                    column_index_truncate_length.map(std::num::NonZero::get),
-                );
-
-            if let Some(compression) = compression {
-                builder = builder.set_compression(compression);
-            }
-            if let Some(column_compression) = column_compression {
-                for (column_path, compression) in column_compression {
-                    builder = builder.set_column_compression(column_path, compression);
-                }
-            }
-            if let Some(statistics_enabled) = statistics_enabled {
-                builder = builder.set_statistics_enabled(statistics_enabled);
-            }
-            if let Some(coerce_types) = coerce_types {
-                builder = builder.set_coerce_types(coerce_types);
-            }
-
-            builder.build()
-        };
+        let props = build_writer_properties(options, &schema);
 
         Ok(Self {
             writer: Mutex::new(Some(ArrowWriter::try_new_with_options(
@@ -83,27 +111,29 @@ impl<W: Write + Send> ParquetFileWriter<W> {
     }
 
     pub fn write_batch(&self, batch: &RecordBatch) -> Result<(), DiscoParquetError> {
-        if let Some(file) = self.writer.lock()?.as_mut() {
-            file.write(batch)?;
-            Ok(())
-        } else {
-            // TODO: USE REAL ERROR HERE
-            Err(DiscoParquetError::InvalidParameters(
-                "File is already closed.".to_owned(),
-            ))
+        let mut guard = self.writer.lock()?;
+        let Some(file) = guard.as_mut() else {
+            return Err(DiscoParquetError::WriterClosed);
+        };
+        if let Err(err) = file.write(batch) {
+            // A failed write can leave the file partially written, so drop the writer: later
+            // writes then refuse instead of appending onto it, and finalising it would produce a
+            // file that reads as though it were complete.
+            guard.take();
+            return Err(err.into());
         }
+        Ok(())
     }
 
+    /// Finalise the file, writing its footer.
+    ///
+    /// Idempotent. Closing twice is not an error because `__exit__` on the Python side calls this
+    /// unconditionally, so raising here would mask whatever error caused the block to exit early.
     pub fn close(&mut self) -> Result<(), DiscoParquetError> {
         if let Some(file) = self.writer.get_mut()?.take() {
             file.close()?;
-            Ok(())
-        } else {
-            // TODO: USE REAL ERROR HERE
-            Err(DiscoParquetError::InvalidParameters(
-                "File has already been closed".to_owned(),
-            ))
         }
+        Ok(())
     }
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {
@@ -118,9 +148,12 @@ pub trait Log10Ceil {
 }
 
 impl Log10Ceil for usize {
+    /// Returns 0 for an input of 0, whose logarithm is undefined. `ilog10` would panic there.
     fn log10_ceil(self) -> Self {
         // Calculate floor(log10(n)) using integer division
-        let floor_log10 = self.ilog10();
+        let Some(floor_log10) = self.checked_ilog10() else {
+            return 0;
+        };
 
         // Check if n is exactly a power of 10
         if self == 10_usize.pow(floor_log10) {
@@ -137,6 +170,22 @@ pub struct IndexedWriter {
     pub index: usize,
 }
 
+/// Lifecycle of the dataset writer's current output file.
+///
+/// A bare `Option<IndexedWriter>` cannot express this: `None` would mean both "no batch written
+/// yet" and "already closed". That conflation made `is_closed` report `true` for a brand-new
+/// writer, and let `write_batch` after `close` silently reopen and truncate the first part file.
+enum DatasetWriterState {
+    /// Nothing written yet. The first `write_batch` — or `close`, which still has to emit one
+    /// empty output file — opens the first part.
+    Unopened,
+    /// Boxed only to keep the variants a similar size; an `IndexedWriter` is several hundred
+    /// bytes, and this costs one allocation per output file.
+    Open(Box<IndexedWriter>),
+    /// Finalised, or abandoned after a failed write. Either way, no further writes are accepted.
+    Closed,
+}
+
 struct DatasetWriterProperties {
     file_writer_properties: WriterProperties,
     target_rows_per_file: NonZeroUsize,
@@ -147,82 +196,44 @@ struct DatasetWriterProperties {
 
 pub struct ParquetDatasetWriter {
     output_directory: PathBuf,
-    pub current_writer: Mutex<Option<IndexedWriter>>,
+    state: Mutex<DatasetWriterState>,
     schema: SchemaRef,
     props: DatasetWriterProperties,
 }
 
 impl ParquetDatasetWriter {
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         directory: PathBuf,
         schema: SchemaRef,
-        writer_version: WriterVersion,
-        target_rows_per_row_group: NonZeroUsize,
-        target_rows_per_file: NonZeroUsize,
-        column_compression: Option<HashMap<ColumnPath, Compression>>,
-        compression: Option<Compression>,
-        statistics_enabled: Option<EnabledStatistics>,
-        statistics_truncate_length: Option<NonZeroUsize>,
-        column_index_truncate_length: Option<NonZeroUsize>,
-        coerce_types: Option<bool>,
-        filename_index_digits: Option<usize>,
-        num_expected_files: Option<usize>,
-        file_buffer_size: Option<usize>,
+        options: &WriterOptions,
+        dataset_options: DatasetWriterOptions,
     ) -> Result<Self, DiscoParquetError> {
-        if target_rows_per_file < target_rows_per_row_group {
+        if dataset_options.target_rows_per_file < options.target_rows_per_row_group {
             return Err(DiscoParquetError::InvalidParameters(format!(
                 "'target_rows_per_file' can't be less than 'target_rows_per_row_group'! \
-                (it was {target_rows_per_file} vs. {target_rows_per_row_group})"
+                (it was {} vs. {})",
+                dataset_options.target_rows_per_file, options.target_rows_per_row_group
             )));
         }
 
-        let props = {
-            let writer_props = {
-                let mut props_builder = WriterProperties::builder()
-                    .set_writer_version(writer_version)
-                    .set_max_row_group_row_count(Some(target_rows_per_row_group.get()))
-                    .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
-                        schema.metadata.clone(),
-                    )))
-                    .set_statistics_truncate_length(
-                        statistics_truncate_length.map(std::num::NonZero::get),
-                    )
-                    .set_column_index_truncate_length(
-                        column_index_truncate_length.map(std::num::NonZero::get),
-                    );
-
-                if let Some(compression) = compression {
-                    props_builder = props_builder.set_compression(compression);
-                }
-                if let Some(column_compression) = column_compression {
-                    for (column, compression) in column_compression {
-                        props_builder = props_builder.set_column_compression(column, compression)
-                    }
-                }
-                if let Some(statistics_enabled) = statistics_enabled {
-                    props_builder = props_builder.set_statistics_enabled(statistics_enabled);
-                }
-                if let Some(coerce_types) = coerce_types {
-                    props_builder = props_builder.set_coerce_types(coerce_types);
-                }
-
-                props_builder.build()
-            };
-
-            DatasetWriterProperties {
-                file_writer_properties: writer_props,
-                target_rows_per_file,
-                filename_index_digits: filename_index_digits
-                    .or(num_expected_files.map(|num| (num + 1).log10_ceil())),
-                num_expected_files,
-                file_buffer_size,
-            }
+        let props = DatasetWriterProperties {
+            file_writer_properties: build_writer_properties(options, &schema),
+            target_rows_per_file: dataset_options.target_rows_per_file,
+            filename_index_digits: dataset_options.filename_index_digits.or(dataset_options
+                .num_expected_files
+                .map(|num| (num + 1).log10_ceil())),
+            num_expected_files: dataset_options.num_expected_files,
+            file_buffer_size: dataset_options.file_buffer_size,
         };
+
+        // Create the output directory once, here, rather than each time a part file is opened.
+        // It has to exist before the first file is opened, and `close` opens one even when no batch
+        // was ever written — but doing it per part file costs a redundant syscall per output file.
+        fs_err::create_dir_all(&directory)?;
 
         Ok(Self {
             output_directory: directory,
-            current_writer: Mutex::new(None),
+            state: Mutex::new(DatasetWriterState::Unopened),
             schema,
             props,
         })
@@ -266,88 +277,102 @@ impl ParquetDatasetWriter {
     }
 
     pub fn write_batch(&self, record_batch: &RecordBatch) -> Result<(), DiscoParquetError> {
-        // Acquire a mutable reference through locks for the entirety of this call, otherwise this
-        // would get unstable in a multithreaded environment
-        let mut current_writer_lock = self.current_writer.lock()?;
+        // Hold the lock for the entirety of this call: two concurrent writers must not both decide
+        // to roll over to a new file.
+        let mut state = self.state.lock()?;
 
-        // Briefly take ownership of the current writer since we potentially have to close
-        // and override it soon; Note that `self.current_writer` is None after this call.
-        let mut current_writer = if let Some(writer) = current_writer_lock.take() {
-            writer
-        } else {
-            fs_err::create_dir_all(&self.output_directory)?;
-            self.try_get_indexed_writer(0)?
+        // Take ownership of the writer, since rolling over means closing and replacing it. The
+        // slot is left `Closed` for now so that any failure below leaves the writer unusable: a
+        // later `write_batch` then refuses rather than appending onto a half-written file, while
+        // `close` stays a no-op and so never masks the original error.
+        let writer = match std::mem::replace(&mut *state, DatasetWriterState::Closed) {
+            DatasetWriterState::Open(writer) => *writer,
+            DatasetWriterState::Unopened => self.try_get_indexed_writer(0)?,
+            DatasetWriterState::Closed => return Err(DiscoParquetError::WriterClosed),
         };
 
-        let capacity_left = {
-            let total_rows_written = current_writer.writer.in_progress_rows()
-                + current_writer
-                    .writer
-                    .flushed_row_groups()
-                    .iter()
-                    .map(|row_group| row_group.num_rows() as usize)
-                    .sum::<usize>();
-
-            self.props.target_rows_per_file.get() - total_rows_written
-        };
-
-        if capacity_left >= record_batch.num_rows() {
-            // We're able to write the entire batch in the current file
-            current_writer.writer.write(record_batch)?;
-        } else {
-            // Split and write the batch across multiple files
-            let mut index = current_writer.index;
-            let mut current_row_index = 0;
-            let total_rows = record_batch.num_rows();
-
-            // First, handle the special case that we want to fill up the current file with as many
-            // rows from the record batch as possible. Close the file afterward.
-            if capacity_left != 0 {
-                current_writer
-                    .writer
-                    .write(&record_batch.slice(current_row_index, capacity_left))?;
-                current_row_index += capacity_left;
-            }
-            current_writer.writer.close()?;
-
-            index += 1;
-            current_writer = self.try_get_indexed_writer(index)?;
-
-            while current_row_index < total_rows {
-                let rows_to_write =
-                    (total_rows - current_row_index).min(self.props.target_rows_per_file.get());
-                current_writer
-                    .writer
-                    .write(&record_batch.slice(current_row_index, rows_to_write))?;
-                current_row_index += rows_to_write;
-
-                if current_row_index < total_rows {
-                    current_writer.writer.close()?;
-                    index += 1;
-                    current_writer = self.try_get_indexed_writer(index)?;
-                }
-            }
-        }
-        // Regardless of which branch we took, place whatever we currently own through
-        // `current_writer` back into the actual object
-        *current_writer_lock = Some(current_writer);
-
+        *state = DatasetWriterState::Open(Box::new(self.write_batch_into(writer, record_batch)?));
         Ok(())
     }
 
-    pub fn close(&mut self) -> Result<(), DiscoParquetError> {
-        let writer = match self.current_writer.get_mut()?.take() {
-            Some(writer) => writer,
-            // If we never ever open a file (this means, we did not write a single row),
-            // let's at least write a single empty output file since not doing that could break
-            // other workflows.
-            None => self.try_get_indexed_writer(0)?,
-        };
+    /// Write `record_batch` through `writer`, rolling over to fresh files whenever
+    /// `target_rows_per_file` is reached.
+    ///
+    /// Takes and returns the writer by value because finalising a file consumes its
+    /// `ArrowWriter`. The returned writer is the last (still open) file used.
+    fn write_batch_into(
+        &self,
+        mut writer: IndexedWriter,
+        record_batch: &RecordBatch,
+    ) -> Result<IndexedWriter, DiscoParquetError> {
+        let rows_in_current_file = writer.writer.in_progress_rows()
+            + writer
+                .writer
+                .flushed_row_groups()
+                .iter()
+                .map(|row_group| row_group.num_rows() as usize)
+                .sum::<usize>();
+        let target_rows_per_file = self.props.target_rows_per_file.get();
+        let capacity_left = target_rows_per_file.saturating_sub(rows_in_current_file);
+
+        if capacity_left >= record_batch.num_rows() {
+            // The whole batch fits in the current file.
+            writer.writer.write(record_batch)?;
+            return Ok(writer);
+        }
+
+        // Otherwise split the batch across files, first topping up the current one.
+        let total_rows = record_batch.num_rows();
+        let mut current_row_index = capacity_left;
+        if capacity_left != 0 {
+            writer.writer.write(&record_batch.slice(0, capacity_left))?;
+        }
+        writer = self.roll_over(writer)?;
+
+        while current_row_index < total_rows {
+            let rows_to_write = (total_rows - current_row_index).min(target_rows_per_file);
+            writer
+                .writer
+                .write(&record_batch.slice(current_row_index, rows_to_write))?;
+            current_row_index += rows_to_write;
+
+            if current_row_index < total_rows {
+                writer = self.roll_over(writer)?;
+            }
+        }
+        Ok(writer)
+    }
+
+    /// Finalise `writer`'s file and open the next part file.
+    fn roll_over(&self, writer: IndexedWriter) -> Result<IndexedWriter, DiscoParquetError> {
+        let next_index = writer.index + 1;
         writer.writer.close()?;
+        self.try_get_indexed_writer(next_index)
+    }
+
+    /// Finalise the dataset, writing the footer of the currently open file.
+    ///
+    /// Idempotent. Closing twice is not an error because `__exit__` on the Python side calls this
+    /// unconditionally, so raising here would mask whatever error caused the block to exit early.
+    pub fn close(&mut self) -> Result<(), DiscoParquetError> {
+        // Replace in a statement of its own so the borrow of `self.state` ends before
+        // `try_get_indexed_writer` needs to borrow `self` again.
+        let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
+        match previous {
+            DatasetWriterState::Open(writer) => {
+                writer.writer.close()?;
+            }
+            // Not a single row was written, but still emit one empty output file: downstream
+            // workflows generally expect a dataset directory to exist and to be readable.
+            DatasetWriterState::Unopened => {
+                self.try_get_indexed_writer(0)?.writer.close()?;
+            }
+            DatasetWriterState::Closed => {}
+        }
         Ok(())
     }
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {
-        Ok(self.current_writer.lock()?.is_none())
+        Ok(matches!(*self.state.lock()?, DatasetWriterState::Closed))
     }
 }

@@ -4,6 +4,7 @@ use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::{ParquetFileInfo, RowGroupMetadata};
 use pyo3::{pyclass, pymethods};
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf};
 
 /// RowGroupMetadata class for metadata about a row group.
@@ -16,10 +17,13 @@ pub struct PyRowGroupMetadata(pub RowGroupMetadata);
 
 #[pymethods]
 impl PyRowGroupMetadata {
-    /// Path to file where the row group is located.
+    /// Location of the file holding this row group, relative to the dataset.
+    ///
+    /// A `str` rather than a `Path` for the same reason `ParquetDataset.source` is: for a remote
+    /// dataset this is an object-store key, which has no filesystem-path semantics.
     #[getter]
-    fn file_name(&self) -> PathBuf {
-        self.0.file_name.clone()
+    fn file_name(&self) -> String {
+        self.0.file_name.to_string_lossy().into_owned()
     }
 
     /// Number of rows in the row group.
@@ -73,7 +77,7 @@ impl PyRowGroupMetadata {
 #[pyclass(skip_from_py_object)]
 #[pyo3(name = "ParquetMetadata")]
 #[derive(Clone)]
-pub struct PyParquetMetadata(pub ParquetMetadata);
+pub struct PyParquetMetadata(pub Arc<ParquetMetadata>);
 
 #[pymethods]
 impl PyParquetMetadata {
@@ -93,7 +97,7 @@ impl PyParquetMetadata {
     /// approximated. Check whether `approximated_with_num_files` is equal to `total_num_files` to
     /// determine if it is precise or not.
     #[getter]
-    fn num_rows(&self) -> usize {
+    fn num_rows(&self) -> i64 {
         self.0.num_rows
     }
 
