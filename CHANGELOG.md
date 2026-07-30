@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   "disabled", the same as `None`.
 - `disco.parquet.utils.concat` raised `ZeroDivisionError` on an empty input, and its progress log
   reported a row count one batch behind.
+- Reading a local Parquet file no longer transfers the same bytes twice. Byte ranges are served by
+  positioned reads (`pread`) from a single descriptor instead of a duplicated descriptor wrapped in a
+  buffer, removing the read amplification a large `file_buffer_size` used to cause: on an 80 MiB
+  dataset with a 16 MiB buffer, 160 MiB was read and 960 MiB requested from the kernel; now 81 MiB
+  and 82 MiB. Non-read syscalls drop by 84% — no descriptor duplication, no `lseek`, and one `statx`
+  per file instead of two.
 - Requesting a column a file does not have now raises `KeyError` instead of silently returning
   batches without that column. The statistics path already raised for the same mistake.
 - The local sidecar exclusion compared a substring of the whole path, so a data file whose name
@@ -60,6 +66,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   which has no filesystem-path semantics.
 - **Breaking change**: `ParquetFile.read_row_group`'s `table_batch_size`, `row_selection` and
   `row_selection_policy` are now keyword-only.
+- `file_buffer_size` on the readers is now read-ahead for small structural reads only, and is
+  clamped to 64 KiB: column data is fetched exactly, so larger values bought no syscalls and only
+  transferred bytes that were then discarded. The writers still use the full value, where buffering
+  is a pure win.
 - `max_concurrent_io_ops=0` is rejected at construction. It previously became a semaphore with no
   permits, so any metadata read hung forever.
 - Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several

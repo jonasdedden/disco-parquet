@@ -38,9 +38,11 @@ use std::sync::Arc;
 ///
 /// Args:
 ///     source: A `Path` or `str` pointing to a local Parquet file.
-///     file_buffer_size: Buffer size for local file reads. Setting this to `None` will disable
-///         buffering. Buffering can increase throughput massively on latency-heavy filesystems,
-///         such as distributed network-based file systems.
+///     file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
+///         local file. Column data is fetched exactly, in one positioned read per range, so it is
+///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
+///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
+///         read-ahead entirely.
 #[pyclass(subclass)]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);

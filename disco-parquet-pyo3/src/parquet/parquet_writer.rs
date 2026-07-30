@@ -123,11 +123,11 @@ pub enum PyFileWriterInput {
 ///           read by more readers, but potentially lose information in the process, for example by
 ///           renaming the internal field names of `List` and `Map` types if necessary to match what
 ///           is required by the newest Parquet specification.
-///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
-///         to `None` will disable buffering. Buffering can increase throughput massively on latency
-///         heavy filesystems, such as distributed network-based file systems. If `file` is a Python
-///         file descriptor, buffering is skipped because it's assumed the underlying Python object
-///         already uses buffering.
+///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
+///         here coalesces many small writes into few large ones without ever transferring a byte
+///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
+///         `None` will disable buffering. If `file` is a Python file descriptor, buffering is
+///         skipped because it's assumed the underlying Python object already uses buffering.
 #[pyclass]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
@@ -297,9 +297,10 @@ impl PyParquetFileWriter {
 ///         For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
 ///         in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
 ///         `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
-///     file_buffer_size: Which buffer size will be used for accessing parquet files. Setting this
-///         to `None` will disable buffering. Buffering can increase throughput massively on latency
-///         heavy filesystems, such as distributed network-based file systems.
+///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
+///         here coalesces many small writes into few large ones without ever transferring a byte
+///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
+///         `None` will disable buffering.
 #[pyclass]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);

@@ -7,95 +7,132 @@
 use bytes::Bytes;
 use either::Either;
 use fs_err::File;
+use parquet::errors::ParquetError;
 use parquet::file::reader::{ChunkReader, Length};
 use std::io;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+/// Upper bound on the read-ahead used for [`ChunkReader::get_read`].
+///
+/// The parquet reader only uses `get_read` for small structural reads — the 8-byte footer length,
+/// page headers — reading a few bytes before dropping the reader. Column chunk payloads arrive
+/// through [`ChunkReader::get_bytes`], which is served exactly. Read-ahead therefore only has to
+/// cover a header plus a little lookahead, and a large value is waste: with a 16 MiB buffer a page
+/// header near the start of a file pulled the entire remainder of the file from the kernel.
+pub const MAX_READ_AHEAD: usize = 64 * 1024;
+
+/// Read up to `buf.len()` bytes at `offset`. May return fewer.
+///
+/// `pread` on Unix, `seek_read` on Windows.
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_at(file.file(), buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::FileExt::seek_read(file.file(), buf, offset)
+    }
+}
+
+/// Read exactly `buf.len()` bytes at `offset`, erroring on a short read.
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match read_at(file, &mut buf[filled..], offset + filled as u64)? {
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!(
+                        "Expected to read {} bytes at offset {offset}, read only {filled}",
+                        buf.len()
+                    ),
+                ));
+            }
+            read => filled += read,
+        }
+    }
+    Ok(())
+}
+
+/// A `Read` that streams from a fixed starting offset using positioned reads.
+///
+/// Holds a shared descriptor rather than a private duplicate, so constructing one costs no syscall
+/// and it cannot disturb another reader's position.
 #[derive(Debug)]
-pub struct FileReader(Either<BufReader<File>, File>);
+pub struct PositionedReader {
+    file: Arc<File>,
+    offset: u64,
+}
+
+impl Read for PositionedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = read_at(&self.file, buf, self.offset)?;
+        self.offset += read as u64;
+        Ok(read)
+    }
+}
+
+/// A [`ChunkReader`] over a local file that serves every request with a positioned read.
+///
+/// The parquet reader asks for byte ranges at scattered offsets — footer length, footer metadata,
+/// page headers, column chunks. Serving all of them from one shared descriptor means:
+///
+/// - no descriptor is duplicated per request, and so no `fcntl`/`close` pair per request either
+/// - no `lseek`, and no shared cursor for concurrent readers to interfere with, which the
+///   `ChunkReader` contract otherwise explicitly warns about
+/// - `get_bytes` transfers exactly the bytes asked for, with no buffer over-fill
+#[derive(Debug)]
+pub struct FileReader {
+    file: Arc<File>,
+    /// Cached at construction: `Length::len` is called repeatedly and each call would otherwise
+    /// cost a `statx`.
+    len: u64,
+    /// Read-ahead for `get_read`. `None` disables buffering entirely.
+    read_ahead: Option<usize>,
+}
 
 impl Length for FileReader {
     fn len(&self) -> u64 {
-        self.file().file().len()
+        self.len
     }
 }
 
 impl ChunkReader for FileReader {
-    type T = Self;
+    type T = Either<BufReader<PositionedReader>, PositionedReader>;
 
     fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
-        let mut reader = self.try_clone()?;
-        reader.seek(SeekFrom::Start(start))?;
-        Ok(reader)
+        let reader = PositionedReader {
+            file: Arc::clone(&self.file),
+            offset: start,
+        };
+        Ok(match self.read_ahead {
+            Some(capacity) => Either::Left(BufReader::with_capacity(capacity, reader)),
+            None => Either::Right(reader),
+        })
     }
 
     fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
-        let mut buffer = Vec::with_capacity(length);
-        let mut reader = self.try_clone()?;
-        reader.seek(SeekFrom::Start(start))?;
-        let read = reader.take(length as _).read_to_end(&mut buffer)?;
-
-        if read != length {
-            return Err(parquet::errors::ParquetError::EOF(format!(
-                "Expected to read {length} bytes, read only {read}"
-            )));
-        }
+        let mut buffer = vec![0u8; length];
+        read_exact_at(&self.file, &mut buffer, start)
+            .map_err(|err| ParquetError::EOF(err.to_string()))?;
         Ok(buffer.into())
-    }
-}
-
-impl Read for FileReader {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buf)
-    }
-
-    fn read_to_end(&mut self, buf: &mut std::vec::Vec<u8>) -> io::Result<usize> {
-        self.0.read_to_end(buf)
-    }
-
-    fn read_to_string(&mut self, buf: &mut std::string::String) -> io::Result<usize> {
-        self.0.read_to_string(buf)
-    }
-
-    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
-        self.0.read_exact(buf)
-    }
-}
-
-impl Seek for FileReader {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        self.0.seek(pos)
     }
 }
 
 impl FileReader {
     pub fn new(path: PathBuf, file_buffer_size: Option<usize>) -> Result<Self, io::Error> {
         let file = File::open(path)?;
-        Ok(Self(match file_buffer_size {
-            Some(buffer_size) => Either::Left(BufReader::with_capacity(buffer_size, file)),
-            None => Either::Right(file),
-        }))
-    }
-
-    fn file(&self) -> &File {
-        match &self.0 {
-            Either::Left(buf_reader) => buf_reader.get_ref(),
-            Either::Right(file) => file,
-        }
-    }
-
-    fn try_clone(&self) -> std::io::Result<Self> {
-        match &self.0 {
-            Either::Left(buf_reader) => {
-                let capacity = buf_reader.capacity();
-                Ok(Self(Either::Left(BufReader::with_capacity(
-                    capacity,
-                    buf_reader.get_ref().try_clone()?,
-                ))))
-            }
-            Either::Right(file) => Ok(Self(Either::Right(file.try_clone()?))),
-        }
+        let len = file.metadata()?.len();
+        Ok(Self {
+            file: Arc::new(file),
+            len,
+            // Clamped; see `MAX_READ_AHEAD`. Bulk reads go through `get_bytes` and are exact, so a
+            // larger value here would only over-read on small structural reads.
+            read_ahead: file_buffer_size.map(|size| size.min(MAX_READ_AHEAD)),
+        })
     }
 }
 

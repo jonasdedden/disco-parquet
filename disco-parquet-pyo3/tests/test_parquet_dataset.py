@@ -1511,15 +1511,18 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     ],
     indirect=["parquet_data_request"],
 )
+# Read-ahead reaches its floor of 6 positioned reads per file at ~128 B, and nothing above that
+# buys a single syscall: the bulk column data is fetched exactly by `get_bytes`, so read-ahead only
+# has to absorb the small structural reads. Values above `MAX_READ_AHEAD` are clamped.
 @pytest.mark.parametrize(
-    "file_buffer_size,expected_read_syscalls",
+    "file_buffer_size,expected_pread_syscalls",
     [
-        (None, 550),
-        (1, 550),
-        (128, 160),
-        (1024, 160),
-        (16 * 1024, 160),
-        (1024**2, 100),
+        (None, 450),
+        (1, 450),
+        (128, 60),
+        (1024, 60),
+        (16 * 1024, 60),
+        (1024**2, 60),
         (16 * 1024**2, 60),
         (128 * 1024**2, 60),
     ],
@@ -1528,7 +1531,7 @@ def test_read_dataset_with_io_buffering(
     parquet_data_request: ParquetDataRequest,
     tmp_path_factory: pytest.TempPathFactory,
     file_buffer_size: int,
-    expected_read_syscalls: int,
+    expected_pread_syscalls: int,
 ) -> None:
     path, data, params = parquet_data_request
 
@@ -1550,16 +1553,18 @@ def test_read_dataset_with_io_buffering(
 
     io_events = trace_io_syscalls(helper_script, path)
 
-    # Every count below is IO on the dataset directory or the parquet files in it. `fcntl`,
-    # `lseek` and most of `close` come from the sync reader duplicating the file descriptor for
-    # each chunk it reads (6 per file here), not from reading data.
+    # Every count below is IO on the dataset directory or the parquet files in it, and is close to
+    # the floor for 10 files: one `openat`, one `statx` for the length, N positioned reads and one
+    # `close` each. There is no `lseek` and no descriptor duplication, because every range is served
+    # by a positioned read from one shared descriptor. The `fcntl` calls are CPython's, one per
+    # descriptor the extension opens.
     assert io_events == {
-        IOEvent.READ: expected_read_syscalls,
-        IOEvent.CLOSE: 71,
-        IOEvent.LSEEK: 60,
-        IOEvent.FCNTL: 130,
-        # No `statx` to revalidate the listing against the directory mtime: caches are load-once.
-        IOEvent.STATX: 22,
+        IOEvent.PREAD64: expected_pread_syscalls,
+        IOEvent.CLOSE: 11,
+        IOEvent.FCNTL: 10,
+        # One per file for its length, plus two for the directory. No `statx` to revalidate the
+        # listing against the directory mtime, because caches are load-once.
+        IOEvent.STATX: 12,
         IOEvent.OPENAT: 11,
         IOEvent.FSTAT: 1,
         IOEvent.GETDENTS64: 2,

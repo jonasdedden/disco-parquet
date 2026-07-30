@@ -19,7 +19,11 @@ class IOEvent(enum.Enum):
     FCNTL = "fcntl"
     LSEEK = "lseek"
     READ = "read"
+    # Positioned reads, which the local reader uses so that it needs neither a duplicated
+    # descriptor nor an `lseek` per range.
+    PREAD64 = "pread64"
     WRITE = "write"
+    PWRITE64 = "pwrite64"
     CLOSE = "close"
     GETDENTS64 = "getdents64"
 
