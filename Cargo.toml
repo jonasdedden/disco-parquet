@@ -8,22 +8,33 @@ resolver = "3"
 
 [workspace.dependencies]
 # Upstream release version
-arrow = { version = "58.0.0", features = [] }
-parquet = { version = "58.0.0", features = ["async", "object_store"] }
+# Held at 58.x deliberately. parquet 59 changed how it falls back when a dictionary page exceeds
+# its size limit: it now emits DELTA_BYTE_ARRAY where 58 kept the dictionary. For a column of large
+# repeated values that inflates output badly — measured 8.00 MiB under 58.4 versus 80.02 MiB under
+# 59.1 for ten identical 8 MiB strings, with byte-identical writer defaults between the two. Revisit
+# once that is addressed upstream, or once `dictionary_page_size_limit` is exposed and tuned.
+arrow = { version = "58.4.0", features = [] }
+parquet = { version = "58.4.0", features = ["async", "object_store"] }
 # Upstream git version
 # arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = [] }
 # parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = ["async", "object_store"] }
-fs-err = { version = "3.1.2", features = ["tokio"] }
-log = { version = "0.4.29" }
-either = { version = "1.15.0" }
-object_store = { version = "0.13.1", features = ["aws"] }
+fs-err = { version = "3.3.1", features = ["tokio"] }
+log = { version = "0.4.33" }
+either = { version = "1.17.0" }
+# Held at 0.13 by `parquet`, which requires object_store ^0.13.2 even at 59.1.0. Taking 0.14 here
+# would resolve two copies of the crate, and the `Arc<dyn ObjectStore>` we hand to
+# `ParquetObjectReader` would then be a different trait than the one it expects.
+object_store = { version = "0.13.2", features = ["aws"] }
 
 [workspace.package]
 version = "0.1.0"  # dummy version, will be dynamically set through dynamic versioning
 authors = ["Johanna Görgen <johanna.goergen@gmail.com>", "Jonas Dedden <university@jonas-dedden.de>"]
 description = "Rust tooling to interact with parquet files."
 edition = "2024"
-rust-version = "1.89"
+# Determined empirically: 1.87 fails on the let-chains this crate uses (for example in
+# `record_data_reader.rs`), and 1.88 is the release that stabilised them for edition 2024. The
+# dependency floor is lower at 1.86, so this is our own code's requirement, not an inherited one.
+rust-version = "1.88"
 
 [workspace.lints.rust]
 warnings = "deny"

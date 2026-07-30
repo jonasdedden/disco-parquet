@@ -16,7 +16,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ray = ["ray[data]>=2.52.0"]
+# Capped below 2.55, established by bisecting: 2.54.1 passes, 2.55.1 and 2.56.1 do not. Ray Data
+# changed its default block parallelism (min_parallelism and default_hash_shuffle_parallelism both
+# 200), so `ray_utils.repartition_dataset` no longer produces the row group sizes it asks for — row
+# groups came out at 2 rows where 4 were requested. Lifting the cap needs `ray_utils` adapted to the
+# new blocking behaviour, which is a change to what that helper guarantees rather than a version bump.
+ray = ["ray[data]>=2.52.0,<2.55"]
 
 [dependency-groups]
 # TODO(jonas.dedden): Use `--all-extras` in CI to simplify optional dependencies in test/lint.

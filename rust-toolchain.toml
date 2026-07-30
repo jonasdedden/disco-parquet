@@ -1,5 +1,8 @@
 [toolchain]
-channel = "1.89"
+# The version developers and CI build with, kept at a recent stable. This is intentionally newer
+# than the `rust-version` MSRV declared in Cargo.toml, which is the oldest release that still
+# compiles the workspace.
+channel = "1.97"
 # Needed by `just lint-check`. Declared here so any fresh `rustup` installs them — CI runners
 # default to the minimal profile, which ships neither.
 components = ["clippy", "rustfmt"]

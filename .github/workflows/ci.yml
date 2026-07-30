@@ -55,6 +55,25 @@ jobs:
           tool: just
       - run: just test-rust
 
+  msrv:
+    # The `rust-version` in Cargo.toml is a claim, and an unenforced claim rots: everything else here
+    # builds with the much newer toolchain from rust-toolchain.toml, which would happily accept code
+    # the declared minimum cannot compile. The version is read from Cargo.toml so the two cannot
+    # drift apart.
+    name: Minimum supported Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the declared MSRV
+        id: msrv
+        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - name: Install Rust ${{ steps.msrv.outputs.version }}
+        run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo +${{ steps.msrv.outputs.version }} check --workspace --all-targets
+
   python-lint:
     name: Python lint (mypy, ruff)
     runs-on: ubuntu-latest

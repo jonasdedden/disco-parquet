@@ -17,11 +17,13 @@ object_store = { workspace = true }
 arrow = { workspace = true, features = ["pyarrow"] }
 parquet = { workspace = true }
 log = { workspace = true }
-pyo3 = { version = "0.28.2", features = ["abi3-py312"] }
-# pyo3-file 0.28 support is pending release, using PR #35 in the meantime
-# https://github.com/omerbenamram/pyo3-file/pull/35
-pyo3-file = { git = "https://github.com/omerbenamram/pyo3-file.git", rev = "f724ceaa7e06e7d227bf40b1d60adbb842963a44" }
-pyo3-log = "0.13.3"
+# Kept in step with `arrow`'s `pyarrow` feature: `pyo3-ffi` sets `links = "python"`, so only one
+# pyo3 version may exist in the graph, and arrow-pyarrow 58.4.0 requires ^0.28.0. Moving to pyo3
+# 0.29 therefore means moving to arrow 59, which is held back for the reason noted there.
+pyo3 = { version = "0.28.3", features = ["abi3-py312"] }
+# First published release supporting pyo3 0.28, which is what the git pin on PR #35 stood in for.
+pyo3-file = "0.16.0"
+pyo3-log = "0.13.4"
 fs-err = { workspace = true }
 either = { workspace = true }
 
