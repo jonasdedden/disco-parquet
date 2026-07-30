@@ -180,3 +180,42 @@ pub fn key_from_path(path: &std::path::Path) -> Result<&str, crate::errors::Disc
         ))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FileReader, MAX_READ_AHEAD};
+    use std::path::PathBuf;
+
+    /// Any readable file will do: construction only opens and stats the path, so the crate's own
+    /// manifest saves pulling in a temp-file dependency for this.
+    fn reader_with(file_buffer_size: Option<usize>) -> FileReader {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        FileReader::new(path, file_buffer_size).unwrap()
+    }
+
+    /// Read-ahead above [`MAX_READ_AHEAD`] is waste rather than a win, because column data is
+    /// fetched exactly through `get_bytes` and only small structural reads go through the buffer.
+    /// Asserting the clamp here keeps the syscall-counting tests in Python free to cover just the
+    /// range where the buffer size still changes something, instead of paying a full dataset read
+    /// per oversized value to prove that nothing changes.
+    #[test]
+    fn read_ahead_is_clamped_to_the_useful_maximum() {
+        assert_eq!(reader_with(None).read_ahead, None);
+        assert_eq!(reader_with(Some(1)).read_ahead, Some(1));
+        assert_eq!(
+            reader_with(Some(MAX_READ_AHEAD - 1)).read_ahead,
+            Some(MAX_READ_AHEAD - 1)
+        );
+        assert_eq!(
+            reader_with(Some(MAX_READ_AHEAD)).read_ahead,
+            Some(MAX_READ_AHEAD)
+        );
+        for oversized in [MAX_READ_AHEAD + 1, 1024 * 1024, 128 * 1024 * 1024] {
+            assert_eq!(
+                reader_with(Some(oversized)).read_ahead,
+                Some(MAX_READ_AHEAD),
+                "{oversized} should clamp to {MAX_READ_AHEAD}"
+            );
+        }
+    }
+}

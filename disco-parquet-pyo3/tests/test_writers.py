@@ -403,13 +403,15 @@ def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
 
 @requires_strace
 @pytest.mark.file_buffering
+# Unlike read-ahead, write buffering is not clamped and keeps paying off all the way up: the whole
+# output is written through it, so the count keeps falling until one buffer holds the file. The large
+# sizes therefore stay. Below 8 KiB nothing changes, so `None` (unbuffered) and 1 (smallest buffered)
+# cover that end between them.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
     [
         (None, 1026),
         (1, 1026),
-        (128, 1026),
-        (1024, 1026),
         (16 * 1024, 513),
         (1024**2, 9),
         (16 * 1024**2, 1),
@@ -472,13 +474,15 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
 
 @requires_strace
 @pytest.mark.file_buffering
+# Unlike read-ahead, write buffering is not clamped and keeps paying off all the way up: the whole
+# output is written through it, so the count keeps falling until one buffer holds the file. The large
+# sizes therefore stay. Below 8 KiB nothing changes, so `None` (unbuffered) and 1 (smallest buffered)
+# cover that end between them.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
     [
         (None, 10260),
         (1, 10260),
-        (128, 10260),
-        (1024, 10260),
         (16 * 1024, 5130),
         (1024**2, 90),
         (16 * 1024**2, 10),
