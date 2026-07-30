@@ -1,2 +1,5 @@
 [toolchain]
 channel = "1.89"
+# Needed by `just lint-check`. Declared here so any fresh `rustup` installs them — CI runners
+# default to the minimal profile, which ships neither.
+components = ["clippy", "rustfmt"]

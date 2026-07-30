@@ -30,7 +30,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, trace_io_syscalls
+from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
 
 
 def read_entire_dataset(dataset: ParquetDataset) -> list[dict[str, Any]]:
@@ -1491,7 +1491,7 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     assert read_entire_dataset(dataset) == s3_dataset.data
 
 
-@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@requires_strace
 @pytest.mark.file_buffering
 @pytest.mark.parametrize(
     "parquet_data_request",
@@ -1551,14 +1551,15 @@ def test_read_dataset_with_io_buffering(
         )
     )
 
-    io_events = trace_io_syscalls(helper_script, path)
+    io_stats = trace_io_syscalls(helper_script, path)
+    dataset_bytes = sum(file.stat().st_size for file in path.glob("*.parquet"))
 
     # Every count below is IO on the dataset directory or the parquet files in it, and is close to
     # the floor for 10 files: one `openat`, one `statx` for the length, N positioned reads and one
     # `close` each. There is no `lseek` and no descriptor duplication, because every range is served
     # by a positioned read from one shared descriptor. The `fcntl` calls are CPython's, one per
     # descriptor the extension opens.
-    assert io_events == {
+    assert io_stats.events == {
         IOEvent.PREAD64: expected_pread_syscalls,
         IOEvent.CLOSE: 11,
         IOEvent.FCNTL: 10,
@@ -1569,6 +1570,12 @@ def test_read_dataset_with_io_buffering(
         IOEvent.FSTAT: 1,
         IOEvent.GETDENTS64: 2,
     }
+
+    # Byte volume, not just syscall count: reading a dataset must transfer it about once, whatever
+    # the read-ahead is set to. Serving ranges out of an over-large buffer used to read the payload
+    # twice (2.0x) and ask the kernel for twelve times the data at a 16 MiB buffer.
+    assert io_stats.total_bytes_transferred() <= dataset_bytes * 1.05
+    assert io_stats.total_bytes_requested() <= dataset_bytes * 1.10
 
 
 @pytest.mark.parametrize(

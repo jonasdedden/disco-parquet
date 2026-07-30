@@ -1,0 +1,138 @@
+name: CI
+
+# Runs on every branch push, so work in progress is checked without needing a PR, and on pull
+# requests so contributions from forks are covered too. Same-repo PRs therefore get two runs; narrow
+# the `push` trigger to `branches: [main]` if that becomes annoying.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same ref makes the older run irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The lockfile resolves `ray` for CPython 3.12. Without pinning, uv picks the newest interpreter
+  # satisfying `requires-python` and then finds no wheel for it. The runners already ship 3.12, so
+  # uv uses that rather than downloading a managed one — there is nothing extra to cache.
+  UV_PYTHON: "3.12"
+
+jobs:
+  rust-lint:
+    name: Rust lint (check, clippy, fmt)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # `rust-toolchain.toml` pins the version; materialise it up front rather than as a side effect
+      # of the first cargo command.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      # Caches ~/.cargo and ./target, keyed on the job, the compiler version and Cargo.lock. Saving
+      # on failure too, so a run that fails late still leaves a warm cache for the retry.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just lint-check
+
+  rust-test:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just test-rust
+
+  python-lint:
+    name: Python lint (mypy, ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Caches ~/.cache/uv, the package download/build cache.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just lint-check
+        working-directory: disco-parquet-pyo3
+
+  python-test:
+    # Sharded because the two halves are almost exactly balanced (60s and 51s locally), so running
+    # them in parallel roughly halves this job, which is the whole workflow's critical path. The
+    # marker expression goes through PYTEST_ADDOPTS rather than `just test '-m ...'` because a quoted
+    # space does not survive just's nested interpolation into the recipe.
+    name: Python tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: syscall counting
+            addopts: -m file_buffering
+            # strace is installed below, so not one of these may skip.
+            expected-summary: "[0-9]+ passed, [0-9]+ deselected"
+          - name: everything else
+            addopts: -m "not file_buffering"
+            # Exactly one test in the suite skips unconditionally.
+            expected-summary: "[0-9]+ passed, 1 skipped"
+    steps:
+      - uses: actions/checkout@v4
+      # Building the extension module means this job needs the Rust toolchain too, and benefits from
+      # the same cargo cache.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          # Both shards compile the same extension, so they should share one cache entry rather than
+          # each keeping its own copy.
+          shared-key: python-test
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      # The `file_buffering` tests assert exact syscall counts and byte volumes, which is how read
+      # amplification is caught. They skip themselves when `strace` is missing, so it has to be
+      # installed here or that coverage quietly disappears.
+      - name: Install strace
+        run: sudo apt-get update && sudo apt-get install -y strace
+      # Tracing a process strace spawns itself is allowed under the default ptrace_scope, but fail
+      # early and clearly here rather than as a wall of skips if that ever stops holding.
+      - name: Verify strace can trace a child process
+        run: strace -e trace=%desc -o /dev/null /bin/true
+
+      - name: Run the test suite
+        working-directory: disco-parquet-pyo3
+        env:
+          PYTEST_ADDOPTS: ${{ matrix.addopts }}
+        # `just test` is piped into `tee`, and without pipefail a failing pytest would be masked by
+        # the successful tee.
+        shell: bash
+        run: |
+          set -o pipefail
+          just test '-q --no-header -p no:randomly' | tee test-output.txt
+
+      - name: Assert the expected tests ran rather than skipped
+        working-directory: disco-parquet-pyo3
+        # A skipped test is indistinguishable from a passing one in the exit code, so pin the shape
+        # of the summary line. If this fails after deliberately adding or removing a skip, update
+        # the shard's `expected-summary`.
+        run: grep -Eq "${{ matrix.expected-summary }}" test-output.txt

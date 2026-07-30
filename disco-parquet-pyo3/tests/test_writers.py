@@ -2,7 +2,6 @@ import asyncio
 import functools
 import io
 import itertools
-import os
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,7 +22,7 @@ from disco.parquet import (
 )
 from disco.parquet.utils import div_ceil
 from tests.conftest import PyCapsuleArrowArrayAdapter, PyCapsuleArrowSchemaAdapter
-from tests.testutils import IOEvent, trace_io_syscalls
+from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
 
 
 @pytest.mark.parametrize(
@@ -402,7 +401,7 @@ def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
     assert ParquetFile(file_path).metadata().version == {WriterVersion.V1_0: 1, WriterVersion.V2_0: 2}[writer_version]
 
 
-@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@requires_strace
 @pytest.mark.file_buffering
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
@@ -441,12 +440,21 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
         )
     )
 
-    io_events = trace_io_syscalls(helper_script, file_path)
+    io_stats = trace_io_syscalls(helper_script, file_path)
 
-    assert io_events == {IOEvent.WRITE: expected_write_syscalls, IOEvent.OPENAT: 1, IOEvent.CLOSE: 1, IOEvent.FCNTL: 1}
+    assert io_stats.events == {
+        IOEvent.WRITE: expected_write_syscalls,
+        IOEvent.OPENAT: 1,
+        IOEvent.CLOSE: 1,
+        IOEvent.FCNTL: 1,
+    }
+    # Output is written strictly sequentially, so buffering must only ever coalesce writes, never
+    # repeat one: whatever the buffer size, exactly the file gets written and nothing more.
+    assert io_stats.total_bytes_transferred() == file_path.stat().st_size
+    assert io_stats.total_bytes_requested() == file_path.stat().st_size
 
 
-@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@requires_strace
 @pytest.mark.file_buffering
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
@@ -485,14 +493,17 @@ def test_write_dataset_with_io_buffering(tmp_path: Path, file_buffer_size: int, 
         )
     )
 
-    io_events = trace_io_syscalls(helper_script, dataset_path)
+    io_stats = trace_io_syscalls(helper_script, dataset_path)
 
-    assert io_events == {
+    assert io_stats.events == {
         IOEvent.CLOSE: 10,
         IOEvent.OPENAT: 10,
         IOEvent.WRITE: expected_write_syscalls,
         IOEvent.FCNTL: 10,
     }
+    dataset_bytes = sum(file.stat().st_size for file in dataset_path.glob("*.parquet"))
+    assert io_stats.total_bytes_transferred() == dataset_bytes
+    assert io_stats.total_bytes_requested() == dataset_bytes
 
 
 def test_write_over_existing_file(tmp_path: Path) -> None:
