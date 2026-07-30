@@ -27,9 +27,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   "disabled", the same as `None`.
 - `disco.parquet.utils.concat` raised `ZeroDivisionError` on an empty input, and its progress log
   reported a row count one batch behind.
-- Corrected four stub declarations in `__init__.pyi`: `__version__` is `str`,
-  `RowGroupMetadata.file_name` is `Path`, `max_concurrent_io_ops` is not optional, and
-  `ParquetFile.read_row_group`'s `table_batch_size` was declared in the wrong position.
+- Corrected stub declarations in `__init__.pyi` that did not match the module: `__version__` is a
+  `str` rather than an `int`, and `max_concurrent_io_ops` is not optional. `RowGroupMetadata.file_name`
+  and `ParquetFile.read_row_group`'s `table_batch_size` were also wrong, and are covered under
+  Changed below since the module side moved to meet them.
 
 ### Changed
 
@@ -45,6 +46,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   reopened and truncated the first output file.
 - `ParquetMetadata.num_rows` is reported as a signed value, matching `RowGroupMetadata.num_rows` and
   the Parquet format. No effect on Python callers.
+- **Breaking change**: `RowGroupMetadata.file_name` is now a `str` rather than a `Path`, for the same
+  reason `ParquetDataset.source` became one in 0.5.0: for a remote dataset it is an object-store key,
+  which has no filesystem-path semantics.
+- **Breaking change**: `ParquetFile.read_row_group`'s `table_batch_size`, `row_selection` and
+  `row_selection_policy` are now keyword-only.
 - Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several
   can be used concurrently on the same object.
 - `ParquetDataset.read_row_batches` now documents that `row_selection` applies per file rather than
