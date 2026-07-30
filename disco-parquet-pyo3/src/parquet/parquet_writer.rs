@@ -35,6 +35,8 @@ pub(crate) fn build_writer_options(
     statistics_enabled: Option<PyEnabledStatistics>,
     statistics_truncate_length: Option<NonZeroUsize>,
     column_index_truncate_length: Option<NonZeroUsize>,
+    data_page_size_limit: Option<NonZeroUsize>,
+    dictionary_page_size_limit: Option<NonZeroUsize>,
     coerce_types: Option<bool>,
 ) -> WriterOptions {
     WriterOptions {
@@ -50,6 +52,8 @@ pub(crate) fn build_writer_options(
         statistics_enabled: statistics_enabled.map(std::convert::Into::into),
         statistics_truncate_length,
         column_index_truncate_length,
+        data_page_size_limit,
+        dictionary_page_size_limit,
         coerce_types,
     }
 }
@@ -116,6 +120,13 @@ pub enum PyFileWriterInput {
 ///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
 ///         if enabled (when `statistics_enabled` is set to `PAGE`).
 ///         `None` means that there will be no limit.
+///     data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
+///         Raise this above your largest expected value if a column holds values bigger than the
+///         limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
+///         sharing prefixes between them and can inflate output substantially.
+///     dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
+///         defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
+///         deduplicating large repeated values, at the cost of a larger in-memory dictionary.
 ///     coerce_types: Should the writer coerce types to parquet native types.
 ///         - Leaving this option the default `false` will ensure the exact same data
 ///           written to parquet using this library will be read.
@@ -146,6 +157,8 @@ impl PyParquetFileWriter {
         statistics_enabled = None,
         statistics_truncate_length = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
         column_index_truncate_length = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        data_page_size_limit = None,
+        dictionary_page_size_limit = None,
         coerce_types = None,
         file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE),
     ))]
@@ -160,6 +173,8 @@ impl PyParquetFileWriter {
         statistics_enabled: Option<PyEnabledStatistics>,
         statistics_truncate_length: Option<NonZeroUsize>,
         column_index_truncate_length: Option<NonZeroUsize>,
+        data_page_size_limit: Option<NonZeroUsize>,
+        dictionary_page_size_limit: Option<NonZeroUsize>,
         coerce_types: Option<bool>,
         file_buffer_size: Option<usize>,
     ) -> PyResult<Self> {
@@ -183,6 +198,8 @@ impl PyParquetFileWriter {
                     statistics_enabled,
                     statistics_truncate_length,
                     column_index_truncate_length,
+                    data_page_size_limit,
+                    dictionary_page_size_limit,
                     coerce_types,
                 ),
             )
@@ -276,6 +293,13 @@ impl PyParquetFileWriter {
 ///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
 ///         if enabled (when `statistics_enabled` is set to `PAGE`).
 ///         `None` means that there will be no limit.
+///     data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
+///         Raise this above your largest expected value if a column holds values bigger than the
+///         limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
+///         sharing prefixes between them and can inflate output substantially.
+///     dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
+///         defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
+///         deduplicating large repeated values, at the cost of a larger in-memory dictionary.
 ///     coerce_types: Should the writer coerce types to parquet native types.
 ///         - Leaving this option the default `false` will ensure the exact same data
 ///           written to parquet using this library will be read.
@@ -321,6 +345,8 @@ impl PyParquetDatasetWriter {
         statistics_enabled = None,
         statistics_truncate_length = DEFAULT_STATISTICS_TRUNCATE_LENGTH,
         column_index_truncate_length = DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+        data_page_size_limit = None,
+        dictionary_page_size_limit = None,
         coerce_types = None,
         filename_index_digits = None,
         num_expected_files = None,
@@ -337,6 +363,8 @@ impl PyParquetDatasetWriter {
         statistics_enabled: Option<PyEnabledStatistics>,
         statistics_truncate_length: Option<NonZeroUsize>,
         column_index_truncate_length: Option<NonZeroUsize>,
+        data_page_size_limit: Option<NonZeroUsize>,
+        dictionary_page_size_limit: Option<NonZeroUsize>,
         coerce_types: Option<bool>,
         filename_index_digits: Option<usize>,
         num_expected_files: Option<usize>,
@@ -354,6 +382,8 @@ impl PyParquetDatasetWriter {
                     statistics_enabled,
                     statistics_truncate_length,
                     column_index_truncate_length,
+                    data_page_size_limit,
+                    dictionary_page_size_limit,
                     coerce_types,
                 ),
                 DatasetWriterOptions {

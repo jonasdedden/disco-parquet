@@ -420,6 +420,22 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
     length_string = 8 * 1024**2
     file_path = tmp_path / "test.parquet"
 
+    # The written column is one distinct value repeated `num_rows` times, so the output should be
+    # one value plus indices, not `num_rows` copies. Getting that requires sizing the dictionary to
+    # hold every distinct value: parquet encodes one dictionary entry as a 4 byte length prefix plus
+    # the value's bytes, and abandons the dictionary as soon as that estimate exceeds
+    # `dictionary_page_size_limit`. There is exactly one distinct value here, hence
+    # `length_string + 4` — plus 1 KiB of slack, because the estimate also counts the index buffer
+    # as it grows: at exactly `length_string + 4` it crosses the limit partway through the batch and
+    # the remaining values still fall back, which costs 40 MiB instead of 8 MiB. `length_string + 8`
+    # is the measured minimum; the slack keeps this off the boundary.
+    #
+    # Without this, parquet 59 writes all 80 MiB: values larger than a page get one page each, and
+    # both the dictionary and DELTA_BYTE_ARRAY only deduplicate within a page. That would inflate
+    # every count below tenfold, which is a write regression and not something to encode as the
+    # expectation.
+    dictionary_page_size_limit = length_string + 4 + 1024
+
     # Create a helper script that performs the write operation
     helper_script = tmp_path / "write_helper.py"
     helper_script.write_text(
@@ -434,7 +450,7 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
         random_string = "".join(random.choice(string.printable) for _ in range({length_string}))
         record_batch = pyarrow.RecordBatch.from_pydict({{"A": [random_string] * {num_rows}}}, schema=schema)
 
-        with ParquetFileWriter({repr(str(file_path))}, schema, file_buffer_size={file_buffer_size}) as writer:
+        with ParquetFileWriter({repr(str(file_path))}, schema, file_buffer_size={file_buffer_size}, dictionary_page_size_limit={dictionary_page_size_limit}) as writer:
             writer.write_batch(record_batch)
         """
         )

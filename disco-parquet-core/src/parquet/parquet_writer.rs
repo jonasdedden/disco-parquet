@@ -35,6 +35,26 @@ pub struct WriterOptions {
     pub statistics_enabled: Option<EnabledStatistics>,
     pub statistics_truncate_length: Option<NonZeroUsize>,
     pub column_index_truncate_length: Option<NonZeroUsize>,
+    /// Size at which a data page is flushed. `None` keeps the arrow-rs default of 1 MiB.
+    ///
+    /// Matters for columns whose individual values are larger than the limit: since parquet 59 each
+    /// such value lands in its own data page, and `DELTA_BYTE_ARRAY` resets its prefix state per
+    /// page, so values that share long prefixes stop being compressed and the encoding degenerates
+    /// to `PLAIN`. Raising this above the largest expected value restores that compression at the
+    /// cost of buffering more per page.
+    ///
+    /// The threshold is measured against encoded size, so it only has to exceed the largest single
+    /// value, not the column total: once the first value fits, further values that share its prefix
+    /// add almost nothing and stay in the same page.
+    pub data_page_size_limit: Option<NonZeroUsize>,
+    /// Size at which dictionary encoding is abandoned for a column. `None` keeps the arrow-rs
+    /// default of 1 MiB.
+    ///
+    /// A column of large repeated values builds a dictionary bigger than this and falls back to a
+    /// non-dictionary encoding, which since parquet 59 means no compression at all for such values.
+    /// Raising it above the expected dictionary size keeps the deduplication, at the cost of holding
+    /// a larger dictionary in memory.
+    pub dictionary_page_size_limit: Option<NonZeroUsize>,
     pub coerce_types: Option<bool>,
 }
 
@@ -70,6 +90,13 @@ fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterPr
                 .column_index_truncate_length
                 .map(std::num::NonZero::get),
         );
+
+    if let Some(limit) = options.data_page_size_limit {
+        builder = builder.set_data_page_size_limit(limit.get());
+    }
+    if let Some(limit) = options.dictionary_page_size_limit {
+        builder = builder.set_dictionary_page_size_limit(limit.get());
+    }
 
     if let Some(compression) = options.compression {
         builder = builder.set_compression(compression);
@@ -374,5 +401,110 @@ impl ParquetDatasetWriter {
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {
         Ok(matches!(*self.state.lock()?, DatasetWriterState::Closed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{ArrayRef, StringArray};
+    use arrow::datatypes::{DataType, Field};
+    use std::sync::Arc;
+
+    const VALUE_LEN: usize = 8 * 1024 * 1024;
+    const NUM_ROWS: usize = 4;
+
+    fn options() -> WriterOptions {
+        WriterOptions {
+            writer_version: crate::parquet::constants::DEFAULT_WRITER_VERSION,
+            target_rows_per_row_group: crate::parquet::constants::DEFAULT_NUM_ROWS_PER_ROW_GROUP,
+            column_compression: None,
+            compression: Some(crate::parquet::constants::DEFAULT_COMPRESSION),
+            statistics_enabled: None,
+            // The library's own defaults. Leaving these unset means *unbounded* truncation, which
+            // for 8 MiB values would store them whole in the min/max statistics and swamp the
+            // encoding effect this test is about.
+            statistics_truncate_length: Some(
+                crate::parquet::constants::DEFAULT_STATISTICS_TRUNCATE_LENGTH,
+            ),
+            column_index_truncate_length: Some(
+                crate::parquet::constants::DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
+            ),
+            data_page_size_limit: None,
+            dictionary_page_size_limit: None,
+            coerce_types: None,
+        }
+    }
+
+    /// One distinct, incompressible value repeated. Any size reduction can only come from the
+    /// encoder recognising the repetition.
+    fn repeated_large_values() -> RecordBatch {
+        let mut state: u64 = 0x2545F4914F6CDD1D;
+        let value: String = std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (b'!' + (state % 90) as u8) as char
+        })
+        .take(VALUE_LEN)
+        .collect();
+        let array: ArrayRef = Arc::new(StringArray::from(vec![value.as_str(); NUM_ROWS]));
+        let schema = Arc::new(Schema::new(vec![Field::new("A", DataType::Utf8, false)]));
+        RecordBatch::try_new(schema, vec![array]).unwrap()
+    }
+
+    fn written_size(options: &WriterOptions) -> usize {
+        let batch = repeated_large_values();
+        let mut buffer: Vec<u8> = Vec::new();
+        let mut writer = ArrowWriter::try_new(
+            &mut buffer,
+            batch.schema(),
+            Some(build_writer_properties(options, batch.schema().as_ref())),
+        )
+        .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        buffer.len()
+    }
+
+    /// Values larger than the data page size limit each land in their own page, and both encodings
+    /// that could deduplicate them work per page: the dictionary is abandoned once it outgrows its
+    /// limit, and DELTA_BYTE_ARRAY resets its prefix state at every page boundary. So output for a
+    /// column of large repeated values is the full raw size unless a limit is raised.
+    ///
+    /// This test exists so that a future arrow-rs upgrade which changes the behaviour again is
+    /// noticed here rather than in the output size of real datasets.
+    #[test]
+    fn large_repeated_values_need_a_raised_page_or_dictionary_limit() {
+        let raw = NUM_ROWS * VALUE_LEN;
+
+        // The dictionary has to hold every distinct value. Parquet encodes one entry as a 4 byte
+        // length prefix plus the value's bytes and abandons the dictionary once that estimate
+        // exceeds the limit, so one distinct value needs `VALUE_LEN + 4`. The estimate also counts
+        // the index buffer as it grows, so exactly `VALUE_LEN + 4` crosses the limit partway through
+        // the batch and the remaining values still fall back; `VALUE_LEN + 8` is the measured
+        // minimum. 1 KiB of slack keeps this off that boundary without being a blanket "×2".
+        let sized_for_one_value = NonZeroUsize::new(VALUE_LEN + 4 + 1024).unwrap();
+
+        // With the arrow-rs defaults nothing deduplicates: output is the full raw size.
+        let default_size = written_size(&options());
+        assert!(
+            default_size as f64 > raw as f64 * 0.9,
+            "expected no deduplication at default limits, got {default_size} for {raw} raw bytes"
+        );
+
+        // Sized to the dictionary, output collapses to a single copy of the value plus indices.
+        // `data_page_size_limit` is the other lever, but only helps with the dictionary disabled:
+        // with it enabled and overflowing you pay for the dictionary page *and* the fallback data,
+        // so it is documented rather than asserted here.
+        let size = written_size(&WriterOptions {
+            dictionary_page_size_limit: Some(sized_for_one_value),
+            ..options()
+        });
+        assert!(
+            size < VALUE_LEN + VALUE_LEN / 10,
+            "expected output to collapse to about one {VALUE_LEN} byte copy, \
+             got {size} for {raw} raw bytes"
+        );
     }
 }

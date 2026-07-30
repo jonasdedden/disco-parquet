@@ -8,13 +8,8 @@ resolver = "3"
 
 [workspace.dependencies]
 # Upstream release version
-# Held at 58.x deliberately. parquet 59 changed how it falls back when a dictionary page exceeds
-# its size limit: it now emits DELTA_BYTE_ARRAY where 58 kept the dictionary. For a column of large
-# repeated values that inflates output badly — measured 8.00 MiB under 58.4 versus 80.02 MiB under
-# 59.1 for ten identical 8 MiB strings, with byte-identical writer defaults between the two. Revisit
-# once that is addressed upstream, or once `dictionary_page_size_limit` is exposed and tuned.
-arrow = { version = "58.4.0", features = [] }
-parquet = { version = "58.4.0", features = ["async", "object_store"] }
+arrow = { version = "59.1.0", features = [] }
+parquet = { version = "59.1.0", features = ["async", "object_store"] }
 # Upstream git version
 # arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = [] }
 # parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = ["async", "object_store"] }

@@ -192,6 +192,9 @@ pub fn repartition_dataset(
                 statistics_enabled: statistics_enabled.map(std::convert::Into::into),
                 statistics_truncate_length,
                 column_index_truncate_length,
+                // Repartitioning copies an existing dataset, so leave page sizing at the defaults.
+                data_page_size_limit: None,
+                dictionary_page_size_limit: None,
                 coerce_types,
             },
             DatasetWriterOptions {
