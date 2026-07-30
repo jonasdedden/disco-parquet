@@ -1,5 +1,4 @@
 import itertools
-import os
 import re
 import textwrap
 from collections.abc import Iterable
@@ -25,7 +24,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, trace_io_syscalls
+from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
 
 
 def test_init_with_invalid_path_raises() -> None:
@@ -609,7 +608,7 @@ def test_parquet_file_from_s3_gather_file_info(
     assert infos[0].num_rows_per_row_group == [len(expected_data)]
 
 
-@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@requires_strace
 @pytest.mark.file_buffering
 @pytest.mark.parametrize(
     "parquet_data_request",

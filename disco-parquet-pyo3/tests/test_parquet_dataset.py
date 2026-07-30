@@ -30,7 +30,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, trace_io_syscalls
+from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
 
 
 def read_entire_dataset(dataset: ParquetDataset) -> list[dict[str, Any]]:
@@ -1491,7 +1491,7 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     assert read_entire_dataset(dataset) == s3_dataset.data
 
 
-@pytest.mark.skipif("CI" in os.environ, reason="`strace` not available in CI")
+@requires_strace
 @pytest.mark.file_buffering
 @pytest.mark.parametrize(
     "parquet_data_request",

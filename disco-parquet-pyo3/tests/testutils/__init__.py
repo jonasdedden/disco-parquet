@@ -1,6 +1,7 @@
 import enum
 import logging
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
+
 LOGGER = logging.getLogger(__name__)
+
+#: The IO tests shell out to `strace`. It needs no special privileges here, because it only traces a
+#: process the test itself spawns, so these tests are skipped purely on the binary being missing —
+#: never on "this looks like CI".
+requires_strace = pytest.mark.skipif(shutil.which("strace") is None, reason="`strace` is not installed")
 
 
 class IOEvent(enum.Enum):
