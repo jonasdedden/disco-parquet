@@ -224,7 +224,7 @@ impl PyParquetFile {
     ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
     ///         during execution.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (row_group_id, column_names=None, schema=None, table_batch_size=None, row_selection=None, row_selection_policy=None))]
+    #[pyo3(signature = (row_group_id, column_names=None, schema=None, *, table_batch_size=None, row_selection=None, row_selection_policy=None))]
     fn read_row_group(
         &self,
         py: Python<'_>,

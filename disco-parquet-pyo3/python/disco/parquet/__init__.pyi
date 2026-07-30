@@ -35,7 +35,7 @@ DEFAULT_WRITER_VERSION: WriterVersion = WriterVersion.default()
 ParquetCompression = Literal["brotli", "gzip", "lzo", "lz4", "lz4_raw", "snappy", "uncompressed", "zstd"]
 
 class RowGroupMetadata:
-    file_name: Path
+    file_name: str
     num_rows: int
     total_byte_size: int
     file_offset: int | None
@@ -129,10 +129,7 @@ class ParquetFile:
     ) -> Iterator[RecordBatch]: ...
     def head(self, n: int) -> RowSelection: ...
     def tail(self, n: int) -> RowSelection: ...
-    # `table_batch_size` is what discriminates the return type, so it is keyword-only here even
-    # though the underlying signature also accepts it as the fourth positional argument. Its
-    # position in these overloads must otherwise match that signature: it used to be declared
-    # second, which meant a positional call bound the value to `column_names` instead.
+    # `table_batch_size` discriminates the return type, hence the two overloads.
     @overload
     def read_row_group(
         self,

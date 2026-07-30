@@ -226,6 +226,11 @@ impl ParquetDatasetWriter {
             file_buffer_size: dataset_options.file_buffer_size,
         };
 
+        // Create the output directory once, here, rather than each time a part file is opened.
+        // It has to exist before the first file is opened, and `close` opens one even when no batch
+        // was ever written — but doing it per part file costs a redundant syscall per output file.
+        fs_err::create_dir_all(&directory)?;
+
         Ok(Self {
             output_directory: directory,
             state: Mutex::new(DatasetWriterState::Unopened),
@@ -253,9 +258,6 @@ impl ParquetDatasetWriter {
     }
 
     pub fn try_get_indexed_writer(&self, index: usize) -> Result<IndexedWriter, DiscoParquetError> {
-        // Create the directory here rather than in `write_batch`, so that closing a writer which
-        // never received a batch can still emit its empty output file.
-        fs_err::create_dir_all(&self.output_directory)?;
         Ok(IndexedWriter {
             writer: ArrowWriter::try_new(
                 {

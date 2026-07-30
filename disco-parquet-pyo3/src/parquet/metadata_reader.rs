@@ -17,10 +17,13 @@ pub struct PyRowGroupMetadata(pub RowGroupMetadata);
 
 #[pymethods]
 impl PyRowGroupMetadata {
-    /// Path to file where the row group is located.
+    /// Location of the file holding this row group, relative to the dataset.
+    ///
+    /// A `str` rather than a `Path` for the same reason `ParquetDataset.source` is: for a remote
+    /// dataset this is an object-store key, which has no filesystem-path semantics.
     #[getter]
-    fn file_name(&self) -> PathBuf {
-        self.0.file_name.clone()
+    fn file_name(&self) -> String {
+        self.0.file_name.to_string_lossy().into_owned()
     }
 
     /// Number of rows in the row group.

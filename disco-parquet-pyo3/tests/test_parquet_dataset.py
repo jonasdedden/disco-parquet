@@ -1550,7 +1550,9 @@ def test_read_dataset_with_io_buffering(
         IOEvent.CLOSE: 74,
         IOEvent.LSEEK: 71,
         IOEvent.FCNTL: 130,
-        IOEvent.STATX: 23,
+        # One fewer than before the caches became load-once: listing the dataset no longer stats
+        # the directory to revalidate against its mtime.
+        IOEvent.STATX: 22,
         IOEvent.OPENAT: 14,
         IOEvent.FSTAT: 6,
         IOEvent.GETDENTS64: 4,
@@ -1576,8 +1578,8 @@ def test_set_metadata_sidecar_file_invalidates_cached_file_list(
     """Changing the sidecar changes which files count as dataset members.
 
     The cached file listing is filtered by the sidecar name, so it has to be dropped alongside the
-    cached metadata. A local dataset would not notice otherwise: its cache is only revalidated
-    against the directory mtime, and the directory has not changed.
+    cached metadata. Nothing else would recompute it: the listing is read once and never
+    revalidated against the filesystem.
     """
     path, _, _ = parquet_data_request
     sidecar = Path("special_metadata_location.parquet")
