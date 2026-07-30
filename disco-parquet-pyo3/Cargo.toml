@@ -29,3 +29,7 @@ workspace = true
 [features]
 extension-module = ["pyo3/extension-module"]
 default = ["extension-module"]
+# Embeds the JSON introspection blobs that `maturin generate-stubs` reads back out of the built
+# binary. Opt-in rather than default: the blobs are dead weight in a shipped wheel, and the feature
+# is still marked experimental upstream.
+experimental-inspect = ["pyo3/experimental-inspect"]

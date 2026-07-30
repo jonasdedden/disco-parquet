@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,7 +42,7 @@ def concat(
     writer_version: WriterVersion = DEFAULT_WRITER_VERSION,
     target_rows_per_row_group: int = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
     target_rows_per_file: int = DEFAULT_NUM_ROWS_PER_FILE,
-    column_compression: Mapping[ColumnPath | str, Compression | str] | None = None,
+    column_compression: dict[ColumnPath | str, Compression | str] | None = None,
     compression: str | None = DEFAULT_COMPRESSION,
     statistics_enabled: EnabledStatistics | None = None,
     statistics_truncate_length: int | None = DEFAULT_STATISTICS_TRUNCATE_LENGTH,

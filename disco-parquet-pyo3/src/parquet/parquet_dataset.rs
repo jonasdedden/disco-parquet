@@ -1,5 +1,5 @@
+use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
-use arrow::pyarrow::PyArrowType;
 use pyo3;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::{collections::HashMap, path::PathBuf};
@@ -211,7 +211,7 @@ impl PyParquetDataset {
         py: Python<'_>,
         batch_size: Option<usize>,
         column_names: Option<Vec<String>>,
-        schema: Option<PyArrowType<Schema>>,
+        schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
         py.detach(|| {

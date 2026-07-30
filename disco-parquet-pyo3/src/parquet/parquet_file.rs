@@ -4,9 +4,10 @@ use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::storage::PyS3Config;
+use crate::utils::pyarrow::PyArrow;
 use crate::utils::python::{PyPageIndexPolicy, PyRowGroupReadResult, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
-use arrow::pyarrow::{PyArrowType, Table};
+use arrow::pyarrow::Table;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
@@ -166,7 +167,7 @@ impl PyParquetFile {
         row_group_ids: Option<Vec<usize>>,
         batch_size: Option<usize>,
         column_names: Option<Vec<String>>,
-        schema: Option<PyArrowType<Schema>>,
+        schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyFileRecordBatchIterator> {
@@ -233,7 +234,7 @@ impl PyParquetFile {
         py: Python<'_>,
         row_group_id: usize,
         column_names: Option<Vec<String>>,
-        schema: Option<PyArrowType<Schema>>,
+        schema: Option<PyArrow<Schema>>,
         table_batch_size: Option<usize>,
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
@@ -254,14 +255,12 @@ impl PyParquetFile {
                 )
                 .into_py()?;
             Ok(match result {
-                RowGroupReadResult::Single(batch) => {
-                    PyRowGroupReadResult::Single(PyArrowType(batch))
-                }
+                RowGroupReadResult::Single(batch) => PyRowGroupReadResult::Single(PyArrow(batch)),
                 RowGroupReadResult::Chunks(chunks) => {
                     // We can access `chunks[0]` since it was checked before
                     // that it's a non-empty `Vec<RecordBatch>`.
                     let schema = chunks[0].schema();
-                    PyRowGroupReadResult::Chunks(PyArrowType(
+                    PyRowGroupReadResult::Chunks(PyArrow(
                         Table::try_new(chunks, schema)
                             .map_err(DiscoParquetError::from)
                             .into_py()?,
