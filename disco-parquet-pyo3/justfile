@@ -2,6 +2,10 @@ set dotenv-load
 
 tmpdir := "/tmp" / "tmp." + choose('20', HEX)  # workaround to not create a tmpdir everytime this script is being run
 
+# Stub generation needs a `maturin` carrying PyO3/maturin#3282, which is not in any release yet.
+# `just forks` (in the workspace root) builds it. See docs/automated-stubs-remaining-issues.md.
+maturin := justfile_directory() / ".." / ".forks" / "maturin" / "target" / "release" / "maturin"
+
 @_default:
     just --list
 
@@ -62,12 +66,32 @@ lock:
 @pdoc: base-install
     just run_grp lint -- pdoc -t docs/themes/rust -d google disco.parquet._lib
 
-# Generates type stubs from the PyO3 introspection data into 'out_dir', for comparison against the
-# hand-written 'python/disco/parquet/__init__.pyi'. See docs/experimental-inspect-evaluation.md for
-# why the generated stubs are not the ones we ship.
-[group('docs')]
-@stubs out_dir="../target/stubs":
-    just run_grp build -- maturin generate-stubs -F experimental-inspect -o {{out_dir}}
+# Regenerates the shipped type stub 'python/disco/parquet/_lib.pyi' from the PyO3 introspection
+# data embedded in the extension. This file is generated, not written: edit the Rust and rerun.
+#
+# The two ruff passes are not cosmetic, and their order matters. `pyo3-introspection` emits
+# `str |None` (no space before the pipe), re-indents docstrings in a way that leaves 95 blank lines
+# padded with whitespace, and sorts imports by module name rather than by isort group. The
+# formatter fixes the first two, 'check --fix' the third — and it has to run second, because
+# W293 inside a docstring is only an unsafe fix while the file is still unformatted.
+[group('stubs')]
+@stubs: _require-forks
+    {{maturin}} generate-stubs -F experimental-inspect -o python
+    just run_grp lint -- ruff format python/disco/parquet/_lib.pyi
+    just run_grp lint -- ruff check python/disco/parquet/_lib.pyi --fix
+
+# Fails if the committed stub is not what 'just stubs' produces from the current Rust source.
+#
+# Needs a clean worktree, which is why it compares through git rather than against a temp copy:
+# the generator writes in place and the post-processing has to run on the real file.
+[group('stubs')]
+@stubs-check: stubs
+    git diff --exit-code -- python/disco/parquet/_lib.pyi \
+        || (echo "'python/disco/parquet/_lib.pyi' is stale — run 'just stubs' and commit." && exit 1)
+
+@_require-forks:
+    test -x {{maturin}} \
+        || (echo "Forked maturin missing. Run 'just forks' in the workspace root." && exit 1)
 
 # Installs dependencies, but no dev dependencies. Will skip building the package.
 [group('misc')]

@@ -11,3 +11,21 @@
 # `from disco.parquet import ParquetCompression` type-check and then raise `ImportError`.
 # Checked against mypy 2.3.0.
 disco.parquet._types.ParquetCompression
+
+# --- Gaps in PyO3's `experimental-inspect` stub generation ------------------------------------
+# The three below are properties of the generator, not of this project, and none of them can be
+# fixed from here: `_lib.pyi` is generated, so hand-editing it would be reverted by the next
+# `just stubs`. See docs/automated-stubs-remaining-issues.md.
+
+# The module carries a `#[pymodule_init]` (for `pyo3_log::init()`), which marks it incomplete, and
+# PyO3 #6242 deliberately emits no `__all__` for an incomplete module — a partial `__all__` would
+# assert a completeness the generator cannot vouch for. `PyModuleMethods::add` still builds one at
+# runtime. Fixing the `#[pymodule_init]`
+# rule removes this too — no upstream issue filed for that one yet.
+disco.parquet._lib.__all__
+
+# `#[pyclass(subclass)]` produces a type that cannot be combined with another disjoint base.
+# `pyo3-introspection` has no notion of `@disjoint_base` and never emits it; it does emit `@final`
+# for the non-`subclass` classes, which is why only these two are listed.
+disco.parquet._lib.ParquetDataset
+disco.parquet._lib.ParquetFile

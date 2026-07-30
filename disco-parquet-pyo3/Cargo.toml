@@ -32,4 +32,8 @@ default = ["extension-module"]
 # Embeds the JSON introspection blobs that `maturin generate-stubs` reads back out of the built
 # binary. Opt-in rather than default: the blobs are dead weight in a shipped wheel, and the feature
 # is still marked experimental upstream.
-experimental-inspect = ["pyo3/experimental-inspect"]
+#
+# `arrow/experimental-inspect` is arrow-rs PR #10492: it is what puts `INPUT_TYPE`/`OUTPUT_TYPE` on
+# the `FromPyArrow`/`IntoPyArrow` conversions, so that `PyArrowType<Schema>` introspects as
+# `pyarrow.Schema` instead of `Incomplete`.
+experimental-inspect = ["pyo3/experimental-inspect", "arrow/experimental-inspect"]

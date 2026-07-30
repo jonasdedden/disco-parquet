@@ -1,0 +1,90 @@
+From db475c6168069b68be30fb9365a976e24f8cfea3 Mon Sep 17 00:00:00 2001
+From: Jonas Dedden <mail@jonas-dedden.de>
+Date: Thu, 30 Jul 2026 21:04:45 +0200
+Subject: [PATCH] fixup(pyarrow): parametrize the generic pyarrow classes in
+ the type hints
+
+`pyarrow.Array` and `pyarrow.Field` are generic in `pyarrow-stubs`, so a bare
+name fails `mypy --strict` with `disallow_any_generics`. Same class of problem
+as PyO3 #6237. Follow-up needed on apache/arrow-rs#10492.
+---
+ arrow-pyarrow/src/lib.rs | 28 ++++++++++++++++++++--------
+ 1 file changed, 20 insertions(+), 8 deletions(-)
+
+diff --git a/arrow-pyarrow/src/lib.rs b/arrow-pyarrow/src/lib.rs
+index 312dbe0f..aa5e4ad7 100644
+--- a/arrow-pyarrow/src/lib.rs
++++ b/arrow-pyarrow/src/lib.rs
+@@ -214,7 +214,10 @@ impl ToPyArrow for DataType {
+ 
+ impl FromPyArrow for Field {
+     #[cfg(feature = "experimental-inspect")]
+-    const INPUT_TYPE: PyStaticExpr = type_hint_identifier!("pyarrow", "Field");
++    const INPUT_TYPE: PyStaticExpr = type_hint_subscript!(
++        type_hint_identifier!("pyarrow", "Field"),
++        type_hint_identifier!("typing", "Any")
++    );
+ 
+     fn from_pyarrow_bound(value: &Bound<PyAny>) -> PyResult<Self> {
+         // Newer versions of PyArrow as well as other libraries with Arrow data implement this
+@@ -244,7 +247,10 @@ impl FromPyArrow for Field {
+ 
+ impl ToPyArrow for Field {
+     #[cfg(feature = "experimental-inspect")]
+-    const OUTPUT_TYPE: PyStaticExpr = type_hint_identifier!("pyarrow", "Field");
++    const OUTPUT_TYPE: PyStaticExpr = type_hint_subscript!(
++        type_hint_identifier!("pyarrow", "Field"),
++        type_hint_identifier!("typing", "Any")
++    );
+ 
+     fn to_pyarrow<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+         let c_schema = FFI_ArrowSchema::try_from(self).map_err(to_py_err)?;
+@@ -300,7 +306,10 @@ impl ToPyArrow for Schema {
+ 
+ impl FromPyArrow for ArrayData {
+     #[cfg(feature = "experimental-inspect")]
+-    const INPUT_TYPE: PyStaticExpr = type_hint_identifier!("pyarrow", "Array");
++    const INPUT_TYPE: PyStaticExpr = type_hint_subscript!(
++        type_hint_identifier!("pyarrow", "Array"),
++        type_hint_identifier!("typing", "Any")
++    );
+ 
+     fn from_pyarrow_bound(value: &Bound<PyAny>) -> PyResult<Self> {
+         // Newer versions of PyArrow as well as other libraries with Arrow data implement this
+@@ -337,7 +346,10 @@ impl FromPyArrow for ArrayData {
+ 
+ impl ToPyArrow for ArrayData {
+     #[cfg(feature = "experimental-inspect")]
+-    const OUTPUT_TYPE: PyStaticExpr = type_hint_identifier!("pyarrow", "Array");
++    const OUTPUT_TYPE: PyStaticExpr = type_hint_subscript!(
++        type_hint_identifier!("pyarrow", "Array"),
++        type_hint_identifier!("typing", "Any")
++    );
+ 
+     fn to_pyarrow<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+         let array = FFI_ArrowArray::new(self);
+@@ -775,8 +787,8 @@ mod introspection_tests {
+     fn scalar_types_map_to_their_pyarrow_class() {
+         assert_eq!(input_type::<DataType>(), "pyarrow.DataType");
+         assert_eq!(output_type::<DataType>(), "pyarrow.DataType");
+-        assert_eq!(input_type::<Field>(), "pyarrow.Field");
+-        assert_eq!(output_type::<Field>(), "pyarrow.Field");
++        assert_eq!(input_type::<Field>(), "pyarrow.Field[typing.Any]");
++        assert_eq!(output_type::<Field>(), "pyarrow.Field[typing.Any]");
+         assert_eq!(input_type::<Schema>(), "pyarrow.Schema");
+         assert_eq!(output_type::<Schema>(), "pyarrow.Schema");
+         assert_eq!(input_type::<RecordBatch>(), "pyarrow.RecordBatch");
+@@ -786,8 +798,8 @@ mod introspection_tests {
+     /// `ArrayData` is the one case where the arrow-rs name and the pyarrow name differ.
+     #[test]
+     fn array_data_maps_to_pyarrow_array() {
+-        assert_eq!(input_type::<ArrayData>(), "pyarrow.Array");
+-        assert_eq!(output_type::<ArrayData>(), "pyarrow.Array");
++        assert_eq!(input_type::<ArrayData>(), "pyarrow.Array[typing.Any]");
++        assert_eq!(output_type::<ArrayData>(), "pyarrow.Array[typing.Any]");
+     }
+ 
+     /// Asymmetric on purpose: `Vec<T>` is built from anything iterable, but is handed back as a
+-- 
+2.55.0
+

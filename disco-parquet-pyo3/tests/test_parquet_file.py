@@ -552,13 +552,16 @@ def test_read_row_group_as_table(parquet_data_request: ParquetDataRequest) -> No
     path, data, params = parquet_data_request
     file = ParquetFile(source=path)
 
-    record_batch: pyarrow.RecordBatch = file.read_row_group(0, table_batch_size=None)
+    # `read_row_group` is typed `RecordBatch | Table`, not overloaded on `table_batch_size`:
+    # PyO3 introspection cannot express `@overload`. The `isinstance` assertion below is what
+    # narrows it, so the annotation has to come off the assignment.
+    record_batch = file.read_row_group(0, table_batch_size=None)
     assert isinstance(record_batch, pyarrow.RecordBatch)
     assert record_batch.num_rows == params.num_rows
     assert record_batch.to_pylist() == data
 
     table_batch_size = 20
-    table: pyarrow.Table = file.read_row_group(0, table_batch_size=table_batch_size)
+    table = file.read_row_group(0, table_batch_size=table_batch_size)
     assert isinstance(table, pyarrow.Table)
     assert table.num_rows == params.num_rows
     assert table.to_pylist() == data

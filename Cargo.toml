@@ -4,6 +4,10 @@ members = [
     "disco-parquet-pyo3",
     "disco-parquet-compute",
 ]
+# `.forks/` holds whole upstream workspaces (see `[patch.crates-io]` at the bottom). Without this,
+# Cargo pulls the patched path packages into *this* workspace and they try to inherit
+# `workspace.package` keys from here instead of from their own root.
+exclude = [".forks"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -69,3 +73,41 @@ ref_option = "deny"
 single_match_else = "deny"
 str_to_string = "deny"
 use_self = "deny"
+
+# --- Fully-automated-stub prototype: unreleased upstream patches -------------------------------
+#
+# Everything below exists to answer one question: what is still wrong with `experimental-inspect`
+# once every patch that is currently in flight has landed? The checkouts live in `.forks/`
+# (gitignored, see `just forks`) so this branch never vendors another project's history.
+#
+# All three forks sit on the same version numbers as the releases they replace (pyo3 0.29.0,
+# arrow-rs 59.1.0), so `[patch.crates-io]` is enough — no version pins in the dependency tables
+# have to move, and `pyo3-file`/`pyo3-log` pick the patched pyo3 up transitively.
+[patch.crates-io]
+# PyO3 `main` + PR #6237 (parametrized hints for bare containers), #6239 (positional-only slot
+# dunders), #6242 (`__all__` in generated stubs), #6254 (introspect `#[pyfunction]` under its
+# Python name). #6255 (invalid JSON for cfg-ed-out members) is already merged upstream.
+pyo3 = { path = ".forks/pyo3" }
+pyo3-macros = { path = ".forks/pyo3/pyo3-macros" }
+pyo3-macros-backend = { path = ".forks/pyo3/pyo3-macros-backend" }
+pyo3-build-config = { path = ".forks/pyo3/pyo3-build-config" }
+pyo3-ffi = { path = ".forks/pyo3/pyo3-ffi" }
+# arrow-rs `main` + PR #10492 (`INPUT_TYPE`/`OUTPUT_TYPE` for the pyarrow conversions). Every
+# arrow/parquet crate in the graph has to come from the same checkout, otherwise two copies of
+# e.g. `arrow-schema` resolve and the `Schema` we hand to `parquet` is a different type.
+arrow = { path = ".forks/arrow-rs/arrow" }
+arrow-arith = { path = ".forks/arrow-rs/arrow-arith" }
+arrow-array = { path = ".forks/arrow-rs/arrow-array" }
+arrow-buffer = { path = ".forks/arrow-rs/arrow-buffer" }
+arrow-cast = { path = ".forks/arrow-rs/arrow-cast" }
+arrow-csv = { path = ".forks/arrow-rs/arrow-csv" }
+arrow-data = { path = ".forks/arrow-rs/arrow-data" }
+arrow-ipc = { path = ".forks/arrow-rs/arrow-ipc" }
+arrow-json = { path = ".forks/arrow-rs/arrow-json" }
+arrow-ord = { path = ".forks/arrow-rs/arrow-ord" }
+arrow-pyarrow = { path = ".forks/arrow-rs/arrow-pyarrow" }
+arrow-row = { path = ".forks/arrow-rs/arrow-row" }
+arrow-schema = { path = ".forks/arrow-rs/arrow-schema" }
+arrow-select = { path = ".forks/arrow-rs/arrow-select" }
+arrow-string = { path = ".forks/arrow-rs/arrow-string" }
+parquet = { path = ".forks/arrow-rs/parquet" }

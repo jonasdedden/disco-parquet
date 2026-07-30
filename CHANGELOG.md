@@ -56,6 +56,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Draft, not for release**: the type stub is generated rather than hand-written. The
+  hand-maintained `python/disco/parquet/__init__.pyi` is replaced by
+  `python/disco/parquet/_lib.pyi`, produced from PyO3's `experimental-inspect` introspection data by
+  `just stubs` and held fresh by a `stubs-check` CI job. This only builds against three forked
+  dependencies with open pull requests applied, assembled by `just forks`; see
+  `docs/automated-stubs-remaining-issues.md` for the patch stack and the five gaps that remain.
+  Two user-visible consequences: `ParquetFile.read_row_group` is typed `RecordBatch | Table` rather
+  than overloaded on `table_batch_size`, so callers have to narrow it, and `read_row_batches` is
+  typed `Any` rather than `Iterator[RecordBatch]`.
+- `disco.parquet.utils.concat` typed `column_compression` as `dict[ColumnPath | str, ...]`, but the
+  writers reject a `ColumnPath` instance outright — the accepted key is a `str` or a sequence of
+  `str`. Annotation only; no runtime behaviour changed.
 - **Breaking change**: Ray support is removed. The `disco.parquet.ray_utils` module, the `ray`
   optional dependency and extra, and their tests are gone. Ray Data changed its default block
   parallelism in 2.55, so `ray_utils.repartition_dataset` no longer produced the row group sizes it

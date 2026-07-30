@@ -1,5 +1,8 @@
 /target
 
+# Upstream checkouts used by the fully-automated-stub prototype. Populated by `just forks`.
+/.forks
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 .pytest_cache/

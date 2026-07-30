@@ -1,0 +1,31 @@
+name: Set up the patched upstream checkouts
+description: >
+  Materialises `.forks/` — PyO3, arrow-rs and (optionally) maturin, each with the open pull requests
+  automated stub generation needs merged on top of upstream `main`. Every cargo command in this
+  workspace needs it, because `[patch.crates-io]` points into that directory.
+
+inputs:
+  maturin:
+    description: >
+      Also clone and build the forked maturin. Only the stub job needs it, and the build costs
+      several minutes, so everything else leaves this off.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # The upstream clones are re-fetched on every run by design — the whole point is to track what
+    # the pull requests currently say. Only the maturin *build* is cached, since that is the
+    # expensive part and its inputs change only when the PR does.
+    - name: Cache the forked maturin build
+      if: inputs.maturin == 'true'
+      uses: actions/cache@v4
+      with:
+        path: .forks/maturin/target
+        key: forks-maturin-${{ runner.os }}-${{ hashFiles('scripts/setup-forks.sh') }}
+        restore-keys: forks-maturin-${{ runner.os }}-
+
+    - name: Materialise .forks/
+      shell: bash
+      run: ./scripts/setup-forks.sh ${{ inputs.maturin == 'true' && ' ' || '--skip-maturin' }}
