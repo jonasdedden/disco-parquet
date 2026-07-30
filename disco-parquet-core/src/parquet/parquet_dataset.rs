@@ -5,7 +5,11 @@ use object_store::{GetOptions, ObjectStore};
 use parquet::file::metadata::ParquetMetaData as RustParquetMetadata;
 use std::collections::HashSet;
 use std::path::StripPrefixError;
-use std::{ffi::OsStr, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use walkdir::WalkDir;
@@ -110,7 +114,14 @@ fn load_or_populate<T, E>(
 
 impl LocalDatasetState {
     fn scan(&self, metadata_sidecar_file: Option<&str>) -> Vec<PathBuf> {
-        let to_exclude: HashSet<&PathBuf> = self.exclude_files.iter().flatten().collect();
+        // Borrowed rather than cloned, and keyed on `&Path` so the membership test below does not
+        // have to allocate a `PathBuf` per directory entry.
+        let to_exclude: HashSet<&Path> = self
+            .exclude_files
+            .iter()
+            .flatten()
+            .map(PathBuf::as_path)
+            .collect();
         let sidecar_filename = metadata_sidecar_file.unwrap_or(DEFAULT_METADATA_FILE_NAME);
         let mut dir_entries: Vec<PathBuf> = WalkDir::new(&self.source)
             .into_iter()
@@ -124,7 +135,7 @@ impl LocalDatasetState {
                 let ft = e.file_type();
                 ft.is_file() || ft.is_symlink()
             })
-            .filter(|e| !to_exclude.contains(&e.path().to_path_buf()))
+            .filter(|e| !to_exclude.contains(e.path()))
             .map(|e| e.path().to_path_buf())
             .collect();
         alphanumeric_sort::sort_path_slice(dir_entries.as_mut_slice());
