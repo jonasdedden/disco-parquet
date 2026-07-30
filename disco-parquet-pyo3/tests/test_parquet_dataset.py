@@ -1514,23 +1514,28 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
 @pytest.mark.parametrize(
     "file_buffer_size,expected_read_syscalls",
     [
-        (None, 556),
-        (1, 556),
-        (128, 166),
-        (1024, 166),
-        (16 * 1024, 166),
-        (1024**2, 106),
-        (16 * 1024**2, 66),
-        (128 * 1024**2, 66),
+        (None, 550),
+        (1, 550),
+        (128, 160),
+        (1024, 160),
+        (16 * 1024, 160),
+        (1024**2, 100),
+        (16 * 1024**2, 60),
+        (128 * 1024**2, 60),
     ],
 )
 def test_read_dataset_with_io_buffering(
-    parquet_data_request: ParquetDataRequest, tmp_path: Path, file_buffer_size: int, expected_read_syscalls: int
+    parquet_data_request: ParquetDataRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    file_buffer_size: int,
+    expected_read_syscalls: int,
 ) -> None:
     path, data, params = parquet_data_request
 
-    # Create a helper script that performs the read operation
-    helper_script = tmp_path / "read_helper.py"
+    # The helper script must live outside the traced directory. For a multi-file dataset the
+    # fixture returns `tmp_path` itself, so a helper written there would sit inside the dataset and
+    # the path filter would count Python reading its own script as dataset IO.
+    helper_script = tmp_path_factory.mktemp("read_helper") / "read_helper.py"
     helper_script.write_text(
         textwrap.dedent(
             f"""
@@ -1545,18 +1550,19 @@ def test_read_dataset_with_io_buffering(
 
     io_events = trace_io_syscalls(helper_script, path)
 
+    # Every count below is IO on the dataset directory or the parquet files in it. `fcntl`,
+    # `lseek` and most of `close` come from the sync reader duplicating the file descriptor for
+    # each chunk it reads (6 per file here), not from reading data.
     assert io_events == {
         IOEvent.READ: expected_read_syscalls,
-        IOEvent.CLOSE: 74,
-        IOEvent.LSEEK: 71,
+        IOEvent.CLOSE: 71,
+        IOEvent.LSEEK: 60,
         IOEvent.FCNTL: 130,
-        # One fewer than before the caches became load-once: listing the dataset no longer stats
-        # the directory to revalidate against its mtime.
+        # No `statx` to revalidate the listing against the directory mtime: caches are load-once.
         IOEvent.STATX: 22,
-        IOEvent.OPENAT: 14,
-        IOEvent.FSTAT: 6,
-        IOEvent.GETDENTS64: 4,
-        IOEvent.IOCTL: 3,
+        IOEvent.OPENAT: 11,
+        IOEvent.FSTAT: 1,
+        IOEvent.GETDENTS64: 2,
     }
 
 
