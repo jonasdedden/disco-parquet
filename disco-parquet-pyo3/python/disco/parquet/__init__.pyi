@@ -109,7 +109,11 @@ class ParquetFile:
     # str for both local paths and remote (S3) object keys
     source: str
 
-    def __init__(self, source: str | PathLike[str]) -> None: ...
+    def __init__(
+        self,
+        source: str | PathLike[str],
+        file_buffer_size: int | None = DEFAULT_FILE_BUFFER_SIZE,
+    ) -> None: ...
     @staticmethod
     def from_s3(config: S3Config, path: str) -> ParquetFile: ...
     def populate_metadata_cache(

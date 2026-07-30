@@ -1641,3 +1641,47 @@ def test_repartition_with_zero_logging_frequency(parquet_data_request: ParquetDa
     )
 
     assert read_entire_dataset(ParquetDataset(source=output_dir)) == data
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request",
+    [ParquetDataRequestParams(num_rows=10, num_rows_per_row_group=5, num_rows_per_file=5)],
+    indirect=["parquet_data_request"],
+)
+def test_unknown_column_name_raises(parquet_data_request: ParquetDataRequest) -> None:
+    """A column the files do not have used to yield batches silently missing it."""
+    path, _, _ = parquet_data_request
+
+    dataset = ParquetDataset(source=path)
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(dataset.read_row_batches(column_names=["nope"]))
+
+    file = ParquetFile(dataset.files[0])
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(file.read_row_batches(column_names=["nope"]))
+
+    # A real column still works, and a mix of real and unknown still raises.
+    assert list(dataset.read_row_batches(column_names=["A"]))
+    with pytest.raises(KeyError, match="Could not find column 'nope'"):
+        list(dataset.read_row_batches(column_names=["A", "nope"]))
+
+
+def test_max_concurrent_io_ops_zero_raises(tmp_path: Path) -> None:
+    """Zero permits would make every footer read wait forever, so reject it up front."""
+    with pytest.raises(ValueError, match="'max_concurrent_io_ops' must be at least 1"):
+        ParquetDataset(source=tmp_path, max_concurrent_io_ops=0)
+
+
+def test_sidecar_exclusion_matches_whole_filename(tmp_path: Path) -> None:
+    """The sidecar filter compared a substring of the whole path, so a data file whose name merely
+    ended with the sidecar name was wrongly excluded from the dataset."""
+    tmp_path.mkdir(exist_ok=True, parents=True)
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    table = pyarrow.table({"A": [1, 2, 3]}, schema=schema)
+    # `data_metadata.parquet` ends with the sidecar name `_metadata.parquet` as a string, but is a
+    # different file.
+    pyarrow.parquet.write_table(table, where=tmp_path / "data_metadata.parquet")
+    pyarrow.parquet.write_table(table, where=tmp_path / "part-0.parquet")
+
+    dataset = ParquetDataset(source=tmp_path, metadata_sidecar_file="_metadata.parquet")
+    assert sorted(p.name for p in dataset.files) == ["data_metadata.parquet", "part-0.parquet"]

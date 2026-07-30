@@ -122,15 +122,16 @@ impl LocalDatasetState {
             .flatten()
             .map(PathBuf::as_path)
             .collect();
-        let sidecar_filename = metadata_sidecar_file.unwrap_or(DEFAULT_METADATA_FILE_NAME);
+        // Compared component-wise via `Path::ends_with`, the same way the sidecar is located in
+        // `find_metadata_in_sidecar_file`. A substring match over the whole path string would also
+        // exclude e.g. `data_metadata.parquet` for a sidecar named `_metadata.parquet`.
+        let sidecar_path =
+            PathBuf::from(metadata_sidecar_file.unwrap_or(DEFAULT_METADATA_FILE_NAME));
         let mut dir_entries: Vec<PathBuf> = WalkDir::new(&self.source)
             .into_iter()
             .filter_map(Result::ok)
             .filter(|e| e.path().extension() == Some(OsStr::new(DEFAULT_PARQUET_FILE_EXTENSION)))
-            .filter(move |e| match e.path().to_str() {
-                Some(filename) => !filename.ends_with(sidecar_filename),
-                None => false,
-            })
+            .filter(|e| !e.path().ends_with(&sidecar_path))
             .filter(|e| {
                 let ft = e.file_type();
                 ft.is_file() || ft.is_symlink()
@@ -271,6 +272,7 @@ impl ParquetDataset {
                 }
             }
         };
+        Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
         let exclude_files = exclude_files
             .map(|paths| generate_valid_exclusion_paths_in_dataset(paths.as_ref(), &source))
             .transpose()?;
@@ -287,6 +289,21 @@ impl ParquetDataset {
         })
     }
 
+    /// Reject a concurrency limit of zero.
+    ///
+    /// The limit becomes a `Semaphore`, and one with zero permits never hands one out, so every
+    /// footer read would wait forever. Caught at construction rather than as a hang.
+    fn validate_max_concurrent_io_ops(
+        max_concurrent_io_ops: usize,
+    ) -> Result<(), DiscoParquetError> {
+        if max_concurrent_io_ops == 0 {
+            return Err(DiscoParquetError::InvalidParameters(String::from(
+                "'max_concurrent_io_ops' must be at least 1",
+            )));
+        }
+        Ok(())
+    }
+
     pub fn from_remote(
         store: Arc<dyn ObjectStore>,
         prefix: String,
@@ -295,7 +312,8 @@ impl ParquetDataset {
         metadata_sidecar_key: Option<String>,
         prefetch_files: usize,
         read_ahead_batches: usize,
-    ) -> Self {
+    ) -> Result<Self, DiscoParquetError> {
+        Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
         // A few extra threads beyond the minimum help when async tasks contend on
         // CPU-bound decoding, but tasks are async so there is no 1:1 mapping to
         // prefetch_files. Has no effect if the runtime is already initialized.
@@ -306,7 +324,7 @@ impl ParquetDataset {
         } else {
             prefix
         };
-        Self {
+        Ok(Self {
             source: DatasetSource::Remote(RemoteDatasetState {
                 store,
                 prefix,
@@ -318,7 +336,7 @@ impl ParquetDataset {
             max_concurrent_io_ops,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file: metadata_sidecar_key,
-        }
+        })
     }
 
     pub fn traverse(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {

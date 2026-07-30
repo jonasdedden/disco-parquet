@@ -38,6 +38,9 @@ use std::sync::Arc;
 ///
 /// Args:
 ///     source: A `Path` or `str` pointing to a local Parquet file.
+///     file_buffer_size: Buffer size for local file reads. Setting this to `None` will disable
+///         buffering. Buffering can increase throughput massively on latency-heavy filesystems,
+///         such as distributed network-based file systems.
 #[pyclass(subclass)]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -52,11 +55,9 @@ impl PyParquetFile {
     }
 
     #[new]
-    #[pyo3(signature = (source,))]
-    pub fn new(source: PathBuf) -> PyResult<Self> {
-        Ok(Self(
-            ParquetFile::new(source, Some(DEFAULT_FILE_BUFFER_SIZE)).into_py()?,
-        ))
+    #[pyo3(signature = (source, file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE)))]
+    pub fn new(source: PathBuf, file_buffer_size: Option<usize>) -> PyResult<Self> {
+        Ok(Self(ParquetFile::new(source, file_buffer_size).into_py()?))
     }
 
     /// Open a Parquet file stored in S3 (or an S3-compatible store).

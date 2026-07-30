@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `file_buffer_size` on `ParquetFile`, which `ParquetDataset` already accepted.
+
 ### Fixed
 
 - Dataset metadata is now deterministic. `schema`, `additional_schemas`, `version`, `created_by` and
@@ -27,6 +31,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   "disabled", the same as `None`.
 - `disco.parquet.utils.concat` raised `ZeroDivisionError` on an empty input, and its progress log
   reported a row count one batch behind.
+- Requesting a column a file does not have now raises `KeyError` instead of silently returning
+  batches without that column. The statistics path already raised for the same mistake.
+- The local sidecar exclusion compared a substring of the whole path, so a data file whose name
+  merely ended with the sidecar name (`data_metadata.parquet` for a sidecar `_metadata.parquet`)
+  was wrongly dropped from the dataset. It now matches whole path components.
 - Corrected stub declarations in `__init__.pyi` that did not match the module: `__version__` is a
   `str` rather than an `int`, and `max_concurrent_io_ops` is not optional. `RowGroupMetadata.file_name`
   and `ParquetFile.read_row_group`'s `table_batch_size` were also wrong, and are covered under
@@ -51,6 +60,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   which has no filesystem-path semantics.
 - **Breaking change**: `ParquetFile.read_row_group`'s `table_batch_size`, `row_selection` and
   `row_selection_policy` are now keyword-only.
+- `max_concurrent_io_ops=0` is rejected at construction. It previously became a semaphore with no
+  permits, so any metadata read hung forever.
 - Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several
   can be used concurrently on the same object.
 - `ParquetDataset.read_row_batches` now documents that `row_selection` applies per file rather than

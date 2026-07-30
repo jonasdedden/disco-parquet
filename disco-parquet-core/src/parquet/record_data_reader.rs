@@ -64,20 +64,25 @@ fn coerce_batch(
     }
 }
 
-/// Build a `ProjectionMask` from a list of column names, selecting only those columns.
+/// Build a `ProjectionMask` selecting exactly `col_names`.
+///
+/// Errors on a name the file does not have, rather than quietly returning a projection without it:
+/// a typo would otherwise produce batches silently missing a column. This matches what the
+/// statistics path already does for the same mistake.
 fn column_projection_mask(
     parquet_schema: &SchemaDescriptor,
     arrow_schema: &arrow::datatypes::Schema,
     col_names: &[String],
-) -> ProjectionMask {
-    let column_idx: Vec<usize> = arrow_schema
-        .fields()
+) -> Result<ProjectionMask, DiscoParquetError> {
+    let column_idx: Vec<usize> = col_names
         .iter()
-        .enumerate()
-        .filter(|(_, field)| col_names.contains(field.name()))
-        .map(|(idx, _)| idx)
-        .collect();
-    ProjectionMask::roots(parquet_schema, column_idx)
+        .map(|name| {
+            arrow_schema
+                .index_of(name)
+                .map_err(|_| DiscoParquetError::ColumnNotFound(name.clone()))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(ProjectionMask::roots(parquet_schema, column_idx))
 }
 
 /// Apply a read request to a reader builder.
@@ -88,7 +93,7 @@ fn column_projection_mask(
 fn apply_read_options<T>(
     mut builder: ArrowReaderBuilder<T>,
     options: &ReadOptions,
-) -> ArrowReaderBuilder<T> {
+) -> Result<ArrowReaderBuilder<T>, DiscoParquetError> {
     builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
 
     if let Some(ids) = &options.row_group_ids {
@@ -101,7 +106,7 @@ fn apply_read_options<T>(
             &parquet_schema,
             &arrow_schema,
             col_names,
-        ));
+        )?);
     }
     if let Some(selection) = &options.row_selection {
         builder = builder.with_row_selection(selection.clone());
@@ -109,7 +114,7 @@ fn apply_read_options<T>(
     if let Some(policy) = options.row_selection_policy {
         builder = builder.with_row_selection_policy(policy);
     }
-    builder
+    Ok(builder)
 }
 
 pub enum RowGroupReadResult {
@@ -246,7 +251,7 @@ impl LocalFileRecordBatchReader {
             Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
             None => ParquetRecordBatchReaderBuilder::try_new(file)?,
         };
-        let builder = apply_read_options(builder, &options);
+        let builder = apply_read_options(builder, &options)?;
 
         Ok(Self {
             reader: builder.build()?,
@@ -335,7 +340,7 @@ impl RemoteFileRecordBatchReader {
                     }
                     None => ParquetRecordBatchStreamBuilder::new(async_reader).await?,
                 };
-                let builder = apply_read_options(builder, &options);
+                let builder = apply_read_options(builder, &options)?;
 
                 let mut stream = builder.build().map_err(DiscoParquetError::from)?;
                 while let Some(result) = stream.next().await {

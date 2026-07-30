@@ -164,15 +164,18 @@ impl PyParquetDataset {
         read_ahead_batches: usize,
     ) -> PyResult<Self> {
         let store = config.build_store()?;
-        Ok(Self(ParquetDataset::from_remote(
-            store,
-            prefix,
-            max_concurrent_io_ops,
-            exclude_keys,
-            metadata_sidecar_key,
-            prefetch_files,
-            read_ahead_batches,
-        )))
+        Ok(Self(
+            ParquetDataset::from_remote(
+                store,
+                prefix,
+                max_concurrent_io_ops,
+                exclude_keys,
+                metadata_sidecar_key,
+                prefetch_files,
+                read_ahead_batches,
+            )
+            .into_py()?,
+        ))
     }
 
     /// Given a parquet directory, return a batched iterator over batches of rows
