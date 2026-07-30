@@ -26,8 +26,7 @@ mod utils;
 #[pyo3::pymodule]
 mod _lib {
     use disco_parquet_core::parquet::constants as core_constants;
-    use pyo3::prelude::PyModule;
-    use pyo3::{Bound, PyResult};
+    use pyo3::PyResult;
 
     #[pymodule_export]
     use crate::parquet::metadata_reader::{
@@ -81,16 +80,20 @@ mod _lib {
     #[pymodule_export]
     const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();
 
-    // `pyo3_log` has to be wired up while the module is initialising, and PyO3 cannot introspect
-    // the body of a `#[pymodule_init]`, so its presence alone makes the generated stub carry a
-    // `def __getattr__(name: str) -> Incomplete: ...` catch-all. Everything that can be stated
-    // declaratively is therefore stated above, leaving this function with only the side effect
-    // that has nowhere else to live.
-    // The macro expands the call as `init(module)?`, so the return type has to be a `Result` even
-    // though nothing in here can fail.
+    // `pyo3_log` has to be wired up while the module is initialising, which needs a
+    // `#[pymodule_init]`.
+    //
+    // Declared without the module argument on purpose. An initialiser that receives
+    // `&Bound<'_, PyModule>` can add attributes the macro cannot see, so PyO3 marks the module
+    // incomplete and the generated stub grows a `def __getattr__(name: str) -> Incomplete: ...`
+    // catch-all — which makes every misspelled attribute type-check — and, since PyO3 #6242, no
+    // `__all__` either. One that takes nothing provably cannot, so the stub stays complete.
+    // `pyo3_log::init()` wants neither the module nor a `Python` token, so this costs nothing.
+    // The macro expands the call as `init()?`, so the return type has to be a `Result` even though
+    // nothing in here can fail.
     #[allow(clippy::unnecessary_wraps)]
     #[pymodule_init]
-    fn init(_m: &Bound<'_, PyModule>) -> PyResult<()> {
+    fn init() -> PyResult<()> {
         pyo3_log::init();
         Ok(())
     }

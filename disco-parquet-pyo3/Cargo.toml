@@ -36,4 +36,8 @@ default = ["extension-module"]
 # `arrow/experimental-inspect` is arrow-rs PR #10492: it is what puts `INPUT_TYPE`/`OUTPUT_TYPE` on
 # the `FromPyArrow`/`IntoPyArrow` conversions, so that `PyArrowType<Schema>` introspects as
 # `pyarrow.Schema` instead of `Incomplete`.
-experimental-inspect = ["pyo3/experimental-inspect", "arrow/experimental-inspect"]
+experimental-inspect = [
+    "pyo3/experimental-inspect",
+    "arrow/experimental-inspect",
+    "pyo3-file/experimental-inspect",
+]

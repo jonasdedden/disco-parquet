@@ -16,12 +16,41 @@ are `numpy`, `pandas`, `polars` and others) without having to do a roundtrip thr
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
-from typing import Any, Final, final
+from typing import IO, Any, Final, final
 
-from _typeshed import Incomplete
 from pyarrow import Array, Field, RecordBatch, Schema, Table
 
 from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
+
+__all__ = [
+    "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
+    "DEFAULT_COMPRESSION",
+    "DEFAULT_FILE_BUFFER_SIZE",
+    "DEFAULT_NUM_ROWS_PER_FILE",
+    "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
+    "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
+    "DEFAULT_WRITER_VERSION",
+    "ColumnPath",
+    "Compression",
+    "EnabledStatistics",
+    "PageIndexPolicy",
+    "ParquetDataset",
+    "ParquetDatasetWriter",
+    "ParquetFile",
+    "ParquetFileInfo",
+    "ParquetFileWriter",
+    "ParquetMetadata",
+    "RowGroupMetadata",
+    "RowSelection",
+    "RowSelectionPolicy",
+    "RowSelector",
+    "S3Config",
+    "Statistics",
+    "WriterVersion",
+    "cast_array",
+    "cast_record_batch",
+    "repartition_dataset",
+]
 
 DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: Final[int]
 """
@@ -845,7 +874,7 @@ class ParquetFileWriter:
     def __new__(
         cls,
         /,
-        file: str | PathLike[str] | str | Incomplete,
+        file: str | PathLike[str] | IO[Any],
         schema: Schema | ArrowSchemaExportable,
         *,
         writer_version: WriterVersion = ...,
@@ -1350,5 +1379,3 @@ def repartition_dataset(
             logged. Setting this to `None` will disable logging *during* repartitioning, although a
             status message on start and end of the repartitioning will be logged regardless.
     """
-
-def __getattr__(name: str) -> Incomplete: ...

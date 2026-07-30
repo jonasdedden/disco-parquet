@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jonas Dedden <mail@jonas-dedden.de>
+Date: Thu, 30 Jul 2026 21:59:03 +0200
+Subject: [PATCH] feat(inspect): let a no-argument #[pymodule_init] keep the
+ module complete
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+`incomplete` was set to `pymodule_init.is_some()`, so any declarative module
+with an initialiser got `def __getattr__(name: str) -> Incomplete: ...` in its
+stubs and (since #6242) no `__all__` either. That flag is what makes every
+unknown attribute on the module resolve to `Any`, which is most of the value of
+having a stub at all.
+
+The flag is conservative for a good reason: `#[pymodule_init]` receives
+`&Bound<'_, PyModule>` and can add arbitrary attributes the macro cannot see.
+But the common case does not want the module. `pyo3_log::init()` is the
+motivating example — it installs a global `log` logger and takes nothing:
+
+    #[pymodule_init]
+    fn init() -> PyResult<()> {
+        pyo3_log::init();
+        Ok(())
+    }
+
+An initialiser with no parameters cannot reach the module, so it cannot add
+members to it, so the module is still fully described. This is inferred from
+the signature rather than asserted by a new attribute: it is checked by the
+compiler instead of trusted.
+
+One-argument initialisers keep today's behaviour exactly. Two or more is now a
+clear error instead of a confusing one from the generated call site.
+---
+ newsfragments/6268.added.md       |  1 +
+ pyo3-macros-backend/src/module.rs | 20 ++++++++++++++++++--
+ 2 files changed, 19 insertions(+), 2 deletions(-)
+ create mode 100644 newsfragments/6268.added.md
+
+diff --git a/newsfragments/6268.added.md b/newsfragments/6268.added.md
+new file mode 100644
+index 00000000..26c4e39d
+--- /dev/null
++++ b/newsfragments/6268.added.md
+@@ -0,0 +1 @@
++`#[pymodule_init]` may now be written with no arguments. Such an initialiser provably cannot add attributes to the module, so the module is no longer tagged incomplete for `experimental-inspect`: its stubs get an `__all__` and no `__getattr__` catch-all.
+diff --git a/pyo3-macros-backend/src/module.rs b/pyo3-macros-backend/src/module.rs
+index 44164ef4..5706204e 100644
+--- a/pyo3-macros-backend/src/module.rs
++++ b/pyo3-macros-backend/src/module.rs
+@@ -164,6 +164,9 @@ pub fn pymodule_module_impl(
+     }
+ 
+     let mut pymodule_init = None;
++    // Whether the `#[pymodule_init]`, if there is one, receives the module. An initialiser that
++    // does not cannot add attributes to it, which is what lets the module stay introspectable.
++    let mut pymodule_init_takes_module = false;
+     let mut module_consts = Vec::new();
+     let mut module_consts_cfg_attrs = Vec::new();
+ 
+@@ -196,7 +199,20 @@ pub fn pymodule_module_impl(
+                         item_fn.span() => "`#[pyfunction]` cannot be used alongside `#[pymodule_init]`"
+                     );
+                     ensure_spanned!(pymodule_init.is_none(), item_fn.span() => "only one `#[pymodule_init]` may be specified");
+-                    pymodule_init = Some(quote! { #ident(module)?; });
++                    ensure_spanned!(
++                        item_fn.sig.inputs.len() <= 1,
++                        item_fn.sig.inputs.span() => "`#[pymodule_init]` takes either no argument or the module"
++                    );
++                    // An initialiser that asks for the module can add anything to it, and the macro
++                    // cannot see what; one that does not is provably side-effect-only as far as the
++                    // module's attributes are concerned. Only the first makes the module
++                    // incomplete for introspection.
++                    pymodule_init_takes_module = !item_fn.sig.inputs.is_empty();
++                    pymodule_init = Some(if pymodule_init_takes_module {
++                        quote! { #ident(module)?; }
++                    } else {
++                        quote! { #ident()?; }
++                    });
+                 } else if has_attribute(&item_fn.attrs, "pyfunction")
+                     || has_attribute_with_namespace(
+                         &item_fn.attrs,
+@@ -382,7 +398,7 @@ pub fn pymodule_module_impl(
+         &module_items,
+         &module_items_cfg_attrs,
+         doc.as_ref(),
+-        pymodule_init.is_some(),
++        pymodule_init_takes_module,
+     );
+     #[cfg(not(feature = "experimental-inspect"))]
+     let introspection = quote! {};

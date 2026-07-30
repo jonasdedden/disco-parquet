@@ -111,3 +111,6 @@ arrow-schema = { path = ".forks/arrow-rs/arrow-schema" }
 arrow-select = { path = ".forks/arrow-rs/arrow-select" }
 arrow-string = { path = ".forks/arrow-rs/arrow-string" }
 parquet = { path = ".forks/arrow-rs/parquet" }
+# `PyFileLikeObject` has no `INPUT_TYPE`, so the file-like arm of `ParquetFileWriter`'s `file`
+# argument is `Incomplete`. No PR upstream yet; see `patches/pyo3-file/`.
+pyo3-file = { path = ".forks/pyo3-file" }
