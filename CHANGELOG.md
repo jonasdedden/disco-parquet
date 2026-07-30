@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Dataset metadata is now deterministic. `schema`, `additional_schemas`, `version`, `created_by` and
+  `column_compression` were taken from whichever file footer a concurrent read happened to finish
+  first; they now always come from the dataset's alphanumerically first file. This was user-visible
+  through `repartition_dataset(preserve_compression=True)`, which could pick a different output
+  compression on different runs for a dataset whose files differ in compression.
+- `ParquetDatasetWriter.close()` no longer fails when the writer received no batches and the output
+  directory does not yet exist.
+- `ParquetDatasetWriter.is_closed()` returned `True` for a writer that had never been written to.
+- `Statistics.num_bytes` counted the whole underlying array rather than the rows in scope, so it was
+  wrong for sliced arrays and for null rows with a non-empty range. `num_lines` and `num_chars` were
+  already correct.
+- Assigning to `ParquetDataset.metadata_sidecar_file` did not invalidate the cached file listing, so
+  the sidecar could remain wrongly included in or excluded from the dataset.
+- Reading a sidecar under a dataset path containing glob metacharacters either panicked (`[`
+  unbalanced) or silently failed to find an existing sidecar (`[...]`, `*`).
+- `repartition_dataset(logging_frequency=0)` panicked with a division by zero; it now means
+  "disabled", the same as `None`.
+- `disco.parquet.utils.concat` raised `ZeroDivisionError` on an empty input, and its progress log
+  reported a row count one batch behind.
+- Corrected four stub declarations in `__init__.pyi`: `__version__` is `str`,
+  `RowGroupMetadata.file_name` is `Path`, `max_concurrent_io_ops` is not optional, and
+  `ParquetFile.read_row_group`'s `table_batch_size` was declared in the wrong position.
+
+### Changed
+
+- **Breaking change**: a `ParquetDataset` is now a snapshot of its files. The file listing and
+  metadata are read once and never revalidated against storage, matching other Parquet libraries and
+  removing a `stat` from every call. Files added after a dataset was first listed require a new
+  `ParquetDataset`, or an assignment to `exclude_files` / `metadata_sidecar_file` to drop the caches.
+- **Breaking change**: `close()` is idempotent on both writers. `ParquetFileWriter.close()`
+  previously raised on a second call, which could mask the original error when `__exit__` called it
+  after a failure inside the `with` block.
+- **Breaking change**: `write_batch()` after `close()`, or after a failed `write_batch()`, now raises
+  `ValueError: I/O operation on closed writer`. On `ParquetDatasetWriter` the former silently
+  reopened and truncated the first output file.
+- `ParquetMetadata.num_rows` is reported as a signed value, matching `RowGroupMetadata.num_rows` and
+  the Parquet format. No effect on Python callers.
+- Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several
+  can be used concurrently on the same object.
+- `ParquetDataset.read_row_batches` now documents that `row_selection` applies per file rather than
+  across the dataset. Behaviour is unchanged; it was simply undocumented.
+
 ## [0.5.0] - 2026-05-04
 
 ### Added
