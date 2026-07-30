@@ -1,5 +1,6 @@
+use crate::utils::pyarrow::PyArrow;
 use arrow::array::RecordBatch;
-use arrow::pyarrow::{PyArrowType, Table};
+use arrow::pyarrow::Table;
 use disco_parquet_core::parquet::constants::DEFAULT_WRITER_VERSION;
 use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use log::warn;
@@ -10,10 +11,13 @@ use parquet::file::metadata::PageIndexPolicy;
 use parquet::file::properties::{EnabledStatistics, WriterVersion};
 use parquet::schema::types::ColumnPath;
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use pyo3::prelude::PyAnyMethods;
 use pyo3::types::PyType;
+// The `type_hint_*` macros recurse into themselves unqualified, so they have to be in scope by
+// name; `type_hint_union!(..)` alone does not compile.
 use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyResult, pyclass};
 use pyo3::{Python, pymethods};
+#[cfg(feature = "experimental-inspect")]
+use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use std::str::FromStr;
 
 /// Allowed compression schemes for Parquet.
@@ -161,6 +165,14 @@ impl PyCompression {
 impl<'a, 'py> FromPyObject<'a, 'py> for PyCompression {
     type Error = PyErr;
 
+    // A hand-rolled `FromPyObject` has to state its own type hint; the default is `Incomplete`,
+    // which would erase every `compression=` argument in the generated stubs.
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <Self as pyo3::PyTypeInfo>::TYPE_HINT,
+        type_hint_identifier!("builtins", "str")
+    );
+
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(compression) = obj.cast::<Self>() {
             Ok(Self(compression.borrow().0))
@@ -221,6 +233,15 @@ pub struct PyColumnPath(pub ColumnPath);
 impl<'a, 'py> FromPyObject<'a, 'py> for PyColumnPath {
     type Error = PyErr;
 
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        type_hint_identifier!("builtins", "str"),
+        type_hint_subscript!(
+            type_hint_identifier!("collections.abc", "Sequence"),
+            type_hint_identifier!("builtins", "str")
+        )
+    );
+
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(path) = obj.extract::<String>() {
             Ok(Self(path.into()))
@@ -236,9 +257,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyColumnPath {
 
 #[pymethods]
 impl PyColumnPath {
+    // Taking `Self` rather than `&Bound<PyAny>` so the constructor picks up the `INPUT_TYPE`
+    // declared on the `FromPyObject` impl above; a `&Bound<PyAny>` argument is `Any` in the stubs.
     #[new]
-    fn try_new(path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        path.extract::<Self>()
+    fn try_new(path: Self) -> Self {
+        path
     }
 
     pub fn __str__(&self) -> String {
@@ -304,8 +327,8 @@ impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
 }
 
 pub enum PyRowGroupReadResult {
-    Single(PyArrowType<RecordBatch>),
-    Chunks(PyArrowType<Table>),
+    Single(PyArrow<RecordBatch>),
+    Chunks(PyArrow<Table>),
 }
 
 impl<'py> IntoPyObject<'py> for PyRowGroupReadResult {
@@ -314,6 +337,14 @@ impl<'py> IntoPyObject<'py> for PyRowGroupReadResult {
     type Output = Bound<'py, Self::Target>;
 
     type Error = PyErr;
+
+    // A union rather than the two `@overload`s the hand-written stub uses: introspection has no way
+    // to express that `table_batch_size` is what discriminates the two.
+    #[cfg(feature = "experimental-inspect")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyArrow<RecordBatch> as IntoPyObject<'py>>::OUTPUT_TYPE,
+        <PyArrow<Table> as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, PyErr> {
         match self {

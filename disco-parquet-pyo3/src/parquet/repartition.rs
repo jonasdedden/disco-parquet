@@ -1,8 +1,8 @@
 use crate::errors::IntoPyResult;
 use crate::parquet::parquet_dataset::PyParquetDataset;
+use crate::utils::pyarrow::PyArrow;
 use crate::utils::python::{PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion};
 use arrow::datatypes::Schema;
-use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_FILE_BUFFER_SIZE,
@@ -113,7 +113,7 @@ pub fn repartition_dataset(
     statistics_truncate_length: Option<NonZeroUsize>,
     column_index_truncate_length: Option<NonZeroUsize>,
     coerce_types: Option<bool>,
-    schema: Option<PyArrowType<Schema>>,
+    schema: Option<PyArrow<Schema>>,
     batch_size: Option<usize>,
     logging_frequency: Option<usize>,
 ) -> PyResult<()> {

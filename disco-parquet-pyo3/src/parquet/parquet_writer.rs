@@ -1,8 +1,8 @@
 use crate::errors::IntoPyResult;
+use crate::utils::pyarrow::PyArrow;
 use crate::utils::python::{PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Schema, SchemaRef};
-use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_FILE_BUFFER_SIZE,
     DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
@@ -165,7 +165,7 @@ impl PyParquetFileWriter {
     #[allow(clippy::too_many_arguments)]
     fn try_new(
         file: PyFileWriterInput,
-        schema: PyArrowType<Schema>,
+        schema: PyArrow<Schema>,
         writer_version: PyWriterVersion,
         target_rows_per_row_group: NonZeroUsize,
         column_compression: Option<HashMap<PyColumnPath, PyCompression>>,
@@ -238,7 +238,7 @@ impl PyParquetFileWriter {
     /// Args:
     ///     batch: The RecordBatch to write.
     #[pyo3(name = "write_batch")]
-    fn write_batch_py(&self, py: Python<'_>, batch: PyArrowType<RecordBatch>) -> PyResult<()> {
+    fn write_batch_py(&self, py: Python<'_>, batch: PyArrow<RecordBatch>) -> PyResult<()> {
         py.detach(|| self.0.write_batch(&batch.0).into_py())
     }
 }
@@ -354,7 +354,7 @@ impl PyParquetDatasetWriter {
     ))]
     fn try_new(
         directory: PathBuf,
-        schema: PyArrowType<Schema>,
+        schema: PyArrow<Schema>,
         writer_version: PyWriterVersion,
         target_rows_per_row_group: NonZeroUsize,
         target_rows_per_file: NonZeroUsize,
@@ -429,7 +429,7 @@ impl PyParquetDatasetWriter {
     /// Args:
     ///     batch: The RecordBatch to write.
     #[pyo3(name = "write_batch")]
-    fn write_batch_py(&self, py: Python<'_>, batch: PyArrowType<RecordBatch>) -> PyResult<()> {
+    fn write_batch_py(&self, py: Python<'_>, batch: PyArrow<RecordBatch>) -> PyResult<()> {
         py.detach(|| self.0.write_batch(&batch.0).into_py())
     }
 }

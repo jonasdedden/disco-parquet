@@ -1,6 +1,6 @@
 use crate::errors::IntoPyResult;
+use crate::utils::pyarrow::PyArrow;
 use arrow::array::RecordBatch;
-use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::record_data_reader::{
     DatasetRecordBatchIterator, FileRecordBatchIterator,
@@ -38,7 +38,7 @@ impl<T: Iterator> SendPtr<T> {
 fn next_batch<T>(
     slf: &mut PyRefMut<'_, T>,
     py: Python<'_>,
-) -> PyResult<Option<PyArrowType<RecordBatch>>>
+) -> PyResult<Option<PyArrow<RecordBatch>>>
 where
     T: WrapsBatchIterator + PyClass<Frozen = False>,
 {
@@ -52,7 +52,7 @@ where
     result
         .transpose()
         .into_py()
-        .map(|maybe_batch| maybe_batch.map(PyArrowType))
+        .map(|maybe_batch| maybe_batch.map(PyArrow))
 }
 
 /// A `#[pyclass]` wrapper around a Rust iterator of record batches.
@@ -90,7 +90,7 @@ impl PyDatasetRecordBatchIterator {
     fn __next__(
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
-    ) -> PyResult<Option<PyArrowType<RecordBatch>>> {
+    ) -> PyResult<Option<PyArrow<RecordBatch>>> {
         next_batch(&mut slf, py)
     }
 }
@@ -123,7 +123,7 @@ impl PyFileRecordBatchIterator {
     fn __next__(
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
-    ) -> PyResult<Option<PyArrowType<RecordBatch>>> {
+    ) -> PyResult<Option<PyArrow<RecordBatch>>> {
         next_batch(&mut slf, py)
     }
 }

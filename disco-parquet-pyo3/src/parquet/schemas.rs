@@ -1,7 +1,7 @@
 use crate::errors::IntoPyResult;
+use crate::utils::pyarrow::PyArrow;
 use arrow::array::{ArrayData, RecordBatch, make_array};
 use arrow::datatypes::{Field, Schema};
-use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::parquet::schemas::{
     coerce_array_recursive, coerce_record_batch_to_explicit_schema,
 };
@@ -16,12 +16,12 @@ use pyo3::{PyResult, pyfunction};
 /// This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
 #[pyfunction]
 pub fn cast_record_batch(
-    record_batch: PyArrowType<RecordBatch>,
-    schema: PyArrowType<Schema>,
-) -> PyResult<PyArrowType<RecordBatch>> {
+    record_batch: PyArrow<RecordBatch>,
+    schema: PyArrow<Schema>,
+) -> PyResult<PyArrow<RecordBatch>> {
     coerce_record_batch_to_explicit_schema(&record_batch.0, &schema.0)
         .into_py()
-        .map(PyArrowType)
+        .map(PyArrow)
 }
 
 /// Cast a single Array to conform to the given target field.
@@ -32,10 +32,10 @@ pub fn cast_record_batch(
 /// This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
 #[pyfunction]
 pub fn cast_array(
-    array: PyArrowType<ArrayData>,
-    field: PyArrowType<Field>,
-) -> PyResult<PyArrowType<ArrayData>> {
+    array: PyArrow<ArrayData>,
+    field: PyArrow<Field>,
+) -> PyResult<PyArrow<ArrayData>> {
     coerce_array_recursive(&make_array(array.0), &field.0)
         .into_py()
-        .map(|array_ref| PyArrowType(array_ref.to_data()))
+        .map(|array_ref| PyArrow(array_ref.to_data()))
 }

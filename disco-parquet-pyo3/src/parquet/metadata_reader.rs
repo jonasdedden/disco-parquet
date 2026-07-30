@@ -1,6 +1,6 @@
+use crate::utils::pyarrow::PyArrow;
 use crate::utils::python::PyCompression;
 use arrow::datatypes::Schema;
-use arrow::pyarrow::PyArrowType;
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::{ParquetFileInfo, RowGroupMetadata};
 use pyo3::{pyclass, pymethods};
@@ -111,8 +111,8 @@ impl PyParquetMetadata {
 
     /// Schema for the file or dataset.
     #[getter]
-    fn schema(&self) -> PyArrowType<Schema> {
-        PyArrowType(self.0.schema.clone())
+    fn schema(&self) -> PyArrow<Schema> {
+        PyArrow(self.0.schema.clone())
     }
 
     /// Information about each row group of the file or dataset.
@@ -164,11 +164,11 @@ impl PyParquetMetadata {
     /// Additional schemas in dataset, if any exist which are not exactly equivalent
     /// to the primary schema stored in `schema`. This field is only relevant for datasets.
     #[getter]
-    fn additional_schemas(&self) -> Vec<PyArrowType<Schema>> {
+    fn additional_schemas(&self) -> Vec<PyArrow<Schema>> {
         self.0
             .additional_schemas
             .iter()
-            .map(|schema| PyArrowType(schema.clone()))
+            .map(|schema| PyArrow(schema.clone()))
             .collect()
     }
 

@@ -25,6 +25,8 @@ set-version:
     just --justfile {{justfile()}} check
     echo cargo clippy-check
     just --justfile {{justfile()}} clippy-check
+    echo cargo clippy-check-all-features
+    just --justfile {{justfile()}} clippy-check-all-features
     echo cargo fmt-check
     just --justfile {{justfile()}} fmt-check
 
@@ -42,6 +44,14 @@ set-version:
 [group('linting - Rust')]
 @clippy-check:
     cargo clippy --all-targets
+
+# Lints the Rust package with every optional feature turned on.
+#
+# 'experimental-inspect' is off by default, so the `#[cfg(feature = "experimental-inspect")]`
+# `INPUT_TYPE`/`OUTPUT_TYPE` constants are invisible to a normal build and would rot unnoticed.
+[group('linting - Rust')]
+@clippy-check-all-features:
+    cargo clippy --all-targets --all-features
 
 # Formats the Rust package.
 [group('linting - Rust')]
