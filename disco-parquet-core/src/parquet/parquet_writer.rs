@@ -14,6 +14,10 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+/// Copies Arrow schema metadata into Parquet footer key-value pairs.
+///
+/// Each key and value is cloned once. That cannot be avoided: `KeyValue` owns its strings, and the
+/// schema keeps its metadata, because the writer also embeds it in the footer's `ARROW:schema`.
 pub fn convert_arrow_metadata_to_parquet_metadata(metadata: &Metadata) -> Vec<KeyValue> {
     metadata
         .iter()
