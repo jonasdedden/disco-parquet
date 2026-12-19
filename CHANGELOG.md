@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs
+  (the maintained continuation of MkDocs), Material and mkdocstrings. It holds the README, this
+  changelog and an API reference rendered from the generated stub's
+  docstrings. `just docs` builds it, `just docs-serve` serves it locally, and CI builds it with
+  `--strict` so that broken links and docstrings that drift from their signatures fail the build.
+  `mike` publishes a `dev` version on every docs-relevant push to `main`, and one version per
+  release. It replaces the local-only `just pdoc` and its theme.
+- README badges for CI status, documentation, supported Python versions, MSRV, `mypy --strict`,
+  Ruff and uv.
 - `data_page_size_limit` and `dictionary_page_size_limit` on both writers, defaulting to `None`
   (the arrow-rs default of 1 MiB each). Raise one of them for columns whose individual values are
   larger than 1 MiB: since parquet 59 each such value lands in its own data page, and both the

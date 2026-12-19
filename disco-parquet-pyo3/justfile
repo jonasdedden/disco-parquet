@@ -57,10 +57,17 @@ lock:
 @develop-release:
     just run_grp build -- maturin develop --uv -r
 
-# Builds and locally serves the API reference documentation.
+# Builds the documentation site into 'site/', failing on any warning, e.g. a broken link or a
+# docstring argument that is not in the signature. Reads the sources and the committed stub only, so
+# nothing has to be compiled first.
 [group('docs')]
-@pdoc: base-install
-    just run_grp lint -- pdoc -t docs/themes/rust -d google disco.parquet._lib
+@docs:
+    just run_grp docs -- properdocs build --strict -f mkdocs.yml
+
+# Serves the documentation site on http://127.0.0.1:8000, rebuilding on every change.
+[group('docs')]
+@docs-serve:
+    just run_grp docs -- properdocs serve -f mkdocs.yml
 
 # Regenerates the shipped type stub 'python/disco/parquet/_lib.pyi' from the PyO3 introspection
 # data embedded in the extension. This file is generated, not written: edit the Rust and rerun.
@@ -126,22 +133,22 @@ lock:
 # Lints the Python package, tries to fix errors.
 [group('linting - Python')]
 @ruff: base-install
-    just run_grp lint -- ruff check python tests --fix
+    just run_grp lint -- ruff check python tests scripts --fix
 
 # Lints the Python package.
 [group('linting - Python')]
 @ruff-check: base-install
-    just run_grp lint -- ruff check python tests --no-fix
+    just run_grp lint -- ruff check python tests scripts --no-fix
 
 # Formats the Python package.
 [group('linting - Python')]
 @ruff-format: base-install
-    just run_grp lint -- ruff format python tests
+    just run_grp lint -- ruff format python tests scripts
 
 # Checks the Python package for formatting errors.
 [group('linting - Python')]
 @ruff-format-check: base-install
-    just run_grp lint -- ruff format python tests --check
+    just run_grp lint -- ruff format python tests scripts --check
 
 # Runs specified tests. Defaults to all.
 [group('testing')]

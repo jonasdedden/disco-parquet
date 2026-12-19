@@ -15,6 +15,11 @@ dependencies = [
     "pyarrow !=19.0.0"  # Avoiding this: https://github.com/apache/arrow/issues/45283
 ]
 
+[project.urls]
+Documentation = "https://jonasdedden.github.io/disco-parquet/"
+Repository = "https://github.com/jonasdedden/disco-parquet"
+Changelog = "https://github.com/jonasdedden/disco-parquet/blob/main/CHANGELOG.md"
+
 [dependency-groups]
 test = [
     "pytest",
@@ -35,7 +40,19 @@ dev = [
     { include-group = "test" },
     { include-group = "lint" },
     { include-group = "build" },
-    "pdoc>=15.0.1",
+]
+# `properdocs build --strict` renders the site (see `mkdocs.yml`). ProperDocs is the maintained
+# continuation of MkDocs 1.x and a drop-in replacement for it. mkdocstrings reads the API, docstrings
+# included, from the sources and the generated `_lib.pyi` without importing anything, so building
+# the docs needs neither the Rust toolchain nor a compiled extension. `gen-files` and `literate-nav`
+# are what `scripts/gen_ref_pages.py` uses, and `mike` publishes the versioned copies.
+docs = [
+    "mike>=2.2",
+    "mkdocs-gen-files>=0.6",
+    "mkdocs-literate-nav>=0.6",
+    "mkdocs-material>=9.8",
+    "mkdocstrings[python]>=1.0",
+    "properdocs>=1.6.7",
 ]
 
 [tool.maturin]
