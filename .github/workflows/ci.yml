@@ -30,8 +30,6 @@ jobs:
       # of the first cargo command.
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      # `[patch.crates-io]` points into `.forks/`, so no cargo command resolves without this.
-      - uses: ./.github/actions/setup-forks
       # Caches ~/.cargo and ./target, keyed on the job, the compiler version and Cargo.lock. Saving
       # on failure too, so a run that fails late still leaves a warm cache for the retry.
       - uses: Swatinem/rust-cache@v2
@@ -49,8 +47,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      # `[patch.crates-io]` points into `.forks/`, so no cargo command resolves without this.
-      - uses: ./.github/actions/setup-forks
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -73,8 +69,6 @@ jobs:
         run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')" >> "$GITHUB_OUTPUT"
       - name: Install Rust ${{ steps.msrv.outputs.version }}
         run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal
-      # `[patch.crates-io]` points into `.forks/`, so no cargo command resolves without this.
-      - uses: ./.github/actions/setup-forks
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -108,8 +102,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      # `[patch.crates-io]` points into `.forks/`, so no cargo command resolves without this.
-      - uses: ./.github/actions/setup-forks
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -130,17 +122,12 @@ jobs:
     # extension, not written by hand. Nothing stops someone editing the Rust and forgetting to
     # rerun `just stubs`, and the result would be a stub that `stubtest` still accepts for a while
     # — it only compares what the stub *does* say. This job regenerates and fails on any diff.
-    #
-    # The only job that needs the forked maturin, and therefore the only one paying for its build.
     name: Stub freshness (regenerate and diff)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: ./.github/actions/setup-forks
-        with:
-          maturin: "true"
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -180,8 +167,6 @@ jobs:
       # the same cargo cache.
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      # `[patch.crates-io]` points into `.forks/`, so no cargo command resolves without this.
-      - uses: ./.github/actions/setup-forks
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true

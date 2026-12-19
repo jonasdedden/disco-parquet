@@ -46,7 +46,7 @@ impl PyRowGroupMetadata {
 
     /// One-indexed ordinal location of the row group in the file.
     #[getter]
-    fn ordinal(&self) -> Option<i16> {
+    fn ordinal(&self) -> Option<i32> {
         self.0.ordinal
     }
 

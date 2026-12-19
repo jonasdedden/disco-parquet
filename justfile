@@ -8,16 +8,6 @@ tmpdir := "/tmp" / "tmp." + choose('20', HEX)  # workaround to not create a tmpd
 set-version:
     uv run set_version.py
 
-# Materialises '.forks/': the PyO3, arrow-rs and maturin checkouts that automated stub generation
-# currently needs, each with the relevant open pull requests merged on top of upstream 'main'.
-#
-# Required before 'just stubs' in disco-parquet-pyo3/, and before any cargo command — the
-# '[patch.crates-io]' table at the bottom of Cargo.toml points into this directory. Idempotent;
-# rerun it to pick up new upstream commits. See docs/automated-stubs-remaining-issues.md.
-[group('misc')]
-forks:
-    ./scripts/setup-forks.sh
-
 # Run all linting steps. Try to fix errors.
 [group('linting')]
 @lint:

@@ -13,44 +13,16 @@ would allow us to interact with a broad array of other tools and frameworks (not
 are `numpy`, `pandas`, `polars` and others) without having to do a roundtrip through `pyarrow`.
 """
 
+from _typeshed import SupportsGetItem, SupportsRead, SupportsWrite
 from collections.abc import Sequence
+from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
 from os import PathLike
 from pathlib import Path
-from typing import IO, Any, Final, final
+from pyarrow import Array, DataType, Field, RecordBatch, Scalar, Schema, Table
+from typing import Any, Final, SupportsIndex, final
+from typing_extensions import disjoint_base
 
-from pyarrow import Array, Field, RecordBatch, Schema, Table
-
-from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
-
-__all__ = [
-    "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
-    "DEFAULT_COMPRESSION",
-    "DEFAULT_FILE_BUFFER_SIZE",
-    "DEFAULT_NUM_ROWS_PER_FILE",
-    "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
-    "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
-    "DEFAULT_WRITER_VERSION",
-    "ColumnPath",
-    "Compression",
-    "EnabledStatistics",
-    "PageIndexPolicy",
-    "ParquetDataset",
-    "ParquetDatasetWriter",
-    "ParquetFile",
-    "ParquetFileInfo",
-    "ParquetFileWriter",
-    "ParquetMetadata",
-    "RowGroupMetadata",
-    "RowSelection",
-    "RowSelectionPolicy",
-    "RowSelector",
-    "S3Config",
-    "Statistics",
-    "WriterVersion",
-    "cast_array",
-    "cast_record_batch",
-    "repartition_dataset",
-]
+__all__ = ["DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH", "DEFAULT_COMPRESSION", "DEFAULT_FILE_BUFFER_SIZE", "DEFAULT_NUM_ROWS_PER_FILE", "DEFAULT_NUM_ROWS_PER_ROW_GROUP", "DEFAULT_STATISTICS_TRUNCATE_LENGTH", "DEFAULT_WRITER_VERSION", "ColumnPath", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileInfo", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "Statistics", "WriterVersion", "cast_array", "cast_record_batch", "repartition_dataset"]
 
 DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: Final[int]
 """
@@ -116,7 +88,7 @@ class Compression:
     - brotli: 0..11 (1)
     - zstd: 1..22 (1)
     """
-    def __new__(cls, /, compression: str | None = None, compression_level: int | None = None) -> Compression: ...
+    def __new__(cls, /, compression: str | None = None, compression_level: SupportsIndex | None = None) -> Compression: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -146,6 +118,14 @@ class Compression:
         """
 
 @final
+class DatasetRecordBatchIterator:
+    """
+    Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
+    """
+    def __iter__(self, /) -> DatasetRecordBatchIterator: ...
+    def __next__(self, /) -> RecordBatch: ...
+
+@final
 class EnabledStatistics:
     """
     Enum for setting which statistics (max/min/...) shall be computed for predicate pushdown
@@ -161,7 +141,6 @@ class EnabledStatistics:
             column for each page and row group. The more row groups and the more
             pages written, the more statistics will be stored.
     """
-
     CHUNK: Final[EnabledStatistics]
     NONE: Final[EnabledStatistics]
     PAGE: Final[EnabledStatistics]
@@ -169,11 +148,18 @@ class EnabledStatistics:
     def __repr__(self, /) -> str: ...
 
 @final
+class FileRecordBatchIterator:
+    """
+    Batched iterator over pyarrow RecordBatch objects for Parquet Files.
+    """
+    def __iter__(self, /) -> FileRecordBatchIterator: ...
+    def __next__(self, /) -> RecordBatch: ...
+
+@final
 class PageIndexPolicy:
     """
     Describes the policy for reading page indexes
     """
-
     OPTIONAL: Final[PageIndexPolicy]
     """
     Read the page index if it exists, otherwise do not error.
@@ -189,6 +175,7 @@ class PageIndexPolicy:
     def __int__(self, /) -> int: ...
     def __repr__(self, /) -> str: ...
 
+@disjoint_base
 class ParquetDataset:
     """
     Reader for a directory of parquet files (a parquet dataset).
@@ -230,18 +217,10 @@ class ParquetDataset:
             buys no syscalls and only transfers bytes that are then discarded. `None` disables
             read-ahead entirely.
     """
-    def __new__(
-        cls,
-        /,
-        source: str | PathLike[str],
-        metadata_sidecar_file: str | bool = ...,
-        max_concurrent_io_ops: int = ...,
-        exclude_files: Sequence[str | PathLike[str]] | None = None,
-        file_buffer_size: int | None = ...,
-    ) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], metadata_sidecar_file: str | bool = ..., max_concurrent_io_ops: SupportsIndex = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
-    def approx_num_rows(self, /, num_footers: int | None = 10) -> int:
+    def approx_num_rows(self, /, num_footers: SupportsIndex | None = 10) -> int:
         """
         Calculate approximate number of rows in the dataset by reading `num_footers` file
         footers and extrapolating from the number of parquet files found in the filesystem.
@@ -251,17 +230,7 @@ class ParquetDataset:
                 read all file footers in the dataset and the result of this will no longer be an
                 approximation.
         """
-    def column_statistics(
-        self,
-        /,
-        column_names: Sequence[str],
-        num_rows: int | None = 5120,
-        count_lines: bool = True,
-        count_bytes: bool = True,
-        count_chars: bool = True,
-        extrapolate: bool = True,
-        num_footers: int = 10,
-    ) -> dict[str, Statistics]:
+    def column_statistics(self, /, column_names: SupportsGetItem[int, str], num_rows: SupportsIndex | None = 5120, count_lines: bool = True, count_bytes: bool = True, count_chars: bool = True, extrapolate: bool = True, num_footers: SupportsIndex = 10) -> dict[str, Statistics]:
         """
         Calculate statistics (line, byte and/or UTF8 character count) of given columns.
 
@@ -296,7 +265,7 @@ class ParquetDataset:
         Files to exclude from the dataset, either relative to the dataset `source` or absolute
         """
     @exclude_files.setter
-    def exclude_files(self, /, exclude_files: Sequence[str | PathLike[str]] | None) -> None:
+    def exclude_files(self, /, exclude_files: SupportsGetItem[int, str | PathLike[str]] | None) -> None:
         """
         Setter for 'exclude_files', which converts all paths to absolute and validates that the
         excluded files actually exist in the dataset
@@ -308,15 +277,7 @@ class ParquetDataset:
         cached.
         """
     @staticmethod
-    def from_s3(
-        config: S3Config,
-        prefix: str,
-        max_concurrent_io_ops: int = ...,
-        exclude_keys: Sequence[str] | None = None,
-        metadata_sidecar_key: str | None = None,
-        prefetch_files: int = ...,
-        read_ahead_batches: int = ...,
-    ) -> ParquetDataset:
+    def from_s3(config: S3Config, prefix: str, max_concurrent_io_ops: SupportsIndex = ..., exclude_keys: SupportsGetItem[int, str] | None = None, metadata_sidecar_key: str | None = None, prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset:
         """
         Open a Parquet dataset stored in S3 (or an S3-compatible store).
 
@@ -349,7 +310,7 @@ class ParquetDataset:
         """
         How many concurrent IO operations to do at maximum.
         """
-    def metadata(self, /, max_files: int | None = None) -> ParquetMetadata:
+    def metadata(self, /, max_files: SupportsIndex | None = None) -> ParquetMetadata:
         """
         Get precise or approximated metadata for the dataset.
 
@@ -373,14 +334,7 @@ class ParquetDataset:
         """
         Determine how many files the dataset consists of. Its underlying implementation is cached.
         """
-    def read_row_batches(
-        self,
-        /,
-        batch_size: int | None = 1024,
-        column_names: Sequence[str] | None = None,
-        schema: Schema | ArrowSchemaExportable | None = None,
-        row_selection: RowSelection | None = None,
-    ) -> Any:
+    def read_row_batches(self, /, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None) -> DatasetRecordBatchIterator:
         """
         Given a parquet directory, return a batched iterator over batches of rows
 
@@ -503,27 +457,7 @@ class ParquetDatasetWriter:
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(
-        cls,
-        /,
-        directory: str | PathLike[str],
-        schema: Schema | ArrowSchemaExportable,
-        *,
-        writer_version: WriterVersion = ...,
-        target_rows_per_row_group: int = ...,
-        target_rows_per_file: int = ...,
-        column_compression: dict[str | Sequence[str], Compression | str] | None = None,
-        compression: Compression | str | None = ...,
-        statistics_enabled: EnabledStatistics | None = None,
-        statistics_truncate_length: int | None = ...,
-        column_index_truncate_length: int | None = ...,
-        data_page_size_limit: int | None = None,
-        dictionary_page_size_limit: int | None = None,
-        coerce_types: bool | None = None,
-        filename_index_digits: int | None = None,
-        num_expected_files: int | None = None,
-        file_buffer_size: int | None = ...,
-    ) -> ParquetDatasetWriter: ...
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
@@ -544,6 +478,7 @@ class ParquetDatasetWriter:
             batch: The RecordBatch to write.
         """
 
+@disjoint_base
 class ParquetFile:
     """
     Reader for a single parquet file.
@@ -554,7 +489,7 @@ class ParquetFile:
         ```python
         file = ParquetFile("input.parquet")
 
-        row_group_batch: pyarrow.RecordBatch = file.read_row_group(0)
+        row_group: pyarrow.Table = file.read_row_group(0)
 
         record_batch: pyarrow.RecordBatch
         for record_batch in file.read_row_batches():
@@ -573,23 +508,14 @@ class ParquetFile:
             buys no syscalls and only transfers bytes that are then discarded. `None` disables
             read-ahead entirely.
     """
-    def __new__(cls, /, source: str | PathLike[str], file_buffer_size: int | None = ...) -> ParquetFile: ...
+    def __new__(cls, /, source: str | PathLike[str], file_buffer_size: SupportsIndex | None = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     def clear_metadata_cache(self, /) -> None:
         """
         Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
         """
-    def column_statistics(
-        self,
-        /,
-        column_names: Sequence[str],
-        num_rows: int | None = 5120,
-        count_lines: bool = True,
-        count_bytes: bool = True,
-        count_chars: bool = True,
-        extrapolate: bool = True,
-    ) -> dict[str, Statistics]:
+    def column_statistics(self, /, column_names: SupportsGetItem[int, str], num_rows: SupportsIndex | None = 5120, count_lines: bool = True, count_bytes: bool = True, count_chars: bool = True, extrapolate: bool = True) -> dict[str, Statistics]:
         """
         Calculate statistics (line, byte and/or UTF8 character count) of given columns.
 
@@ -637,7 +563,7 @@ class ParquetFile:
         This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
         `.file_info` can be more canonical to use for a single file and is returning the same data.
         """
-    def head(self, /, n: int) -> RowSelection:
+    def head(self, /, n: SupportsIndex) -> RowSelection:
         """
         Create a RowSelection that selects the first N rows.
 
@@ -648,9 +574,7 @@ class ParquetFile:
         """
         Will read & parse the parquet file footer and store it in a queryable Python object.
         """
-    def populate_metadata_cache(
-        self, /, column_index_policy: PageIndexPolicy | None = None, offset_index_policy: PageIndexPolicy | None = None
-    ) -> None:
+    def populate_metadata_cache(self, /, column_index_policy: PageIndexPolicy | None = None, offset_index_policy: PageIndexPolicy | None = None) -> None:
         """
         Experimental: Populate the metadata cache for faster repeated access to rows or row groups
         of the same parquet file.
@@ -668,16 +592,7 @@ class ParquetFile:
                 The `OffsetIndex` contains the locations and sizes of each page, which enables
                 efficient page-level skipping and random access within column chunks.
         """
-    def read_row_batches(
-        self,
-        /,
-        row_group_ids: Sequence[int] | None = None,
-        batch_size: int | None = 1024,
-        column_names: Sequence[str] | None = None,
-        schema: Schema | ArrowSchemaExportable | None = None,
-        row_selection: RowSelection | None = None,
-        row_selection_policy: RowSelectionPolicy | None = None,
-    ) -> Any:
+    def read_row_batches(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> FileRecordBatchIterator:
         """
         Given a parquet file, return an iterator over RecordBatches.
 
@@ -709,21 +624,10 @@ class ParquetFile:
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
         """
-    def read_row_group(
-        self,
-        /,
-        row_group_id: int,
-        column_names: Sequence[str] | None = None,
-        schema: Schema | ArrowSchemaExportable | None = None,
-        *,
-        table_batch_size: int | None = None,
-        row_selection: RowSelection | None = None,
-        row_selection_policy: RowSelectionPolicy | None = None,
-    ) -> RecordBatch | Table:
+    def read_row_group(self, /, row_group_id: SupportsIndex, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, *, table_batch_size: SupportsIndex | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
         """
-        Read all rows of a single row group as a single `pyarrow.RecordBatch`.
-
-        Note that when `table_batch_size` is set, the return type will be `pyarrow.Table` instead.
+        Read all rows of a single row group as a `pyarrow.Table`, like
+        `pyarrow.parquet.ParquetFile.read_row_group`.
 
         Args:
             row_group_id: Index of the row group to load.
@@ -732,13 +636,9 @@ class ParquetFile:
             schema: An optional schema to which to coerce RecordBatch data, if possible. In the
                 case that the explicit schema differs in unresolvable ways from the contents of
                 the actual file's data, this will result in a SchemaCoercionError.
-            table_batch_size: If this value is set to some `int`, it will lead to the return
-                value of this function being a `pyarrow.Table` instead of `pyarrow.RecordBatch`.
-                This can help in circumstances where a file has very large row groups that are not
-                expressible as a single `RecordBatch` anymore because of index overflows of internal
-                column `Array`. `pyarrow.Table` solves this by representing the row group columns as
-                `ChunkedArray`, which are split up representations of each column, such that
-                index overflows don't happen anymore.
+            table_batch_size: Maximum number of rows per chunk of the returned table's columns.
+                Defaults to None, which reads the row group in as few chunks as possible (usually
+                one).
             row_selection: An optional RowSelection to specify which rows to read. This allows
                 efficient skipping of rows during reading (applied before fetching column data).
                 Note that the `row_selection` will be applied relative to the start of
@@ -753,7 +653,7 @@ class ParquetFile:
         The source location of the ParquetFile.
         For local files this is the filesystem path; for remote files it is the object store key.
         """
-    def tail(self, /, n: int) -> RowSelection:
+    def tail(self, /, n: SupportsIndex) -> RowSelection:
         """
         Create a RowSelection that selects the last N rows.
 
@@ -770,9 +670,7 @@ class ParquetFileInfo:
     def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self, /) -> int: ...
     def __ne__(self, value: object, /) -> bool: ...
-    def __new__(
-        cls, /, path: str | PathLike[str], num_row_groups: int, num_rows_per_row_group: Sequence[int]
-    ) -> ParquetFileInfo: ...
+    def __new__(cls, /, path: str | PathLike[str], num_row_groups: SupportsIndex, num_rows_per_row_group: SupportsGetItem[int, SupportsIndex]) -> ParquetFileInfo: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -871,24 +769,7 @@ class ParquetFileWriter:
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(
-        cls,
-        /,
-        file: str | PathLike[str] | IO[Any],
-        schema: Schema | ArrowSchemaExportable,
-        *,
-        writer_version: WriterVersion = ...,
-        target_rows_per_row_group: int = ...,
-        column_compression: dict[str | Sequence[str], Compression | str] | None = None,
-        compression: Compression | str | None = ...,
-        statistics_enabled: EnabledStatistics | None = None,
-        statistics_truncate_length: int | None = ...,
-        column_index_truncate_length: int | None = ...,
-        data_page_size_limit: int | None = None,
-        dictionary_page_size_limit: int | None = None,
-        coerce_types: bool | None = None,
-        file_buffer_size: int | None = ...,
-    ) -> ParquetFileWriter: ...
+    def __new__(cls, /, file: str | PathLike[str] | SupportsRead[Any] | SupportsWrite[Any], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.
@@ -1051,7 +932,7 @@ class RowSelection:
     """
     def __repr__(self, /) -> str: ...
     @classmethod
-    def from_indices(cls, /, indices: Sequence[int]) -> RowSelection:
+    def from_indices(cls, /, indices: SupportsGetItem[int, SupportsIndex]) -> RowSelection:
         """
         Create a RowSelection from specific row indices.
 
@@ -1059,7 +940,7 @@ class RowSelection:
             indices: Sorted list of row indices to select (must be sorted and unique)
         """
     @classmethod
-    def from_selectors(cls, /, selectors: Sequence[RowSelector]) -> RowSelection:
+    def from_selectors(cls, /, selectors: SupportsGetItem[int, RowSelector]) -> RowSelection:
         """
         Create a RowSelection from a list of RowSelectors.
 
@@ -1082,7 +963,7 @@ class RowSelection:
             other: Other RowSelection to intersect with.
         """
     @classmethod
-    def range(cls, /, start: int, end: int, step: int | None = None) -> RowSelection:
+    def range(cls, /, start: SupportsIndex, end: SupportsIndex, step: SupportsIndex | None = None) -> RowSelection:
         """
         Create a RowSelection from a range.
 
@@ -1127,7 +1008,6 @@ class RowSelectionPolicy:
     Note that this is a user-provided preference, and the actual strategy used
     may differ based on safety considerations (e.g. page skipping).
     """
-
     MASK: Final[RowSelectionPolicy]
     """
     Use a boolean mask to materialise the selection
@@ -1172,7 +1052,7 @@ class RowSelector:
         Get the number of rows this selector applies to.
         """
     @classmethod
-    def select(cls, /, row_count: int) -> RowSelector:
+    def select(cls, /, row_count: SupportsIndex) -> RowSelector:
         """
         Create a RowSelector that selects the specified number of rows.
 
@@ -1180,7 +1060,7 @@ class RowSelector:
             row_count: Number of rows to select
         """
     @classmethod
-    def skip(cls, /, row_count: int) -> RowSelector:
+    def skip(cls, /, row_count: SupportsIndex) -> RowSelector:
         """
         Create a RowSelector that skips the specified number of rows.
 
@@ -1203,15 +1083,7 @@ class S3Config:
         access_key_id: Optional AWS access key.  Falls back to `AWS_ACCESS_KEY_ID`.
         secret_access_key: Optional AWS secret key.  Falls back to `AWS_SECRET_ACCESS_KEY`.
     """
-    def __new__(
-        cls,
-        /,
-        bucket: str,
-        region: str | None = None,
-        endpoint: str | None = None,
-        access_key_id: str | None = None,
-        secret_access_key: str | None = None,
-    ) -> S3Config: ...
+    def __new__(cls, /, bucket: str, region: str | None = None, endpoint: str | None = None, access_key_id: str | None = None, secret_access_key: str | None = None) -> S3Config: ...
 
 @final
 class Statistics:
@@ -1278,7 +1150,7 @@ class WriterVersion:
     @staticmethod
     def default() -> WriterVersion: ...
 
-def cast_array(array: Array[Any] | ArrowArrayExportable, field: Field[Any] | ArrowSchemaExportable) -> Array[Any]:
+def cast_array(array: Array[Scalar[DataType]] | ArrowArrayExportable, field: Field | ArrowSchemaExportable) -> Array[Scalar[DataType]]:
     """
     Cast a single Array to conform to the given target field.
 
@@ -1288,9 +1160,7 @@ def cast_array(array: Array[Any] | ArrowArrayExportable, field: Field[Any] | Arr
     This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
     """
 
-def cast_record_batch(
-    record_batch: RecordBatch | ArrowArrayExportable, schema: Schema | ArrowSchemaExportable
-) -> RecordBatch:
+def cast_record_batch(record_batch: RecordBatch | ArrowArrayExportable, schema: Schema | ArrowSchemaExportable) -> RecordBatch:
     """
     Cast a single RecordBatch to conform to the given target schema.
 
@@ -1301,24 +1171,7 @@ def cast_record_batch(
     This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
     """
 
-def repartition_dataset(
-    dataset: ParquetDataset,
-    output_dir: str | PathLike[str],
-    *,
-    target_rows_per_row_group: int,
-    target_rows_per_file: int,
-    writer_version: WriterVersion = ...,
-    preserve_compression: bool = True,
-    column_compression: dict[str | Sequence[str], Compression | str] | None = None,
-    compression: Compression | str | None = None,
-    statistics_enabled: EnabledStatistics | None = None,
-    statistics_truncate_length: int | None = ...,
-    column_index_truncate_length: int | None = ...,
-    coerce_types: bool | None = None,
-    schema: Schema | ArrowSchemaExportable | None = None,
-    batch_size: int | None = None,
-    logging_frequency: int | None = 10,
-) -> None:
+def repartition_dataset(dataset: ParquetDataset, output_dir: str | PathLike[str], *, target_rows_per_row_group: SupportsIndex, target_rows_per_file: SupportsIndex, writer_version: WriterVersion = ..., preserve_compression: bool = True, column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = None, statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., coerce_types: bool | None = None, schema: Schema | ArrowSchemaExportable | None = None, batch_size: SupportsIndex | None = None, logging_frequency: SupportsIndex | None = 10) -> None:
     """
     Repartition a given `ParquetDataset` into a new `output_dir`.
 

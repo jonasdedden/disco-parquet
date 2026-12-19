@@ -403,12 +403,10 @@ def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
 
 @requires_strace
 @pytest.mark.file_buffering
-# NOTE: these counts track the *patched* arrow-rs this branch pins (see `[patch.crates-io]` in the
-# workspace Cargo.toml), not released 59.1.0. arrow-rs #10353 splices buffered pages with
-# `write_all` instead of `io::copy`, and `io::copy`'s internal 8 KiB buffer is what used to make
-# the syscall count scale with `file_buffer_size` — on 59.1.0 this swept 1026 → 513 → 9 → 1.
-# It now takes 3 writes at any buffer size below the whole file, and 1 once a single buffer holds
-# it. Nothing to do with stub generation; revisit when arrow-rs 60 is released.
+# Since arrow-rs 60 (apache/arrow-rs#10353) buffered pages are spliced with `write_all` instead of
+# `io::copy`, whose internal 8 KiB buffer is what used to make the syscall count scale with
+# `file_buffer_size` (on 59.1.0 this swept 1026 → 513 → 9 → 1). It now takes 3 writes at any buffer
+# size below the whole file, and 1 once a single buffer holds it.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
     [

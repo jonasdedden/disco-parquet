@@ -1,8 +1,5 @@
 /target
 
-# Upstream checkouts used by the fully-automated-stub prototype. Populated by `just forks`.
-/.forks
-
 # Working notes and writeups. Deliberately not tracked: they are scratch analysis, not project
 # documentation, and reviewing them is not reviewing the code.
 /docs

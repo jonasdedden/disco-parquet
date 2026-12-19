@@ -552,17 +552,13 @@ def test_read_row_group_as_table(parquet_data_request: ParquetDataRequest) -> No
     path, data, params = parquet_data_request
     file = ParquetFile(source=path)
 
-    # `read_row_group` is typed `RecordBatch | Table`, not overloaded on `table_batch_size`:
-    # PyO3 introspection cannot express `@overload`. The `isinstance` assertion below is what
-    # narrows it, so the annotation has to come off the assignment.
-    record_batch = file.read_row_group(0, table_batch_size=None)
-    assert isinstance(record_batch, pyarrow.RecordBatch)
-    assert record_batch.num_rows == params.num_rows
-    assert record_batch.to_pylist() == data
+    table = file.read_row_group(0)
+    assert table.num_rows == params.num_rows
+    assert table.to_pylist() == data
+    assert len(table.to_batches()) == 1
 
     table_batch_size = 20
     table = file.read_row_group(0, table_batch_size=table_batch_size)
-    assert isinstance(table, pyarrow.Table)
     assert table.num_rows == params.num_rows
     assert table.to_pylist() == data
     batches = table.to_batches()
@@ -596,8 +592,8 @@ def test_parquet_file_from_s3_read_row_group(
 ) -> None:
     key, expected_data = s3_single_file
     pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
-    batch = pf.read_row_group(0)
-    assert batch.to_pylist() == expected_data
+    table = pf.read_row_group(0)
+    assert table.to_pylist() == expected_data
 
 
 def test_parquet_file_from_s3_gather_file_info(

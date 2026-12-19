@@ -1,15 +1,18 @@
-//! A local stand-in for [`arrow::pyarrow::PyArrowType`] that widens its Python input hints.
+//! A local stand-in for [`arrow::pyarrow::PyArrowType`] that states its Python types precisely.
 //!
-//! With arrow-rs [#10492](https://github.com/apache/arrow-rs/pull/10492), `PyArrowType` already
-//! carries `INPUT_TYPE`/`OUTPUT_TYPE`, so the bulk of what this module used to do — naming the
-//! pyarrow class for every arrow-rs type — is gone. What arrow-rs deliberately does *not* do is
-//! name the PyCapsule protocols: those are duck-typed and neither pyarrow nor typeshed defines a
-//! `Protocol` for them, so upstream declines to point at one.
+//! arrow-rs puts `INPUT_TYPE`/`OUTPUT_TYPE` on its pyarrow conversions, and this forwards them, with
+//! two corrections:
 //!
-//! This crate does define them, in `python/disco/parquet/protocols.py`, and they are the honest
-//! description of what these conversions accept. So the only thing left here is to widen the
-//! *input* side to `pyarrow.Schema | ArrowSchemaExportable` and friends. The output side is
-//! forwarded from arrow-rs unchanged.
+//! - **Input also accepts the PyCapsule protocols.** `from_pyarrow_bound` prefers
+//!   `__arrow_c_schema__` / `__arrow_c_array__` / `__arrow_c_stream__` over the pyarrow-specific
+//!   path, so any object exporting them works. arrow-rs names only the pyarrow class, because
+//!   neither pyarrow nor typeshed defines a `Protocol` for the capsule interface to point at. This
+//!   crate does, in `python/disco/parquet/protocols.py`.
+//! - **`pyarrow.Array` is parametrized.** arrow-rs names it bare, but in `pyarrow-stubs` it is
+//!   `Generic` over a type variable without a default, so a bare `Array` fails `mypy --strict`
+//!   (`disallow_any_generics`). This writes `Array[Scalar[DataType]]`, the widest type that is
+//!   still checked, and exactly what a bare `Array` would mean if `pyarrow-stubs` gave the type
+//!   variable a default the way it already does for `Field`. Once it does, this override goes.
 
 use arrow::array::{ArrayData, RecordBatch};
 use arrow::datatypes::{Field, Schema};
@@ -18,35 +21,70 @@ use arrow::pyarrow::{FromPyArrow, IntoPyArrow, Table};
 use pyo3::inspect::PyStaticExpr;
 use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyResult, Python};
 #[cfg(feature = "experimental-inspect")]
-use pyo3::{type_hint_identifier, type_hint_union};
+use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 
-/// The PyCapsule protocol an arrow-rs type is also accepted from, on top of its pyarrow class.
-pub trait ArrowPyProtocol {
-    /// Name of the `Protocol` in `disco.parquet.protocols` that describes the capsule interface
-    /// `arrow-pyarrow` prefers over the pyarrow-specific import path.
+/// The Python types an arrow-rs type converts from and to.
+pub trait ArrowPyType: FromPyArrow + IntoPyArrow {
+    /// The pyarrow type accepted on input. Defaults to what arrow-rs says.
+    #[cfg(feature = "experimental-inspect")]
+    const PYARROW_INPUT: PyStaticExpr = <Self as FromPyArrow>::INPUT_TYPE;
+    /// The pyarrow type produced on output. Defaults to what arrow-rs says.
+    #[cfg(feature = "experimental-inspect")]
+    const PYARROW_OUTPUT: PyStaticExpr = <Self as IntoPyArrow>::OUTPUT_TYPE;
+    /// The `Protocol` in `disco.parquet.protocols` describing the PyCapsule interface that is
+    /// accepted on input as well.
     #[cfg(feature = "experimental-inspect")]
     const PROTOCOL: PyStaticExpr;
 }
 
-/// Implements [`ArrowPyProtocol`] for an arrow-rs type.
-macro_rules! arrow_py_protocol {
-    ($rust:ty, $protocol:literal) => {
-        impl ArrowPyProtocol for $rust {
-            #[cfg(feature = "experimental-inspect")]
-            const PROTOCOL: PyStaticExpr =
-                type_hint_identifier!("disco.parquet.protocols", $protocol);
-        }
+#[cfg(feature = "experimental-inspect")]
+macro_rules! protocol {
+    ($name:literal) => {
+        type_hint_identifier!("disco.parquet.protocols", $name)
     };
 }
 
-arrow_py_protocol!(Schema, "ArrowSchemaExportable");
-arrow_py_protocol!(Field, "ArrowSchemaExportable");
-arrow_py_protocol!(RecordBatch, "ArrowArrayExportable");
-arrow_py_protocol!(ArrayData, "ArrowArrayExportable");
-arrow_py_protocol!(Table, "ArrowStreamExportable");
+impl ArrowPyType for Schema {
+    #[cfg(feature = "experimental-inspect")]
+    const PROTOCOL: PyStaticExpr = protocol!("ArrowSchemaExportable");
+}
+
+impl ArrowPyType for Field {
+    #[cfg(feature = "experimental-inspect")]
+    const PROTOCOL: PyStaticExpr = protocol!("ArrowSchemaExportable");
+}
+
+impl ArrowPyType for RecordBatch {
+    #[cfg(feature = "experimental-inspect")]
+    const PROTOCOL: PyStaticExpr = protocol!("ArrowArrayExportable");
+}
+
+impl ArrowPyType for Table {
+    #[cfg(feature = "experimental-inspect")]
+    const PROTOCOL: PyStaticExpr = protocol!("ArrowStreamExportable");
+}
+
+/// `pyarrow.Array[pyarrow.Scalar[pyarrow.DataType]]`, see the module documentation.
+#[cfg(feature = "experimental-inspect")]
+const PYARROW_ARRAY: PyStaticExpr = type_hint_subscript!(
+    type_hint_identifier!("pyarrow", "Array"),
+    type_hint_subscript!(
+        type_hint_identifier!("pyarrow", "Scalar"),
+        type_hint_identifier!("pyarrow", "DataType")
+    )
+);
+
+impl ArrowPyType for ArrayData {
+    #[cfg(feature = "experimental-inspect")]
+    const PYARROW_INPUT: PyStaticExpr = PYARROW_ARRAY;
+    #[cfg(feature = "experimental-inspect")]
+    const PYARROW_OUTPUT: PyStaticExpr = PYARROW_ARRAY;
+    #[cfg(feature = "experimental-inspect")]
+    const PROTOCOL: PyStaticExpr = protocol!("ArrowArrayExportable");
+}
 
 /// Newtype around an arrow-rs value that converts to and from Python exactly as
-/// [`arrow::pyarrow::PyArrowType`] does, but advertises the capsule protocols on input.
+/// [`arrow::pyarrow::PyArrowType`] does, but with the Python types from [`ArrowPyType`].
 #[derive(Debug)]
 pub struct PyArrow<T>(pub T);
 
@@ -56,13 +94,13 @@ impl<T> From<T> for PyArrow<T> {
     }
 }
 
-impl<'a, 'py, T: FromPyArrow + ArrowPyProtocol> FromPyObject<'a, 'py> for PyArrow<T> {
+impl<'a, 'py, T: ArrowPyType> FromPyObject<'a, 'py> for PyArrow<T> {
     type Error = PyErr;
 
     #[cfg(feature = "experimental-inspect")]
     const INPUT_TYPE: PyStaticExpr = type_hint_union!(
-        <T as FromPyArrow>::INPUT_TYPE,
-        <T as ArrowPyProtocol>::PROTOCOL
+        <T as ArrowPyType>::PYARROW_INPUT,
+        <T as ArrowPyType>::PROTOCOL
     );
 
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
@@ -70,13 +108,13 @@ impl<'a, 'py, T: FromPyArrow + ArrowPyProtocol> FromPyObject<'a, 'py> for PyArro
     }
 }
 
-impl<'py, T: IntoPyArrow> IntoPyObject<'py> for PyArrow<T> {
+impl<'py, T: ArrowPyType> IntoPyObject<'py> for PyArrow<T> {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
     #[cfg(feature = "experimental-inspect")]
-    const OUTPUT_TYPE: PyStaticExpr = <T as IntoPyArrow>::OUTPUT_TYPE;
+    const OUTPUT_TYPE: PyStaticExpr = <T as ArrowPyType>::PYARROW_OUTPUT;
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         self.0.into_pyarrow(py)

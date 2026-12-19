@@ -38,6 +38,13 @@ mod _lib {
     use crate::parquet::parquet_file::PyParquetFile;
     #[pymodule_export]
     use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
+    // Exported from `_lib` only, not re-exported from `disco.parquet`: nobody constructs these, but
+    // they are what `read_row_batches` returns, and a `#[pyclass]` that no module exports is
+    // introspected as `Any` because the stub has no name to point at.
+    #[pymodule_export]
+    use crate::parquet::record_data_reader::{
+        PyDatasetRecordBatchIterator, PyFileRecordBatchIterator,
+    };
     #[pymodule_export]
     use crate::parquet::repartition::repartition_dataset;
     #[pymodule_export]
@@ -81,16 +88,10 @@ mod _lib {
     const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();
 
     // `pyo3_log` has to be wired up while the module is initialising, which needs a
-    // `#[pymodule_init]`.
-    //
-    // Declared without the module argument on purpose. An initialiser that receives
-    // `&Bound<'_, PyModule>` can add attributes the macro cannot see, so PyO3 marks the module
-    // incomplete and the generated stub grows a `def __getattr__(name: str) -> Incomplete: ...`
-    // catch-all — which makes every misspelled attribute type-check — and, since PyO3 #6242, no
-    // `__all__` either. One that takes nothing provably cannot, so the stub stays complete.
-    // `pyo3_log::init()` wants neither the module nor a `Python` token, so this costs nothing.
-    // The macro expands the call as `init()?`, so the return type has to be a `Result` even though
-    // nothing in here can fail.
+    // `#[pymodule_init]`. Declared without the module argument on purpose: PyO3 then knows it
+    // cannot add members, so the generated stub stays complete (no `__getattr__` catch-all) and
+    // keeps its `__all__`. The macro expands the call as `init()?`, so the return type has to be a
+    // `Result` even though nothing in here can fail.
     #[allow(clippy::unnecessary_wraps)]
     #[pymodule_init]
     fn init() -> PyResult<()> {

@@ -93,7 +93,7 @@ pub struct RowGroupMetadata {
     pub num_rows: i64,
     pub total_byte_size: i64,
     pub file_offset: Option<i64>,
-    pub ordinal: Option<i16>,
+    pub ordinal: Option<i32>,
 }
 
 #[derive(Default)]

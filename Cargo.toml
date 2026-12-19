@@ -4,36 +4,32 @@ members = [
     "disco-parquet-pyo3",
     "disco-parquet-compute",
 ]
-# `.forks/` holds whole upstream workspaces (see `[patch.crates-io]` at the bottom). Without this,
-# Cargo pulls the patched path packages into *this* workspace and they try to inherit
-# `workspace.package` keys from here instead of from their own root.
-exclude = [".forks"]
 resolver = "3"
 
 [workspace.dependencies]
 # Upstream release version
-arrow = { version = "59.1.0", features = [] }
-parquet = { version = "59.1.0", features = ["async", "object_store"] }
-# Upstream git version
-# arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = [] }
-# parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "fb775011f9e98f7eb84c8df006f8bd9e040ec505", features = ["async", "object_store"] }
+# arrow = { version = "60.2.0", features = [] }
+# parquet = { version = "60.2.0", features = ["async", "object_store"] }
+# Upstream git version: arrow-rs `main` + apache/arrow-rs#11692 (pyo3 0.29 -> 0.30). No arrow-rs
+# release depends on pyo3 0.30 yet, and Cargo links exactly one pyo3. Go back to a crates.io version
+# as soon as one with pyo3 0.30 is out (expected to be arrow 61, since the bump is semver-major).
+arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", features = [] }
+parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", features = ["async", "object_store"] }
 fs-err = { version = "3.3.1", features = ["tokio"] }
 log = { version = "0.4.33" }
 either = { version = "1.17.0" }
-# Held at 0.13 by `parquet`, which requires object_store ^0.13.2 even at 59.1.0. Taking 0.14 here
-# would resolve two copies of the crate, and the `Arc<dyn ObjectStore>` we hand to
-# `ParquetObjectReader` would then be a different trait than the one it expects.
-object_store = { version = "0.13.2", features = ["aws"] }
+# Must match the version `parquet` depends on. A different one resolves two copies of the crate, and
+# the `Arc<dyn ObjectStore>` we hand to `ParquetObjectReader` is then a different trait than the one
+# it expects.
+object_store = { version = "0.14.1", features = ["aws"] }
 
 [workspace.package]
 version = "0.1.0"  # dummy version, will be dynamically set through dynamic versioning
 authors = ["Johanna Görgen <johanna.goergen@gmail.com>", "Jonas Dedden <university@jonas-dedden.de>"]
-description = "Rust tooling to interact with parquet files."
 edition = "2024"
-# Determined empirically: 1.87 fails on the let-chains this crate uses (for example in
-# `record_data_reader.rs`), and 1.88 is the release that stabilised them for edition 2024. The
-# dependency floor is lower at 1.86, so this is our own code's requirement, not an inherited one.
-rust-version = "1.88"
+# The floor of the dependency graph: object_store 0.14.3 and parking_lot 0.13 require 1.95. Every
+# member inherits it, so that Cargo's MSRV-aware resolver (resolver 3) never locks anything newer.
+rust-version = "1.95"
 
 [workspace.lints.rust]
 warnings = "deny"
@@ -49,7 +45,7 @@ copy_iterator = "deny"
 expl_impl_clone_on_copy = "deny"
 implicit_clone = "deny"
 redundant_clone = "deny"
-# redundant_iter_cloned = "deny"  # Will be added in 1.90
+redundant_iter_cloned = "deny"
 trivially_copy_pass_by_ref = "deny"
 waker_clone_wake = "deny"
 # Use atomics instead of mutexes where possible
@@ -66,51 +62,9 @@ redundant_pattern_matching = "deny"
 redundant_closure_for_method_calls = "deny"
 # Generic style checks
 explicit_into_iter_loop = "deny"
-from_iter_instead_of_collect = "deny"
 ignored_unit_patterns = "deny"
 match_bool = "deny"
 ref_option = "deny"
 single_match_else = "deny"
 str_to_string = "deny"
 use_self = "deny"
-
-# --- Fully-automated-stub prototype: unreleased upstream patches -------------------------------
-#
-# Everything below exists to answer one question: what is still wrong with `experimental-inspect`
-# once every patch that is currently in flight has landed? The checkouts live in `.forks/`
-# (gitignored, see `just forks`) so this branch never vendors another project's history.
-#
-# All three forks sit on the same version numbers as the releases they replace (pyo3 0.29.0,
-# arrow-rs 59.1.0), so `[patch.crates-io]` is enough — no version pins in the dependency tables
-# have to move, and `pyo3-file`/`pyo3-log` pick the patched pyo3 up transitively.
-[patch.crates-io]
-# PyO3 `main` + PR #6237 (parametrized hints for bare containers), #6239 (positional-only slot
-# dunders), #6242 (`__all__` in generated stubs), #6254 (introspect `#[pyfunction]` under its
-# Python name). #6255 (invalid JSON for cfg-ed-out members) is already merged upstream.
-pyo3 = { path = ".forks/pyo3" }
-pyo3-macros = { path = ".forks/pyo3/pyo3-macros" }
-pyo3-macros-backend = { path = ".forks/pyo3/pyo3-macros-backend" }
-pyo3-build-config = { path = ".forks/pyo3/pyo3-build-config" }
-pyo3-ffi = { path = ".forks/pyo3/pyo3-ffi" }
-# arrow-rs `main` + PR #10492 (`INPUT_TYPE`/`OUTPUT_TYPE` for the pyarrow conversions). Every
-# arrow/parquet crate in the graph has to come from the same checkout, otherwise two copies of
-# e.g. `arrow-schema` resolve and the `Schema` we hand to `parquet` is a different type.
-arrow = { path = ".forks/arrow-rs/arrow" }
-arrow-arith = { path = ".forks/arrow-rs/arrow-arith" }
-arrow-array = { path = ".forks/arrow-rs/arrow-array" }
-arrow-buffer = { path = ".forks/arrow-rs/arrow-buffer" }
-arrow-cast = { path = ".forks/arrow-rs/arrow-cast" }
-arrow-csv = { path = ".forks/arrow-rs/arrow-csv" }
-arrow-data = { path = ".forks/arrow-rs/arrow-data" }
-arrow-ipc = { path = ".forks/arrow-rs/arrow-ipc" }
-arrow-json = { path = ".forks/arrow-rs/arrow-json" }
-arrow-ord = { path = ".forks/arrow-rs/arrow-ord" }
-arrow-pyarrow = { path = ".forks/arrow-rs/arrow-pyarrow" }
-arrow-row = { path = ".forks/arrow-rs/arrow-row" }
-arrow-schema = { path = ".forks/arrow-rs/arrow-schema" }
-arrow-select = { path = ".forks/arrow-rs/arrow-select" }
-arrow-string = { path = ".forks/arrow-rs/arrow-string" }
-parquet = { path = ".forks/arrow-rs/parquet" }
-# `PyFileLikeObject` has no `INPUT_TYPE`, so the file-like arm of `ParquetFileWriter`'s `file`
-# argument is `Incomplete`. No PR upstream yet; see `patches/pyo3-file/`.
-pyo3-file = { path = ".forks/pyo3-file" }

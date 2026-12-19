@@ -5,13 +5,13 @@ use crate::parquet::row_selection::PyRowSelection;
 use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
-use crate::utils::python::{PyPageIndexPolicy, PyRowGroupReadResult, PyRowSelectionPolicy};
+use crate::utils::python::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
-use disco_parquet_core::parquet::record_data_reader::{ReadOptions, RowGroupReadResult};
+use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use disco_parquet_core::storage::RemoteFile;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ use std::sync::Arc;
 ///     ```python
 ///     file = ParquetFile("input.parquet")
 ///
-///     row_group_batch: pyarrow.RecordBatch = file.read_row_group(0)
+///     row_group: pyarrow.Table = file.read_row_group(0)
 ///
 ///     record_batch: pyarrow.RecordBatch
 ///     for record_batch in file.read_row_batches():
@@ -202,9 +202,8 @@ impl PyParquetFile {
         self.0.tail(n).into_py().map(PyRowSelection)
     }
 
-    /// Read all rows of a single row group as a single `pyarrow.RecordBatch`.
-    ///
-    /// Note that when `table_batch_size` is set, the return type will be `pyarrow.Table` instead.
+    /// Read all rows of a single row group as a `pyarrow.Table`, like
+    /// `pyarrow.parquet.ParquetFile.read_row_group`.
     ///
     /// Args:
     ///     row_group_id: Index of the row group to load.
@@ -213,13 +212,9 @@ impl PyParquetFile {
     ///     schema: An optional schema to which to coerce RecordBatch data, if possible. In the
     ///         case that the explicit schema differs in unresolvable ways from the contents of
     ///         the actual file's data, this will result in a SchemaCoercionError.
-    ///     table_batch_size: If this value is set to some `int`, it will lead to the return
-    ///         value of this function being a `pyarrow.Table` instead of `pyarrow.RecordBatch`.
-    ///         This can help in circumstances where a file has very large row groups that are not
-    ///         expressible as a single `RecordBatch` anymore because of index overflows of internal
-    ///         column `Array`. `pyarrow.Table` solves this by representing the row group columns as
-    ///         `ChunkedArray`, which are split up representations of each column, such that
-    ///         index overflows don't happen anymore.
+    ///     table_batch_size: Maximum number of rows per chunk of the returned table's columns.
+    ///         Defaults to None, which reads the row group in as few chunks as possible (usually
+    ///         one).
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
     ///         Note that the `row_selection` will be applied relative to the start of
@@ -238,9 +233,9 @@ impl PyParquetFile {
         table_batch_size: Option<usize>,
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
-    ) -> PyResult<PyRowGroupReadResult> {
+    ) -> PyResult<PyArrow<Table>> {
         py.detach(|| {
-            let result = self
+            let batches = self
                 .0
                 .read_row_group(
                     row_group_id,
@@ -254,19 +249,13 @@ impl PyParquetFile {
                     },
                 )
                 .into_py()?;
-            Ok(match result {
-                RowGroupReadResult::Single(batch) => PyRowGroupReadResult::Single(PyArrow(batch)),
-                RowGroupReadResult::Chunks(chunks) => {
-                    // We can access `chunks[0]` since it was checked before
-                    // that it's a non-empty `Vec<RecordBatch>`.
-                    let schema = chunks[0].schema();
-                    PyRowGroupReadResult::Chunks(PyArrow(
-                        Table::try_new(chunks, schema)
-                            .map_err(DiscoParquetError::from)
-                            .into_py()?,
-                    ))
-                }
-            })
+            // `read_row_group` never returns an empty `Vec`, so `batches[0]` exists.
+            let schema = batches[0].schema();
+            Ok(PyArrow(
+                Table::try_new(batches, schema)
+                    .map_err(DiscoParquetError::from)
+                    .into_py()?,
+            ))
         })
     }
 

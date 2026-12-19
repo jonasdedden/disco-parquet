@@ -1,6 +1,5 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
-use crate::parquet::record_data_reader::RowGroupReadResult;
 use crate::parquet::{
     metadata_reader::ParquetFileInfo,
     record_data_reader::{FileRecordBatchIterator, ReadOptions},
@@ -8,6 +7,7 @@ use crate::parquet::{
 use crate::storage::RemoteFile;
 use crate::utils::metadata::get_metadata_for_path_async;
 use crate::utils::runtime::block_on;
+use arrow::array::RecordBatch;
 use fs_err;
 use object_store::ObjectStore;
 use parquet::arrow::arrow_reader::{
@@ -158,10 +158,10 @@ impl ParquetFile {
     pub fn read_row_group(
         &self,
         row_group_id: usize,
-        table_internal_batch_size: Option<usize>,
+        batch_size: Option<usize>,
         options: ReadOptions,
-    ) -> Result<RowGroupReadResult, DiscoParquetError> {
-        self.read_single_row_group(row_group_id, table_internal_batch_size, options)
+    ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
+        self.read_single_row_group(row_group_id, batch_size, options)
     }
 
     pub fn metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {

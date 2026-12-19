@@ -4,6 +4,7 @@ description = "Compute & statistics tooling for parquet files."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 disco-parquet-core = { path = "../disco-parquet-core" }
