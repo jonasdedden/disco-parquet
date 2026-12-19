@@ -6,4 +6,3 @@ pub mod record_data_reader;
 pub mod repartition;
 pub mod row_selection;
 pub mod schemas;
-pub mod statistics;

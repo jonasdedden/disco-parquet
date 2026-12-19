@@ -52,8 +52,6 @@ mod _lib {
     #[pymodule_export]
     use crate::parquet::schemas::{cast_array, cast_record_batch};
     #[pymodule_export]
-    use crate::parquet::statistics::PyStatistics;
-    #[pymodule_export]
     use crate::storage::PyS3Config;
     #[pymodule_export]
     use crate::utils::python::{

@@ -22,7 +22,7 @@ from pyarrow import Array, DataType, Field, RecordBatch, Scalar, Schema, Table
 from typing import Any, Final, SupportsIndex, final
 from typing_extensions import disjoint_base
 
-__all__ = ["DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH", "DEFAULT_COMPRESSION", "DEFAULT_FILE_BUFFER_SIZE", "DEFAULT_NUM_ROWS_PER_FILE", "DEFAULT_NUM_ROWS_PER_ROW_GROUP", "DEFAULT_STATISTICS_TRUNCATE_LENGTH", "DEFAULT_WRITER_VERSION", "ColumnPath", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileInfo", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "Statistics", "WriterVersion", "cast_array", "cast_record_batch", "repartition_dataset"]
+__all__ = ["DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH", "DEFAULT_COMPRESSION", "DEFAULT_FILE_BUFFER_SIZE", "DEFAULT_NUM_ROWS_PER_FILE", "DEFAULT_NUM_ROWS_PER_ROW_GROUP", "DEFAULT_STATISTICS_TRUNCATE_LENGTH", "DEFAULT_WRITER_VERSION", "ColumnPath", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileInfo", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "WriterVersion", "cast_array", "cast_record_batch", "repartition_dataset"]
 
 DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: Final[int]
 """
@@ -229,35 +229,6 @@ class ParquetDataset:
             num_footers: If `int`, read at most `num_footers` file footers. If `None`, it will
                 read all file footers in the dataset and the result of this will no longer be an
                 approximation.
-        """
-    def column_statistics(self, /, column_names: SupportsGetItem[int, str], num_rows: SupportsIndex | None = 5120, count_lines: bool = True, count_bytes: bool = True, count_chars: bool = True, extrapolate: bool = True, num_footers: SupportsIndex = 10) -> dict[str, Statistics]:
-        """
-        Calculate statistics (line, byte and/or UTF8 character count) of given columns.
-
-        The columns have to be of `ListArray[Utf8Array]` or `ListArray[BinaryArray]` type
-        (or `LargeListArray`, `LargeUtf8Array` / `LargeBinaryArray` respectively) for most features
-        to work. This call per default will calculate the inquired statistics on the given amount
-        of rows (`num_rows`) and then extrapolate that result to an approximate number of rows that
-        the entire dataset has (which is determined by querying `num_footers` file footers).
-
-        Args:
-            column_names: A list of column names to load and calculate statistics for.
-            num_rows: If `int`, read at least `num_rows` rows to extrapolate statistics. If
-                `None`, it will read all rows in the dataset. Defaults to 5120.
-            count_lines: Whether to count number of lines (elements in the lists). Works on all
-                `ListArray` or `LargeListArray` types.
-            count_bytes: Whether to count number of bytes across the lines in the dataset. Works on
-                `ListArray[Utf8Array]` or `ListArray[BinaryArray]` (or `LargeListArray`,
-                `LargeUtf8Array` / `LargeBinaryArray` respectively).
-            count_chars: Whether to count number of Unicode characters across the lines in the
-                dataset. Works on `ListArray[Utf8Array]` (or `LargeListArray`, `LargeUtf8Array`
-                respectively).
-            extrapolate: Whether to extrapolate the statistics to the entire dataset by comparing
-                how many rows have been read in this function with how many rows there probably in
-                the entire dataset (determined with `.approx_num_rows`). Defaults to True.
-            num_footers: Only used when `extrapolate==True`: If `int`, read at most `num_footers`
-                file footers. If `None`, it will read all file footers in the dataset and the result
-                of this will no longer be an approximation.
         """
     @property
     def exclude_files(self, /) -> list[Path] | None:
@@ -514,32 +485,6 @@ class ParquetFile:
     def clear_metadata_cache(self, /) -> None:
         """
         Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
-        """
-    def column_statistics(self, /, column_names: SupportsGetItem[int, str], num_rows: SupportsIndex | None = 5120, count_lines: bool = True, count_bytes: bool = True, count_chars: bool = True, extrapolate: bool = True) -> dict[str, Statistics]:
-        """
-        Calculate statistics (line, byte and/or UTF8 character count) of given columns.
-
-        The columns have to be of `ListArray[Utf8Array]` or `ListArray[BinaryArray]` type
-        (or `LargeListArray`, `LargeUtf8Array` / `LargeBinaryArray` respectively) for most features
-        to work. This call per default will calculate the inquired statistics on the given amount
-        of rows (`num_rows`) and then extrapolate that measurement to the number of rows that
-        the entire file has (which is determined by the file footer).
-
-        Args:
-            column_names: A list of column names to load and calculate statistics for.
-            num_rows: If `int`, read at least `num_rows` rows to extrapolate statistics. If
-                None, it will read all rows in the dataset. Defaults to 5120.
-            count_lines: Whether to count number of lines (elements in the lists). Works on all
-                `ListArray` or `LargeListArray` types.
-            count_bytes: Whether to count number of bytes across the lines in the dataset. Works on
-                `ListArray[Utf8Array]` or `ListArray[BinaryArray]` (or `LargeListArray`,
-                `LargeUtf8Array` / `LargeBinaryArray` respectively).
-            count_chars: Whether to count number of Unicode characters across the lines in the
-                dataset. Works on `ListArray[Utf8Array]` (or `LargeListArray`, `LargeUtf8Array`
-                respectively).
-            extrapolate: Whether to extrapolate the statistics to the entire file by comparing
-                how many rows have been read in this function with how many rows there are in
-                the file. Defaults to True.
         """
     def file_info(self, /) -> ParquetFileInfo:
         """
@@ -1084,56 +1029,6 @@ class S3Config:
         secret_access_key: Optional AWS secret key.  Falls back to `AWS_SECRET_ACCESS_KEY`.
     """
     def __new__(cls, /, bucket: str, region: str | None = None, endpoint: str | None = None, access_key_id: str | None = None, secret_access_key: str | None = None) -> S3Config: ...
-
-@final
-class Statistics:
-    """
-    Statistics of how many lines, bytes and/or UTF-8 chars a certain column of a file or dataset is
-    estimated to have.
-
-    Examples:
-        A column consisting of
-        ```python
-        [
-            ["Hi!", None, "👮"],
-            [],
-            None,
-            ["foo", None, "bar"],
-            ["😁", "ä"],  # NFKD normalized 'ä' - U+0061 & U+0308
-        ]
-        ```
-        has
-        - `num_rows`: `5`
-        - `num_lines`: `3+0+0+3+2 = 8`
-        - `num_bytes`: `(3+0+4)+(0)+(0)+(3+0+3)+(4+3) = 20`
-        - `num_chars`: `(3+0+1)+(0)+(0)+(3+0+3)+(1+2) = 13`
-    """
-    def __eq__(self, value: object, /) -> bool: ...
-    def __hash__(self, /) -> int: ...
-    def __ne__(self, value: object, /) -> bool: ...
-    def __repr__(self, /) -> str: ...
-    def __str__(self, /) -> str: ...
-    @property
-    def num_bytes(self, /) -> int | None:
-        """
-        How many bytes there were across `num_rows` rows, summed.
-        """
-    @property
-    def num_chars(self, /) -> int | None:
-        """
-        How many UTF-8 characters there were across `num_rows` rows, summed. No Unicode
-        normalization is applied, but characters are counted as-is.
-        """
-    @property
-    def num_lines(self, /) -> int | None:
-        """
-        How many lines / list items there were across `num_rows` rows, summed.
-        """
-    @property
-    def num_rows(self, /) -> int:
-        """
-        How many rows this `Statistics` object correspond to.
-        """
 
 @final
 class WriterVersion:

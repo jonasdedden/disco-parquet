@@ -602,14 +602,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "disco-parquet-compute"
-version = "0.1.0"
-dependencies = [
- "arrow",
- "disco-parquet-core",
-]
-
-[[package]]
 name = "disco-parquet-core"
 version = "0.1.0"
 dependencies = [
@@ -634,7 +626,6 @@ name = "disco-parquet-pyo3"
 version = "0.1.0"
 dependencies = [
  "arrow",
- "disco-parquet-compute",
  "disco-parquet-core",
  "either",
  "fs-err",

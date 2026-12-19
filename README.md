@@ -21,13 +21,6 @@ It builds on the [Apache Arrow](https://arrow.apache.org/docs/index.html) framew
       this very configurable and un-opinionated from our side. The underlying implementation will always try to respect
       the given constraints, either by buffering the input if the `RecordBatch` is too small, or by splitting and
       distributing the `RecordBatch` over many row groups and/or files if the input is too large.
-- Basic statistic modules (`disco.parquet.Parquet[File/Dataset].column_statistics`) for retrieving line, byte or UTF-8
-  character counts.
-    - These work by applying Rust-based and efficient compute kernels on the Arrow arrays that columns are represented
-      by. This is done both with
-      upstream [arrow compute kernels](https://docs.rs/arrow/latest/arrow/compute/index.html),
-      if available and suitable for our needs, or custom tuned ones. The results of these compute kernels is then
-      extrapolated to the estimated total number of rows of the entire dataset.
 
 ## General vision
 

@@ -2,19 +2,17 @@ use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
 use crate::utils::python::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use disco_parquet_core::errors::DiscoParquetError;
-use disco_parquet_core::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE};
+use disco_parquet_core::parquet::constants::DEFAULT_FILE_BUFFER_SIZE;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use disco_parquet_core::storage::RemoteFile;
 use pyo3::{PyResult, Python, pyclass, pymethods};
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -266,74 +264,6 @@ impl PyParquetFile {
                 .metadata()
                 .into_py()
                 .map(|m| PyParquetMetadata(Arc::new(m)))
-        })
-    }
-
-    /// Calculate statistics (line, byte and/or UTF8 character count) of given columns.
-    ///
-    /// The columns have to be of `ListArray[Utf8Array]` or `ListArray[BinaryArray]` type
-    /// (or `LargeListArray`, `LargeUtf8Array` / `LargeBinaryArray` respectively) for most features
-    /// to work. This call per default will calculate the inquired statistics on the given amount
-    /// of rows (`num_rows`) and then extrapolate that measurement to the number of rows that
-    /// the entire file has (which is determined by the file footer).
-    ///
-    /// Args:
-    ///     column_names: A list of column names to load and calculate statistics for.
-    ///     num_rows: If `int`, read at least `num_rows` rows to extrapolate statistics. If
-    ///         None, it will read all rows in the dataset. Defaults to 5120.
-    ///     count_lines: Whether to count number of lines (elements in the lists). Works on all
-    ///         `ListArray` or `LargeListArray` types.
-    ///     count_bytes: Whether to count number of bytes across the lines in the dataset. Works on
-    ///         `ListArray[Utf8Array]` or `ListArray[BinaryArray]` (or `LargeListArray`,
-    ///         `LargeUtf8Array` / `LargeBinaryArray` respectively).
-    ///     count_chars: Whether to count number of Unicode characters across the lines in the
-    ///         dataset. Works on `ListArray[Utf8Array]` (or `LargeListArray`, `LargeUtf8Array`
-    ///         respectively).
-    ///     extrapolate: Whether to extrapolate the statistics to the entire file by comparing
-    ///         how many rows have been read in this function with how many rows there are in
-    ///         the file. Defaults to True.
-    #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (
-            column_names,
-            num_rows=5120,
-            count_lines=true,
-            count_bytes=true,
-            count_chars=true,
-            extrapolate=true,
-        ))]
-    fn column_statistics(
-        &self,
-        py: Python<'_>,
-        column_names: Vec<String>,
-        num_rows: Option<usize>,
-        count_lines: bool,
-        count_bytes: bool,
-        count_chars: bool,
-        extrapolate: bool,
-    ) -> PyResult<HashMap<String, PyStatistics>> {
-        py.detach(|| {
-            let request = StatisticsRequest {
-                column_names,
-                num_rows,
-                count_lines,
-                count_bytes,
-                count_chars,
-            };
-            let batches = self
-                .0
-                .init_row_batch_iterator(Arc::new(ReadOptions {
-                    batch_size: Some(DEFAULT_BATCH_SIZE),
-                    column_names: Some(request.column_names.clone()),
-                    // No row selection for statistics.
-                    ..Default::default()
-                }))
-                .into_py()?;
-            collect_column_statistics(
-                batches,
-                &request,
-                // A single file knows its exact row count from the footer.
-                extrapolate.then_some(|| Ok(self.0.metadata().into_py()?.num_rows)),
-            )
         })
     }
 
