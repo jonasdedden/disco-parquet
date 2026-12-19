@@ -1253,8 +1253,6 @@
       
         
       
-        
-      
     
     
     
@@ -1321,34 +1319,6 @@
     
   
     protocols
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/disco/parquet/utils/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    utils
   
 
     
@@ -2204,6 +2174,8 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>FileRecordBatchIterator</code> and <code>DatasetRecordBatchIterator</code>, which <code>read_row_batches</code> returns,
+  are exported from <code>disco.parquet</code>, so they can be used in annotations.</li>
 <li>A documentation site at <a href="https://jonasdedden.github.io/disco-parquet/">https://jonasdedden.github.io/disco-parquet/</a>, built with ProperDocs
   (the maintained continuation of MkDocs), Material and mkdocstrings. It holds the README, this
   changelog and an API reference rendered from the generated stub's
@@ -2265,6 +2237,12 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Breaking change</strong>: <code>disco.parquet</code> is one flat namespace, like <code>pyarrow.parquet</code>, and
+  <code>disco.parquet.utils</code> is gone. <code>concat</code> is now imported from <code>disco.parquet</code> directly; the
+  <code>div_ceil</code> helper is no longer public. The API reference groups the namespace into sections
+  (reading, row selection, writing, write options, metadata, ...) instead.</li>
+<li>Classes report <code>disco.parquet</code> as their module, so reprs, error messages and <code>help()</code> show
+  <code>disco.parquet.ParquetFile</code> rather than <code>builtins.ParquetFile</code>.</li>
 <li><strong>Breaking change</strong>: column statistics are removed, so that <code>disco.parquet</code> is only about reading
   and writing Parquet files and datasets. This removes <code>ParquetFile.column_statistics</code>,
   <code>ParquetDataset.column_statistics</code> and the <code>Statistics</code> class, along with the
