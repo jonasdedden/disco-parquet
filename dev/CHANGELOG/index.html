@@ -1,0 +1,2684 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Memory-frugal Parquet file and dataset readers and writers for Python, written in Rust">
+      
+      
+      
+        <link rel="canonical" href="https://jonasdedden.github.io/disco-parquet/dev/CHANGELOG/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../reference/disco/parquet/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Changelog - disco-parquet</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#changelog" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="disco-parquet" class="md-header__button md-logo" aria-label="disco-parquet" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            disco-parquet
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Changelog
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jonasdedden/disco-parquet" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jonasdedden/disco-parquet
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="disco-parquet" class="md-nav__button md-logo" aria-label="disco-parquet" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    disco-parquet
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jonasdedden/disco-parquet" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jonasdedden/disco-parquet
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [Unreleased]
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[Unreleased]">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#050-2026-05-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.5.0] - 2026-05-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.5.0] - 2026-05-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#044-2026-03-23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.4] - 2026-03-23
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.4] - 2026-03-23">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#043-2026-02-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.3] - 2026-02-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.3] - 2026-02-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#042-2026-02-09-potentially-broken-release-do-not-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#041-2026-02-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.1] - 2026-02-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.1] - 2026-02-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-2025-12-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.0] - 2025-12-12
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.0] - 2025-12-12">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#032-2025-09-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.2] - 2025-09-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.2] - 2025-09-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#031-2025-09-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.1] - 2025-09-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.1] - 2025-09-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#030-2025-09-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.0] - 2025-09-16
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.0] - 2025-09-16">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#023-2025-08-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.3] - 2025-08-06
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.3] - 2025-08-06">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#022-2025-07-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.2] - 2025-07-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.2] - 2025-07-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#021-2025-06-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.1] - 2025-06-03
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.1] - 2025-06-03">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2025-04-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.0] - 2025-04-28
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.0] - 2025-04-28">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0112-2025-04-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.12] - 2025-04-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.12] - 2025-04-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0111-2025-04-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.11] - 2025-04-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.11] - 2025-04-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0110-2025-03-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.10] - 2025-03-24
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.10] - 2025-03-24">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#019-2025-03-07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.9] - 2025-03-07
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.9] - 2025-03-07">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#018-2025-03-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.8] - 2025-03-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.8] - 2025-03-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#017-2025-02-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.7] - 2025-02-06
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.7] - 2025-02-06">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_1" id="__nav_3_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    disco
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    disco
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/disco/parquet/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    parquet
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_1_1" id="__nav_3_1_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_1_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    parquet
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/disco/parquet/protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/disco/parquet/utils/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [Unreleased]
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[Unreleased]">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#050-2026-05-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.5.0] - 2026-05-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.5.0] - 2026-05-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#044-2026-03-23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.4] - 2026-03-23
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.4] - 2026-03-23">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#043-2026-02-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.3] - 2026-02-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.3] - 2026-02-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#042-2026-02-09-potentially-broken-release-do-not-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#041-2026-02-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.1] - 2026-02-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.1] - 2026-02-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-2025-12-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.0] - 2025-12-12
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.0] - 2025-12-12">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#032-2025-09-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.2] - 2025-09-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.2] - 2025-09-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#031-2025-09-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.1] - 2025-09-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.1] - 2025-09-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#030-2025-09-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.3.0] - 2025-09-16
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.3.0] - 2025-09-16">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#023-2025-08-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.3] - 2025-08-06
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.3] - 2025-08-06">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#022-2025-07-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.2] - 2025-07-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.2] - 2025-07-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#021-2025-06-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.1] - 2025-06-03
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.1] - 2025-06-03">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2025-04-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.0] - 2025-04-28
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.0] - 2025-04-28">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0112-2025-04-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.12] - 2025-04-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.12] - 2025-04-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0111-2025-04-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.11] - 2025-04-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.11] - 2025-04-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0110-2025-03-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.10] - 2025-03-24
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.10] - 2025-03-24">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#019-2025-03-07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.9] - 2025-03-07
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.9] - 2025-03-07">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#018-2025-03-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.8] - 2025-03-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.8] - 2025-03-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#017-2025-02-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.7] - 2025-02-06
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.7] - 2025-02-06">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
+<p>All notable changes to this project will be documented in this file.</p>
+<p>The format is based on <a href="http://keepachangelog.com/">Keep a Changelog</a>
+and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>.</p>
+<h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A documentation site at <a href="https://jonasdedden.github.io/disco-parquet/">https://jonasdedden.github.io/disco-parquet/</a>, built with ProperDocs
+  (the maintained continuation of MkDocs), Material and mkdocstrings. It holds the README, this
+  changelog and an API reference rendered from the generated stub's
+  docstrings. <code>just docs</code> builds it, <code>just docs-serve</code> serves it locally, and CI builds it with
+  <code>--strict</code> so that broken links and docstrings that drift from their signatures fail the build.
+  <code>mike</code> publishes a <code>dev</code> version on every docs-relevant push to <code>main</code>, and one version per
+  release. It replaces the local-only <code>just pdoc</code> and its theme.</li>
+<li>README badges for CI status, documentation, supported Python versions, MSRV, <code>mypy --strict</code>,
+  Ruff and uv.</li>
+<li><code>data_page_size_limit</code> and <code>dictionary_page_size_limit</code> on both writers, defaulting to <code>None</code>
+  (the arrow-rs default of 1 MiB each). Raise one of them for columns whose individual values are
+  larger than 1 MiB: since parquet 59 each such value lands in its own data page, and both the
+  dictionary and <code>DELTA_BYTE_ARRAY</code> only deduplicate within a page, so large repeated or
+  long-shared-prefix values stop being compressed and the column degenerates to <code>PLAIN</code>. Sizing the
+  dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
+  restores the previous output size.</li>
+<li><code>file_buffer_size</code> on <code>ParquetFile</code>, which <code>ParquetDataset</code> already accepted.</li>
+</ul>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Reading a remote file's footer is retried on transient object store failures, as intended.
+  The retry only fired for object store errors, but those always arrived wrapped in a Parquet
+  error, so it never fired. For the same reason, a failing remote read now raises <code>OSError</code>
+  (<code>Object store error: ...</code>) instead of <code>ValueError</code> (<code>Parquet error: External(...)</code>).</li>
+<li>Dataset metadata is now deterministic. <code>schema</code>, <code>additional_schemas</code>, <code>version</code>, <code>created_by</code> and
+  <code>column_compression</code> were taken from whichever file footer a concurrent read happened to finish
+  first; they now always come from the dataset's alphanumerically first file. This was user-visible
+  through <code>repartition_dataset(preserve_compression=True)</code>, which could pick a different output
+  compression on different runs for a dataset whose files differ in compression.</li>
+<li><code>ParquetDatasetWriter.close()</code> no longer fails when the writer received no batches and the output
+  directory does not yet exist.</li>
+<li><code>ParquetDatasetWriter.is_closed()</code> returned <code>True</code> for a writer that had never been written to.</li>
+<li><code>Statistics.num_bytes</code> counted the whole underlying array rather than the rows in scope, so it was
+  wrong for sliced arrays and for null rows with a non-empty range. <code>num_lines</code> and <code>num_chars</code> were
+  already correct.</li>
+<li>Assigning to <code>ParquetDataset.metadata_sidecar_file</code> did not invalidate the cached file listing, so
+  the sidecar could remain wrongly included in or excluded from the dataset.</li>
+<li>Reading a sidecar under a dataset path containing glob metacharacters either panicked (<code>[</code>
+  unbalanced) or silently failed to find an existing sidecar (<code>[...]</code>, <code>*</code>).</li>
+<li><code>repartition_dataset(logging_frequency=0)</code> panicked with a division by zero; it now means
+  "disabled", the same as <code>None</code>.</li>
+<li><code>disco.parquet.utils.concat</code> raised <code>ZeroDivisionError</code> on an empty input, and its progress log
+  reported a row count one batch behind.</li>
+<li>Reading a local Parquet file no longer transfers the same bytes twice. Byte ranges are served by
+  positioned reads (<code>pread</code>) from a single descriptor instead of a duplicated descriptor wrapped in a
+  buffer, removing the read amplification a large <code>file_buffer_size</code> used to cause: on an 80 MiB
+  dataset with a 16 MiB buffer, 160 MiB was read and 960 MiB requested from the kernel; now 81 MiB
+  and 82 MiB. Non-read syscalls drop by 84% — no descriptor duplication, no <code>lseek</code>, and one <code>statx</code>
+  per file instead of two.</li>
+<li>Requesting a column a file does not have now raises <code>KeyError</code> instead of silently returning
+  batches without that column. The statistics path already raised for the same mistake.</li>
+<li>The local sidecar exclusion compared a substring of the whole path, so a data file whose name
+  merely ended with the sidecar name (<code>data_metadata.parquet</code> for a sidecar <code>_metadata.parquet</code>)
+  was wrongly dropped from the dataset. It now matches whole path components.</li>
+<li>Corrected stub declarations in <code>__init__.pyi</code> that did not match the module: <code>__version__</code> is a
+  <code>str</code> rather than an <code>int</code>, and <code>max_concurrent_io_ops</code> is not optional. <code>RowGroupMetadata.file_name</code>
+  and <code>ParquetFile.read_row_group</code>'s <code>table_batch_size</code> were also wrong, and are covered under
+  Changed below since the module side moved to meet them.</li>
+</ul>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Breaking change</strong>: column statistics are removed, so that <code>disco.parquet</code> is only about reading
+  and writing Parquet files and datasets. This removes <code>ParquetFile.column_statistics</code>,
+  <code>ParquetDataset.column_statistics</code> and the <code>Statistics</code> class, along with the
+  <code>disco-parquet-compute</code> crate that implemented them. Line, byte and character counts can be
+  computed on the batches the readers return, e.g. with <code>pyarrow.compute</code>.</li>
+<li>Remote files are read through a small <code>AsyncFileReader</code> of our own over <code>object_store</code>, instead
+  of parquet's <code>ParquetObjectReader</code>, which arrow-rs deprecated (apache/arrow-rs#10308). It
+  reads the same byte ranges, so request patterns do not change. parquet's <code>object_store</code>
+  feature is no longer needed.</li>
+<li><strong>Breaking change</strong>: <code>ParquetFile.read_row_group</code> always returns a <code>pyarrow.Table</code>, like
+  <code>pyarrow.parquet.ParquetFile.read_row_group</code>. It used to return a <code>pyarrow.RecordBatch</code> unless
+  <code>table_batch_size</code> was passed. <code>table_batch_size</code> now only sets the maximum chunk size of the
+  table. A row group too large for a single batch is no longer an error but a multi-chunk table.</li>
+<li>The type stub is generated rather than hand-written. The hand-maintained
+  <code>python/disco/parquet/__init__.pyi</code> is replaced by <code>python/disco/parquet/_lib.pyi</code>, produced by
+  stock <code>maturin generate-stubs</code> from PyO3's <code>experimental-inspect</code> introspection data (<code>just stubs</code>)
+  and held fresh by a <code>stubs-check</code> CI job. It passes <code>mypy --strict</code> and <code>stubtest</code>.
+  User-visible consequence: <code>read_row_batches</code> now returns the named iterator classes <code>FileRecordBatchIterator</code> /
+  <code>DatasetRecordBatchIterator</code> (exported from <code>disco.parquet._lib</code>) instead of <code>Any</code>; integer
+  parameters accept any <code>SupportsIndex</code>.</li>
+<li><strong>Not for release yet</strong>: PyO3 0.29 → 0.30.1, which needs arrow-rs on pyo3 0.30. No arrow-rs
+  release has that yet, so <code>arrow</code>/<code>parquet</code> are pinned to the git head of apache/arrow-rs#11692
+  (60.2.0 + the bump). Switch back to a crates.io version once one is out.</li>
+<li>The pinned Rust toolchain moves to 1.100 and the MSRV (<code>rust-version</code>) from 1.88 to 1.95, which
+  object_store 0.14.3 and parking_lot 0.13 require. Every crate now inherits <code>rust-version</code>, so
+  Cargo's MSRV-aware resolver honours it.</li>
+<li>arrow-rs 59.1 → 60.2, object_store 0.13 → 0.14, pyo3-file 0.17 → 0.19, pyo3-log 0.13.4 → 0.13.5.
+  <code>RowGroupMetadata.ordinal</code> is an <code>i32</code> upstream now. <code>ParquetObjectReader</code> is deprecated upstream
+  (apache/arrow-rs#10308); the uses are marked <code>#[expect(deprecated)]</code> until they are migrated.</li>
+<li><code>ParquetCompression</code> is a plain alias for a union of single-value <code>Literal</code>s rather than a PEP 695
+  <code>type</code> alias, so that <code>stubtest</code> can verify it without an allowlist. Type checkers see the same
+  type. At runtime it is now a <code>typing.Union</code>, so <code>typing.get_args(ParquetCompression)</code> returns the
+  <code>Literal</code>s rather than the strings.</li>
+<li><code>ArrowSchemaExportable</code> / <code>ArrowArrayExportable</code> / <code>ArrowStreamExportable</code> now type their
+  arguments and results as <code>CapsuleType</code> rather than <code>object</code>, which is what the PyCapsule interface
+  passes and what <code>pyarrow-stubs</code> declares, so pyarrow's own classes satisfy them.</li>
+<li><code>disco.parquet.utils.concat</code> typed <code>column_compression</code> as <code>dict[ColumnPath | str, ...]</code>, but the
+  writers reject a <code>ColumnPath</code> instance outright — the accepted key is a <code>str</code> or a sequence of
+  <code>str</code>. Annotation only; no runtime behaviour changed.</li>
+<li><strong>Breaking change</strong>: Ray support is removed. The <code>disco.parquet.ray_utils</code> module, the <code>ray</code>
+  optional dependency and extra, and their tests are gone. Ray Data changed its default block
+  parallelism in 2.55, so <code>ray_utils.repartition_dataset</code> no longer produced the row group sizes it
+  was asked for, and keeping the helper meant pinning Ray and adapting it to a moving target. Use
+  <code>repartition_dataset</code> directly, or drive <code>ParquetDataset</code> from whichever scheduler you prefer.</li>
+<li><code>arrow</code> and <code>parquet</code> move to 59.1.0 and <code>pyo3</code> to 0.29.0 (<code>pyo3-file</code> 0.17.0, <code>pyo3-log</code>
+  0.13.4), alongside updates to the rest of the Rust and Python dependency sets. The minimum
+  supported Rust version is now declared as 1.88 in <code>Cargo.toml</code>, and the toolchain used to build
+  is 1.97.</li>
+<li><strong>Breaking change</strong>: a <code>ParquetDataset</code> is now a snapshot of its files. The file listing and
+  metadata are read once and never revalidated against storage, matching other Parquet libraries and
+  removing a <code>stat</code> from every call. Files added after a dataset was first listed require a new
+  <code>ParquetDataset</code>, or an assignment to <code>exclude_files</code> / <code>metadata_sidecar_file</code> to drop the caches.</li>
+<li><strong>Breaking change</strong>: <code>close()</code> is idempotent on both writers. <code>ParquetFileWriter.close()</code>
+  previously raised on a second call, which could mask the original error when <code>__exit__</code> called it
+  after a failure inside the <code>with</code> block.</li>
+<li><strong>Breaking change</strong>: <code>write_batch()</code> after <code>close()</code>, or after a failed <code>write_batch()</code>, now raises
+  <code>ValueError: I/O operation on closed writer</code>. On <code>ParquetDatasetWriter</code> the former silently
+  reopened and truncated the first output file.</li>
+<li><code>ParquetMetadata.num_rows</code> is reported as a signed value, matching <code>RowGroupMetadata.num_rows</code> and
+  the Parquet format. No effect on Python callers.</li>
+<li><strong>Breaking change</strong>: <code>RowGroupMetadata.file_name</code> is now a <code>str</code> rather than a <code>Path</code>, for the same
+  reason <code>ParquetDataset.source</code> became one in 0.5.0: for a remote dataset it is an object-store key,
+  which has no filesystem-path semantics.</li>
+<li><strong>Breaking change</strong>: <code>ParquetFile.read_row_group</code>'s <code>table_batch_size</code>, <code>row_selection</code> and
+  <code>row_selection_policy</code> are now keyword-only.</li>
+<li><code>file_buffer_size</code> on the readers is now read-ahead for small structural reads only, and is
+  clamped to 64 KiB: column data is fetched exactly, so larger values bought no syscalls and only
+  transferred bytes that were then discarded. The writers still use the full value, where buffering
+  is a pure win.</li>
+<li><code>max_concurrent_io_ops=0</code> is rejected at construction. It previously became a semaphore with no
+  permits, so any metadata read hung forever.</li>
+<li>Read-only <code>ParquetDataset</code> and <code>ParquetFile</code> methods no longer take a mutable borrow, so several
+  can be used concurrently on the same object.</li>
+<li><code>ParquetDataset.read_row_batches</code> now documents that <code>row_selection</code> applies per file rather than
+  across the dataset. Behaviour is unchanged; it was simply undocumented.</li>
+</ul>
+<h2 id="050-2026-05-04">[0.5.0] - 2026-05-04<a class="headerlink" href="#050-2026-05-04" title="Permanent link">&para;</a></h2>
+<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Object store read support: <code>from_s3</code> constructor on <code>ParquetFile</code> and <code>ParquetDataset</code>, and <code>S3Config</code> class for reading Parquet directly from S3-compatible object storage</li>
+</ul>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Breaking change</strong>: <code>ParquetDataset.source</code> and <code>ParquetFile.source</code> type changed from <code>Path</code> to <code>str</code> to support both local paths and remote (S3) key prefixes</li>
+</ul>
+<h2 id="044-2026-03-23">[0.4.4] - 2026-03-23<a class="headerlink" href="#044-2026-03-23" title="Permanent link">&para;</a></h2>
+<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Added <code>disco.parquet.ray_utils</code> to provide common distributed parquet processing utilities for data pipelines on Ray. Including: <code>repartition_dataset</code>, <code>rename_sharded_files</code>, <code>ray_data_execution_context</code>.</li>
+</ul>
+<h2 id="043-2026-02-10">[0.4.3] - 2026-02-10<a class="headerlink" href="#043-2026-02-10" title="Permanent link">&para;</a></h2>
+<h3 id="added_3">Added<a class="headerlink" href="#added_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Experimental methods <code>populate_metadata_cache</code> and <code>clear_metadata_cache</code> to <code>ParquetFile</code> for reading page indexes</li>
+<li>Experimental parameter <code>row_selection_policy</code> to <code>read_row_group</code> and <code>read_row_batches</code> of <code>ParquetFile</code> for
+  adjusting how row selections should be materialized.</li>
+<li>Enums <code>PageIndexPolicy</code> and <code>RowSelectionPolicy</code> for controlling the above-mentioned parameters</li>
+</ul>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Switched <code>arrow-rs</code> and <code>parquet</code> versions to commit <code>d738d35</code> of <code>jonded94</code> fork as the bugfix in the previous 
+  version is potentially wrong</li>
+</ul>
+<h2 id="042-2026-02-09-potentially-broken-release-do-not-use">[0.4.2] - 2026-02-09 (POTENTIALLY BROKEN RELEASE - DO NOT USE)<a class="headerlink" href="#042-2026-02-09-potentially-broken-release-do-not-use" title="Permanent link">&para;</a></h2>
+<h3 id="added_4">Added<a class="headerlink" href="#added_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ParquetFile.read_row_group</code> now accepts the <code>row_selection</code> parameter</li>
+</ul>
+<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Switched <code>arrow-rs</code> and <code>parquet</code> versions to commit <code>b52e04</code> of <code>jonded94</code> fork (https://github.com/jonded94/arrow-rs/commit/b52e04378433306e1179274e282c8c3cddf2f558)
+  to fix an upstream bug around decoding data pages with <code>row_selection</code></li>
+</ul>
+<h2 id="041-2026-02-05">[0.4.1] - 2026-02-05<a class="headerlink" href="#041-2026-02-05" title="Permanent link">&para;</a></h2>
+<h3 id="changed_4">Changed<a class="headerlink" href="#changed_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Raised <code>arrow-rs</code> and <code>parquet</code> versions to the newest <code>main</code> commit, <code>pyo3</code> to <code>0.27.1</code></li>
+</ul>
+<h2 id="040-2025-12-12">[0.4.0] - 2025-12-12<a class="headerlink" href="#040-2025-12-12" title="Permanent link">&para;</a></h2>
+<h3 id="added_5">Added<a class="headerlink" href="#added_5" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>RowSelector</code> and <code>RowSelection</code> for selecting to read only specific rows in a parquet file or datasets</li>
+<li><code>row_selection</code> parameter to <code>ParquetFile.read_row_batches</code> and <code>ParquetDataset.read_row_batches</code></li>
+<li><code>head</code> and <code>tail</code> methods on <code>ParquetFile</code> for generating <code>RowSelector</code> that select the first or last N rows</li>
+<li><code>ParquetFile.read_row_group</code> has a new parameter <code>table_batch_size</code> which can be set to an integer to let the
+  return type of that function be <code>pyarrow.Table</code> instead of <code>pyarrow.RecordBatch</code>. This solves a critical issue with
+  parquet files that have row groups that are so large that they can't be expressed as a singular <code>RecordBatch</code>.
+  The <code>pyarrow.Table</code> object solves this by internally expressing the column arrays as <code>pyarrow.ChunkedArray</code>, which are
+  just split up representations of the entire column.</li>
+<li>A <code>concat</code> function at <code>disco.parquet.utils</code> for concatenating arbitrary <code>ParquetFile</code> or <code>ParquetDataset</code> into a
+  parquet file or parquet dataset output</li>
+<li><code>WriterVersion</code> enum for specifying the parquet writer version to use</li>
+<li>Parameter <code>writer_version</code> to <code>ParquetFileWriter</code>, <code>ParquetDatasetWriter</code>, <code>repartition_dataset</code> and <code>utils.concat</code></li>
+<li><code>file_buffer_size</code> parameter to <code>Parquet[File/Dataset]</code> and <code>Parquet[File/Dataset]Writer</code> for enabling &amp; configuring
+  IO buffering</li>
+</ul>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ParquetDataset.[metadata/approx_num_rows/column_statistics]</code> now does not crash on datasets with less than 10 files</li>
+<li><code>ParquetFile.read_row_group</code> now actually checks whether the full row group was read into a singular <code>RecordBatch</code>
+  instead of silently potentially omitting output</li>
+</ul>
+<h3 id="changed_5">Changed<a class="headerlink" href="#changed_5" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Write parquet files with <code>WriterVersion::V2</code> by default (V1 was the default before, while most tools such as <code>pyarrow</code>
+  also write parquet files with V2 per default as this has both compression and performance benefits)</li>
+<li>Re-enabled Rust tests again</li>
+<li>Enforce a lot of stricter linting rules and apply them to all packages in the workspace</li>
+<li><code>repartition_dataset</code> now logs a message on start and end of the repartitioning, as well as status messages during
+  repartitioning.</li>
+<li><code>repartition_dataset</code> now no longer artificially hardcodes the record batch size it uses for reading to 1024, but sets
+  it to <code>target_rows_per_row_group</code> by default or is configurable through <code>batch_size</code></li>
+<li><code>repartition_dataset</code> now releases the GIL during the reading &amp; writing operation of each batch</li>
+<li>All functions across <code>ParquetFile</code>, <code>ParquetDataset</code>, <code>ParquetFileWriter</code> and <code>ParquetDatasetWriter</code> now release GIL
+  in operations that might take a long time</li>
+<li>All file IOs are by default buffered with a 1 MiB buffer</li>
+</ul>
+<h2 id="032-2025-09-26">[0.3.2] - 2025-09-26<a class="headerlink" href="#032-2025-09-26" title="Permanent link">&para;</a></h2>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Correctly export <code>cast_arrow</code> and <code>cast_record_batch</code></li>
+</ul>
+<h2 id="031-2025-09-26">[0.3.1] - 2025-09-26<a class="headerlink" href="#031-2025-09-26" title="Permanent link">&para;</a></h2>
+<h3 id="added_6">Added<a class="headerlink" href="#added_6" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Methods <code>cast_record_batch</code> &amp; <code>cast_arrow</code> that expose the type coercion methods introduced in 0.3.0</li>
+<li>Python Protocols <code>ArrowSchemaExportable</code>, <code>ArrowArrayExportable</code> and <code>ArrowStreamExportable</code> for checking whether a
+  Python object implements the required PyCapsule interface methods (https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)</li>
+<li>Wrapper classes <code>PyCapsuleArrowSchemaAdapter</code>, <code>PyCapsuleArrowArrayAdapter</code> and <code>PyCapsuleArrowStreamAdapter</code> for
+  testing whether a certain object behaves correctly with objects solely exposing the PyCapsuleInterface and nothing
+  else</li>
+</ul>
+<h3 id="changed_6">Changed<a class="headerlink" href="#changed_6" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Parameter <code>schema</code> now correctly type hinted with <code>ArrowSchemaExportable</code> as an additional allowed input type in</li>
+<li><code>ParquetFile.read_row_batches</code></li>
+<li><code>ParquetFile.read_row_group</code></li>
+<li><code>ParquetDataset.read_row_batches</code></li>
+<li><code>repartition_dataset</code></li>
+<li><code>ParquetFileWriter.__init__</code></li>
+<li><code>ParquetDatasetWriter.__init__</code></li>
+<li>Parameter <code>batch</code> now correctly type hinted with <code>ArrowArrayExportable</code> as an additional allowed input type in</li>
+<li><code>ParquetFileWriter.write_batch</code></li>
+<li><code>ParquetDatasetWriter.write_batch</code></li>
+<li>All the above-mentioned methods are tested whether they work both normally and with the <code>PyCapsule[...]Adapter</code>s</li>
+</ul>
+<h2 id="030-2025-09-16">[0.3.0] - 2025-09-16<a class="headerlink" href="#030-2025-09-16" title="Permanent link">&para;</a></h2>
+<h3 id="added_7">Added<a class="headerlink" href="#added_7" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>schema</code> parameter is added to perform best-effort data coercion on read/write via:<ul>
+<li><code>repartition_dataset</code></li>
+<li><code>ParquetDataset.read_row_batches</code></li>
+<li><code>ParquetFile.read_row_batches</code></li>
+<li><code>ParquetFile.read_row_group</code></li>
+</ul>
+</li>
+<li>New <code>additional_schemas</code> property on <code>ParquetMetadata</code></li>
+</ul>
+<h3 id="changed_7">Changed<a class="headerlink" href="#changed_7" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Major refactor of monolithic crate into 3 more granular crates in one workspace:<ul>
+<li><code>disco-parquet-core</code>: Core functionality for performing IO and metadata inspection</li>
+<li><code>disco-parquet-compute</code>: Auxiliary functionality for statistics</li>
+<li><code>disco-parquet-pyo3</code>: Python bindings layer</li>
+</ul>
+</li>
+</ul>
+<h2 id="023-2025-08-06">[0.2.3] - 2025-08-06<a class="headerlink" href="#023-2025-08-06" title="Permanent link">&para;</a></h2>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>gather_parquet_file_info</code> of <code>ParquetDataset</code> no longer skips files that are empty, but returns a <code>ParquetFileInfo</code>
+  object with <code>num_row_groups</code> == 0</li>
+</ul>
+<h2 id="022-2025-07-04">[0.2.2] - 2025-07-04<a class="headerlink" href="#022-2025-07-04" title="Permanent link">&para;</a></h2>
+<h3 id="added_8">Added<a class="headerlink" href="#added_8" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ParquetDataset.exclude_files</code> property:</li>
+<li>Accepts a sequence of relative and/or absolute paths inside the dataset which shall be excluded from all
+    computations on the dataset</li>
+</ul>
+<h3 id="changed_8">Changed<a class="headerlink" href="#changed_8" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Begin using <code>fs_err</code> crate for filesystem operations, resulting in more descriptive error messages which should
+  always contain the absolute paths of files for which operations failed</li>
+</ul>
+<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Enable truncation of page-level statistic headers, which previously could not be truncated, causing PyArrow to
+  be unable to read some files written through <code>disco-parquet</code>.</li>
+</ul>
+<h2 id="021-2025-06-03">[0.2.1] - 2025-06-03<a class="headerlink" href="#021-2025-06-03" title="Permanent link">&para;</a></h2>
+<h3 id="added_9">Added<a class="headerlink" href="#added_9" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Expose new <code>coerce_types</code>, <code>statistics_enabled</code>, <code>statistics_truncate_length</code> and <code>column_index_truncate_length</code>
+  parameters for all classes and functions writing parquet output</li>
+<li>Current issues:<ul>
+<li><code>statistics_truncate_length</code> and/or <code>column_index_truncate_length</code> appear to still be bugged somehow though
+  (https://github.com/apache/arrow-rs/issues/7489#issuecomment-2877156966)</li>
+<li><code>coerce_type</code> seems to not solve an issue with slightly different list array schemata between <code>pyarrow</code> and
+  <code>disco-parquet</code></li>
+</ul>
+</li>
+<li>New <code>DEFAULT_STATISTICS_TRUNCATE_LENGTH</code> and <code>DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH</code> constants</li>
+<li>New <code>EnabledStatistics</code> Enum-esque class</li>
+</ul>
+<h3 id="changed_9">Changed<a class="headerlink" href="#changed_9" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ParquetDataset</code> now also reads datasets which consist of symlinks</li>
+</ul>
+<h2 id="020-2025-04-28">[0.2.0] - 2025-04-28<a class="headerlink" href="#020-2025-04-28" title="Permanent link">&para;</a></h2>
+<h3 id="changed_10">Changed<a class="headerlink" href="#changed_10" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Breaking</strong> - Begin building Python 3.12 wheels instead of 3.10</li>
+<li><code>Parquet[File/Dataset]Writer</code> implement <code>Send</code> now, making it possible to use them in a multi-threaded context
+    as long as they are not directly passed between threads.
+        - Note that they still perform writes in a blocking fashion, therefore this is not providing any
+          direct performance gain but simply unblocking usage in a threaded context.</li>
+</ul>
+<h2 id="0112-2025-04-10">[0.1.12] - 2025-04-10<a class="headerlink" href="#0112-2025-04-10" title="Permanent link">&para;</a></h2>
+<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>Parquet[File/Dataset]Writer</code> now also write user-defined key-value file metadata into the Parquet metadata, not only
+  implicitly as part of the Arrow schema</li>
+<li>Declared <code>pyarrow</code> version <code>19.0.0</code> as explicitly incompatible with <code>disco-parquet</code> since files written with
+  <code>Parquet[File/Dataset]Writer</code> can't be read with <code>pyarrow.ParquetFile</code> in this <code>pyarrow</code> version</li>
+<li>Let <code>cargo clippy</code> warnings also fail the CI job instead of just emitting a silent warning in stderr</li>
+</ul>
+<h2 id="0111-2025-04-04">[0.1.11] - 2025-04-04<a class="headerlink" href="#0111-2025-04-04" title="Permanent link">&para;</a></h2>
+<h3 id="added_10">Added<a class="headerlink" href="#added_10" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ParquetFileWriter</code> and <code>ParquetDatasetWriter</code> for writing parquet files and datasets</li>
+<li>They can write larger than memory files and only keep buffers of as little data as possible</li>
+<li><code>ParquetDataset.metadata()</code> method which mirrors <code>ParquetFile.metadata()</code></li>
+<li>This will look at all files in the dataset per default to retrieve the total row count, although for performance
+    reasons this can be limited to a subset of the files, whose results will be extrapolated</li>
+<li>Parameters <code>compression</code> and <code>column_compression</code> on everything which writes data to set which compression algorithm
+  shall be used</li>
+<li><code>DEFAULT_NUM_ROWS_PER_ROW_GROUP</code>, <code>DEFAULT_NUM_ROWS_PER_FILE</code> and <code>DEFAULT_COMPRESSION</code> constants </li>
+<li><code>Compression</code> and <code>ColumnPath</code> classes</li>
+<li>CI jobs for building Backstage &amp; API documentation (using <code>pdoc</code>)</li>
+</ul>
+<h3 id="changed_11">Changed<a class="headerlink" href="#changed_11" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Update <code>arrow-rs</code> to the current git dev version (move to 55.0.0 as soon as that releases) to enable updating PyO3 to 
+  0.24</li>
+<li>Update <code>PyO3</code> to 0.24.1</li>
+<li>Extensively documented all classes, attributes and methods which are exposed to Python</li>
+<li>Expose compression algorith in <code>RowGroupMetadata</code></li>
+</ul>
+<h3 id="fixed_6">Fixed<a class="headerlink" href="#fixed_6" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>repartition_dataset()</code> does no longer crash on an empty dataset</li>
+<li><code>ParquetDataset.read_row_batches()</code> does no longer prematurely exit if one of the parquet files happens to be empty</li>
+</ul>
+<h2 id="0110-2025-03-24">[0.1.10] - 2025-03-24<a class="headerlink" href="#0110-2025-03-24" title="Permanent link">&para;</a></h2>
+<h3 id="added_11">Added<a class="headerlink" href="#added_11" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <code>repartition_dataset</code> function was added: for now, this is single-threaded </li>
+</ul>
+<h3 id="changed_12">Changed<a class="headerlink" href="#changed_12" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Sort parquet dataset files in <code>ParquetDataset.traverse()</code> alphanumerically instead of lexicographically</li>
+<li>Various test improvements</li>
+</ul>
+<h3 id="fixed_7">Fixed<a class="headerlink" href="#fixed_7" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Fix 1-indexing padding bug on dataset with exactly 10**N files</li>
+<li>Consume parquet files in <code>ParquetDataset</code> the right way round (front-to-back)</li>
+</ul>
+<h2 id="019-2025-03-07">[0.1.9] - 2025-03-07<a class="headerlink" href="#019-2025-03-07" title="Permanent link">&para;</a></h2>
+<h3 id="added_12">Added<a class="headerlink" href="#added_12" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <code>column_statistics</code> function was also added to <code>ParquetFile</code></li>
+</ul>
+<h3 id="changed_13">Changed<a class="headerlink" href="#changed_13" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <code>column_statistics</code> call now has a <code>num_rows</code> parameter instead of <code>num_row_batches</code> and <code>num_rows_per_row_batch</code></li>
+<li>Extensive internal code cleanup, moved <code>ParquetFile</code> and <code>ParquetDataset</code> implementations into their own dedicated 
+  files</li>
+</ul>
+<h2 id="018-2025-03-04">[0.1.8] - 2025-03-04<a class="headerlink" href="#018-2025-03-04" title="Permanent link">&para;</a></h2>
+<h3 id="added_13">Added<a class="headerlink" href="#added_13" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A bunch more documentation to commonly used functions of <code>ParquetFile</code> and <code>ParquetDataset</code></li>
+<li>A <code>column_names</code> parameter to every RowGroup reader which can be used to limit the columns to read</li>
+<li>Done with a new <code>get_column_filter_projection</code> function copied over from <code>rust-pqrs</code>
+    (let's merge these two codebases ASAP)</li>
+<li>A <code>approx_num_rows</code> function to <code>ParquetDataset</code> for approximating the total number of rows of a dataset by looking
+  at a subset of its file footers</li>
+<li>A <code>column_statistics</code> function to <code>ParquetDataset</code> for computing statistics (with <code>utils::statistics</code>) for a given set
+  of columns</li>
+<li>A <code>num_files</code> property to <code>ParquetDataset</code> to determine the number of files that the dataset consists of</li>
+<li>Add CI job for executing Rust unittests with <code>cargo test</code></li>
+<li>A new <code>TakeOptIterator</code> trait in new <code>utils::itertools</code> module which enables every <code>Iterator</code> to have a <code>take_opt</code> 
+  method which can be used to either not do anything or to limit the amount of items retrieved from an iterator</li>
+<li><code>utf8_length</code> and <code>length_flattened</code> methods in a new <code>utils::compute</code> module</li>
+<li><code>utils::statistics</code> for column specific statistics such as <code>num_rows</code>, <code>num_lines</code>, <code>num_bytes</code>, <code>num_chars</code> for 
+  list-type arrays</li>
+</ul>
+<h3 id="changed_14">Changed<a class="headerlink" href="#changed_14" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Sped up builds even more by implement platform specific caches (instead of caching all build artifacts of all 
+  platforms in one key)</li>
+<li>Use new modern <code>k8s-arm</code> ARM CI runners instead of <code>macos-arm-container</code></li>
+<li>Overhauled test data generation, now an arbitrary amount of columns with arbitrary types can be requested</li>
+</ul>
+<h2 id="017-2025-02-06">[0.1.7] - 2025-02-06<a class="headerlink" href="#017-2025-02-06" title="Permanent link">&para;</a></h2>
+<h3 id="added_14">Added<a class="headerlink" href="#added_14" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A proper <code>__version__</code> module constant + tests that validate that <code>Cargo.toml</code> is up to date with the <code>__version__</code> 
+  constant</li>
+</ul>
+<h3 id="changed_15">Changed<a class="headerlink" href="#changed_15" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Instead of Python version specific wheels, <code>disco-parquet</code> is now built in stable ABI mode,
+  which should allow consuming this package from every Python version &gt;= 3.10</li>
+<li>Build improvements</li>
+<li>Implemented caching of the <code>CARGO_HOME</code> and <code>CARGO_TARGET_DIR</code></li>
+<li>macOS wheels are now built with a new custom macOS VM image that has most tools already installed</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.indexes", "toc.follow", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
