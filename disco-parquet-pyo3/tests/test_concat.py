@@ -8,8 +8,7 @@ import pyarrow
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import DEFAULT_COMPRESSION, Compression, ParquetDataset, ParquetFile
-from disco.parquet.utils import concat
+from disco.parquet import DEFAULT_COMPRESSION, Compression, ParquetDataset, ParquetFile, concat
 
 
 @pytest.mark.parametrize("as_dataset", [True, False])

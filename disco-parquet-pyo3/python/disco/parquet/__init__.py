@@ -1,3 +1,12 @@
+"""Readers and writers for Parquet files and datasets (directories of Parquet files), written in Rust.
+
+The whole API is this one flat namespace, like `pyarrow.parquet`: `ParquetFile` and
+`ParquetDataset` to read, `ParquetFileWriter` and `ParquetDatasetWriter` to write, and the options,
+metadata and helper functions that go with them. Data comes and goes as `pyarrow` objects, or as
+anything implementing the Arrow PyCapsule interface (see `disco.parquet.protocols`).
+"""
+
+from ._concat import concat
 from ._lib import (
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
     DEFAULT_COMPRESSION,
@@ -8,7 +17,9 @@ from ._lib import (
     DEFAULT_WRITER_VERSION,
     ColumnPath,
     Compression,
+    DatasetRecordBatchIterator,
     EnabledStatistics,
+    FileRecordBatchIterator,
     PageIndexPolicy,
     ParquetDataset,
     ParquetDatasetWriter,
@@ -52,6 +63,9 @@ __all__ = [
     "ParquetDatasetWriter",
     "RowGroupMetadata",
     "repartition_dataset",
+    "concat",
+    "FileRecordBatchIterator",
+    "DatasetRecordBatchIterator",
     "ArrowSchemaExportable",
     "ArrowArrayExportable",
     "ArrowStreamExportable",

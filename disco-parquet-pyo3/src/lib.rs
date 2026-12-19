@@ -38,9 +38,10 @@ mod _lib {
     use crate::parquet::parquet_file::PyParquetFile;
     #[pymodule_export]
     use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
-    // Exported from `_lib` only, not re-exported from `disco.parquet`: nobody constructs these, but
-    // they are what `read_row_batches` returns, and a `#[pyclass]` that no module exports is
-    // introspected as `Any` because the stub has no name to point at.
+    // Nobody constructs these, but they are what `read_row_batches` returns, so callers need their
+    // names to annotate with.
+    #[pymodule_export]
+    use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
     #[pymodule_export]
     use crate::parquet::record_data_reader::{
         PyDatasetRecordBatchIterator, PyFileRecordBatchIterator,
@@ -52,12 +53,11 @@ mod _lib {
     #[pymodule_export]
     use crate::parquet::schemas::{cast_array, cast_record_batch};
     #[pymodule_export]
-    use crate::storage::PyS3Config;
-    #[pymodule_export]
-    use crate::utils::python::{
-        PyColumnPath, PyCompression, PyEnabledStatistics, PyPageIndexPolicy, PyRowSelectionPolicy,
-        PyWriterVersion,
+    use crate::parquet::write_options::{
+        PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
     };
+    #[pymodule_export]
+    use crate::storage::PyS3Config;
 
     /// Number of rows a row group is targeted to hold by default.
     #[pymodule_export]
@@ -80,7 +80,7 @@ mod _lib {
 
     /// Name of the compression codec used by default.
     #[pymodule_export]
-    const DEFAULT_COMPRESSION: &str = crate::utils::python::DEFAULT_COMPRESSION_NAME;
+    const DEFAULT_COMPRESSION: &str = crate::parquet::write_options::DEFAULT_COMPRESSION_NAME;
     /// Parquet format version written by default.
     #[pymodule_export]
     const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();

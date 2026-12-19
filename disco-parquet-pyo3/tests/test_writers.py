@@ -20,9 +20,8 @@ from disco.parquet import (
     ParquetFileWriter,
     WriterVersion,
 )
-from disco.parquet.utils import div_ceil
 from tests.conftest import PyCapsuleArrowArrayAdapter, PyCapsuleArrowSchemaAdapter
-from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
+from tests.testutils import IOEvent, div_ceil, requires_strace, trace_io_syscalls
 
 
 @pytest.mark.parametrize(

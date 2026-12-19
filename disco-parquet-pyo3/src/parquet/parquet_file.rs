@@ -1,10 +1,10 @@
 use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
+use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
-use crate::utils::python::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use disco_parquet_core::errors::DiscoParquetError;
@@ -42,7 +42,7 @@ use std::sync::Arc;
 ///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
 ///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
 ///         read-ahead entirely.
-#[pyclass(subclass)]
+#[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
 

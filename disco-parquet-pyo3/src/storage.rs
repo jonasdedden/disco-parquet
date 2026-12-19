@@ -16,7 +16,7 @@ use crate::errors::IntoPyResult;
 ///     endpoint: Optional custom endpoint URL (for MinIO or other S3-compatible stores).
 ///     access_key_id: Optional AWS access key.  Falls back to `AWS_ACCESS_KEY_ID`.
 ///     secret_access_key: Optional AWS secret key.  Falls back to `AWS_SECRET_ACCESS_KEY`.
-#[pyclass(from_py_object)]
+#[pyclass(from_py_object, module = "disco.parquet")]
 #[pyo3(name = "S3Config")]
 #[derive(Clone)]
 pub struct PyS3Config {

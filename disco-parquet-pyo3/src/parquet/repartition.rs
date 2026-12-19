@@ -1,7 +1,9 @@
 use crate::errors::IntoPyResult;
 use crate::parquet::parquet_dataset::PyParquetDataset;
+use crate::parquet::write_options::{
+    PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
+};
 use crate::utils::pyarrow::PyArrow;
-use crate::utils::python::{PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion};
 use arrow::datatypes::Schema;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::constants::{

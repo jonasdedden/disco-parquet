@@ -5,14 +5,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import (
+from ._lib import (
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
     DEFAULT_COMPRESSION,
     DEFAULT_NUM_ROWS_PER_FILE,
     DEFAULT_NUM_ROWS_PER_ROW_GROUP,
     DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
-    ArrowSchemaExportable,
     Compression,
     EnabledStatistics,
     ParquetDataset,
@@ -21,14 +20,16 @@ from . import (
     ParquetFileWriter,
     WriterVersion,
 )
+from .protocols import ArrowSchemaExportable
 
 if TYPE_CHECKING:
     from pyarrow import Schema
 
-LOGGER = logging.getLogger(__name__)
+# The package's public name rather than this private module's, which is what users configure.
+LOGGER = logging.getLogger("disco.parquet")
 
 
-def div_ceil(a: int, b: int) -> int:
+def _div_ceil(a: int, b: int) -> int:
     """Integer division a/b, but round up the result if a%b != 0"""
     return a // b + bool(a % b)
 
@@ -82,7 +83,7 @@ def concat(
             inp.metadata().num_rows if isinstance(inp, ParquetFile) else inp.approx_num_rows(None)
             for inp in cleaned_inputs
         )
-        num_expected_files = div_ceil(total_num_rows, target_rows_per_file)
+        num_expected_files = _div_ceil(total_num_rows, target_rows_per_file)
         LOGGER.info(
             f"Done. Since {total_num_rows:_} rows will be written and {target_rows_per_file:_} rows per file are targetted, "
             f"there will be {num_expected_files:_} expected files."

@@ -1,6 +1,8 @@
 use crate::errors::IntoPyResult;
+use crate::parquet::write_options::{
+    PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
+};
 use crate::utils::pyarrow::PyArrow;
-use crate::utils::python::{PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Schema, SchemaRef};
 use disco_parquet_core::parquet::constants::{
@@ -139,7 +141,7 @@ pub enum PyFileWriterInput {
 ///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
 ///         `None` will disable buffering. If `file` is a Python file descriptor, buffering is
 ///         skipped because it's assumed the underlying Python object already uses buffering.
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
 
@@ -325,7 +327,7 @@ impl PyParquetFileWriter {
 ///         here coalesces many small writes into few large ones without ever transferring a byte
 ///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
 ///         `None` will disable buffering.
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
 
