@@ -12,7 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 disco-parquet-core = { path = "../disco-parquet-core" }
-disco-parquet-compute = { path = "../disco-parquet-compute" }
 object_store = { workspace = true }
 
 arrow = { workspace = true, features = ["pyarrow"] }

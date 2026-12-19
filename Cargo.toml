@@ -2,7 +2,6 @@
 members = [
     "disco-parquet-core",
     "disco-parquet-pyo3",
-    "disco-parquet-compute",
 ]
 resolver = "3"
 

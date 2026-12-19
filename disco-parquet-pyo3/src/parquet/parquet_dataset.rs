@@ -2,17 +2,16 @@ use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use pyo3;
 use pyo3::{PyResult, Python, pyclass, pymethods};
-use std::{collections::HashMap, path::PathBuf};
+use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::parquet::statistics::{PyStatistics, StatisticsRequest, collect_column_statistics};
 use crate::utils::python::PyUseMetadataFileParam;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_BATCH_SIZE, DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS,
-    DEFAULT_METADATA_FILE_NAME, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
+    DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME,
+    DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
@@ -268,79 +267,6 @@ impl PyParquetDataset {
         max_files: Option<usize>,
     ) -> PyResult<PyParquetMetadata> {
         py.detach(|| Ok(PyParquetMetadata(self.0.get_metadata(max_files).into_py()?)))
-    }
-
-    /// Calculate statistics (line, byte and/or UTF8 character count) of given columns.
-    ///
-    /// The columns have to be of `ListArray[Utf8Array]` or `ListArray[BinaryArray]` type
-    /// (or `LargeListArray`, `LargeUtf8Array` / `LargeBinaryArray` respectively) for most features
-    /// to work. This call per default will calculate the inquired statistics on the given amount
-    /// of rows (`num_rows`) and then extrapolate that result to an approximate number of rows that
-    /// the entire dataset has (which is determined by querying `num_footers` file footers).
-    ///
-    /// Args:
-    ///     column_names: A list of column names to load and calculate statistics for.
-    ///     num_rows: If `int`, read at least `num_rows` rows to extrapolate statistics. If
-    ///         `None`, it will read all rows in the dataset. Defaults to 5120.
-    ///     count_lines: Whether to count number of lines (elements in the lists). Works on all
-    ///         `ListArray` or `LargeListArray` types.
-    ///     count_bytes: Whether to count number of bytes across the lines in the dataset. Works on
-    ///         `ListArray[Utf8Array]` or `ListArray[BinaryArray]` (or `LargeListArray`,
-    ///         `LargeUtf8Array` / `LargeBinaryArray` respectively).
-    ///     count_chars: Whether to count number of Unicode characters across the lines in the
-    ///         dataset. Works on `ListArray[Utf8Array]` (or `LargeListArray`, `LargeUtf8Array`
-    ///         respectively).
-    ///     extrapolate: Whether to extrapolate the statistics to the entire dataset by comparing
-    ///         how many rows have been read in this function with how many rows there probably in
-    ///         the entire dataset (determined with `.approx_num_rows`). Defaults to True.
-    ///     num_footers: Only used when `extrapolate==True`: If `int`, read at most `num_footers`
-    ///         file footers. If `None`, it will read all file footers in the dataset and the result
-    ///         of this will no longer be an approximation.
-    #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (
-            column_names,
-            num_rows=5120,
-            count_lines=true,
-            count_bytes=true,
-            count_chars=true,
-            extrapolate=true,
-            num_footers=10
-        ))]
-    fn column_statistics(
-        &self,
-        py: Python<'_>,
-        column_names: Vec<String>,
-        num_rows: Option<usize>,
-        count_lines: bool,
-        count_bytes: bool,
-        count_chars: bool,
-        extrapolate: bool,
-        num_footers: usize,
-    ) -> PyResult<HashMap<String, PyStatistics>> {
-        py.detach(|| {
-            let request = StatisticsRequest {
-                column_names,
-                num_rows,
-                count_lines,
-                count_bytes,
-                count_chars,
-            };
-            let batches = self
-                .0
-                .try_init_row_batch_iterator(ReadOptions {
-                    batch_size: Some(DEFAULT_BATCH_SIZE),
-                    column_names: Some(request.column_names.clone()),
-                    // No row selection for statistics.
-                    ..Default::default()
-                })
-                .into_py()?;
-            collect_column_statistics(
-                batches,
-                &request,
-                // A dataset only samples `num_footers` footers, so this is itself an estimate.
-                extrapolate.then_some(|| self.0.approx_num_rows(Some(num_footers)).into_py()),
-            )
-        })
     }
 
     /// Determine how many files the dataset consists of. Its underlying implementation is cached.

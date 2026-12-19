@@ -2,8 +2,7 @@ use arrow::error::ArrowError;
 pub(crate) use disco_parquet_core::errors::DiscoParquetError;
 use pyo3::PyResult;
 use pyo3::exceptions::{
-    PyFileNotFoundError, PyIOError, PyKeyError, PyPermissionError, PyRuntimeError, PyTypeError,
-    PyValueError,
+    PyFileNotFoundError, PyIOError, PyKeyError, PyPermissionError, PyRuntimeError, PyValueError,
 };
 use std::io::ErrorKind;
 
@@ -70,13 +69,6 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
                     message
                 ))
             }
-            DiscoParquetError::ArrayTypeError {
-                seen_type,
-                expected_type,
-                reason,
-            } => PyTypeError::new_err(format!(
-                "Unexpected Array type. Seen: '{seen_type}', expected: '{expected_type}' ({reason})"
-            )),
             DiscoParquetError::ColumnNotFound(column) => {
                 PyKeyError::new_err(format!("Could not find column '{column}'"))
             }

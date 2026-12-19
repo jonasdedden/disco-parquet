@@ -25,12 +25,6 @@ pub enum DiscoParquetError {
     InvalidMetadata(String),
     #[error("Invalid Parquet data found at {path}: {message}")]
     UnexpectedParquetDataState { path: PathBuf, message: String },
-    #[error("Unexpected Array type. Seen: '{seen_type}', expected: '{expected_type}' ({reason})")]
-    ArrayTypeError {
-        seen_type: String,
-        expected_type: String,
-        reason: String,
-    },
     #[error("Could not find column: {0}")]
     ColumnNotFound(String),
     #[error("Invalid parameters: {0}")]

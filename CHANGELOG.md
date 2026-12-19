@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Breaking change**: column statistics are removed, so that `disco.parquet` is only about reading
+  and writing Parquet files and datasets. This removes `ParquetFile.column_statistics`,
+  `ParquetDataset.column_statistics` and the `Statistics` class, along with the
+  `disco-parquet-compute` crate that implemented them. Line, byte and character counts can be
+  computed on the batches the readers return, e.g. with `pyarrow.compute`.
 - **Breaking change**: `ParquetFile.read_row_group` always returns a `pyarrow.Table`, like
   `pyarrow.parquet.ParquetFile.read_row_group`. It used to return a `pyarrow.RecordBatch` unless
   `table_batch_size` was passed. `table_batch_size` now only sets the maximum chunk size of the
