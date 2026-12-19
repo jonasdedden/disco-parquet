@@ -1,4 +1,5 @@
 use crate::utils::fileutils::{FileReader, key_from_path};
+use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
@@ -19,11 +20,6 @@ use parquet::arrow::arrow_reader::{
     ArrowReaderBuilder, ArrowReaderMetadata, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
-// `ParquetObjectReader` is deprecated since arrow-rs 60 in favour of a hand-written
-// `AsyncFileReader` (apache/arrow-rs#10308). Migrating is its own change; until then the uses are
-// marked so that the deprecation stays visible without failing `warnings = "deny"`.
-#[expect(deprecated)]
-use parquet::arrow::async_reader::ParquetObjectReader;
 use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
@@ -329,11 +325,7 @@ impl RemoteFileRecordBatchReader {
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
                 let object_path = ObjectStorePath::from(path.as_str());
-                #[expect(deprecated)]
-                let mut async_reader = ParquetObjectReader::new(store, object_path);
-                if let Some(len) = content_length {
-                    async_reader = async_reader.with_file_size(len);
-                }
+                let async_reader = ObjectStoreReader::new(store, object_path, content_length);
 
                 let builder = match cached_metadata {
                     Some(meta) => {
