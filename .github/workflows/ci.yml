@@ -1,10 +1,11 @@
 name: CI
 
-# Runs on every branch push, so work in progress is checked without needing a PR, and on pull
-# requests so contributions from forks are covered too. Same-repo PRs therefore get two runs; narrow
-# the `push` trigger to `branches: [main]` if that becomes annoying.
+# Runs on pull requests, including from forks, and on pushes to `main`. Pushes to other branches
+# don't trigger it, because a branch with a pull request would then be tested twice per commit; to
+# check a branch without one, start the workflow by hand (`gh workflow run CI --ref <branch>`).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
