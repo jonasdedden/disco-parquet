@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Reading a remote file's footer is retried on transient object store failures, as intended.
+  The retry only fired for object store errors, but those always arrived wrapped in a Parquet
+  error, so it never fired. For the same reason, a failing remote read now raises `OSError`
+  (`Object store error: ...`) instead of `ValueError` (`Parquet error: External(...)`).
 - Dataset metadata is now deterministic. `schema`, `additional_schemas`, `version`, `created_by` and
   `column_compression` were taken from whichever file footer a concurrent read happened to finish
   first; they now always come from the dataset's alphanumerically first file. This was user-visible
@@ -61,6 +65,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `ParquetDataset.column_statistics` and the `Statistics` class, along with the
   `disco-parquet-compute` crate that implemented them. Line, byte and character counts can be
   computed on the batches the readers return, e.g. with `pyarrow.compute`.
+- Remote files are read through a small `AsyncFileReader` of our own over `object_store`, instead
+  of parquet's `ParquetObjectReader`, which arrow-rs deprecated (apache/arrow-rs#10308). It
+  reads the same byte ranges, so request patterns do not change. parquet's `object_store`
+  feature is no longer needed.
 - **Breaking change**: `ParquetFile.read_row_group` always returns a `pyarrow.Table`, like
   `pyarrow.parquet.ParquetFile.read_row_group`. It used to return a `pyarrow.RecordBatch` unless
   `table_batch_size` was passed. `table_batch_size` now only sets the maximum chunk size of the
