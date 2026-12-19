@@ -68,6 +68,8 @@ coverage.xml
 
 # Sphinx documentation
 docs/_build/
+# Built by `just docs`.
+/disco-parquet-pyo3/site/
 
 # PyCharm
 .idea/

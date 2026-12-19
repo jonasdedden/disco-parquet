@@ -1,0 +1,74 @@
+name: Docs
+
+# Publishes the site built by `just docs` to GitHub Pages, one copy per version, with `mike`.
+# `ci.yml` checks that it builds; this only deploys.
+on:
+  push:
+    branches: [main]
+    # Only what the site is built from.
+    paths:
+      - README.md
+      - CHANGELOG.md
+      - disco-parquet-pyo3/python/**
+      - disco-parquet-pyo3/scripts/**
+      - disco-parquet-pyo3/mkdocs.yml
+      - disco-parquet-pyo3/pyproject.toml
+      - disco-parquet-pyo3/uv.lock
+      - .github/workflows/docs.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# Nothing gets a token it does not need; the job opts back in below.
+permissions: {}
+
+# `gh-pages` is a single branch that every deploy commits to, so a release landing while a `main`
+# push is mid-deploy would race. Queue instead of cancelling: a skipped deploy would leave that
+# version stale.
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: mike deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # mike commits the built site to `gh-pages`
+    defaults:
+      run:
+        working-directory: disco-parquet-pyo3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # mike needs the `gh-pages` history to add a version to it.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+
+      # mike writes a commit, so it needs an author.
+      - name: git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # `dev` follows main, so the unreleased docs are always readable without touching what
+      # `stable` points at. Until the first release there is no `stable`, so the site root sends
+      # readers to `dev` instead.
+      - name: deploy dev
+        if: github.event_name != 'release'
+        run: |
+          uv run --frozen --no-build --only-group docs mike deploy -F mkdocs.yml --push --update-aliases dev
+          if ! uv run --frozen --no-build --only-group docs mike list -F mkdocs.yml stable >/dev/null 2>&1; then
+            uv run --frozen --no-build --only-group docs mike set-default -F mkdocs.yml --push dev
+          fi
+
+      # The tag is `vX.Y.Z`; the docs version is `X.Y.Z`. `--update-aliases` moves `stable` off the
+      # previous release, and the site root follows `stable` from now on.
+      - name: deploy release
+        if: github.event_name == 'release'
+        run: |
+          uv run --frozen --no-build --only-group docs mike deploy -F mkdocs.yml --push --update-aliases "${GITHUB_REF_NAME#v}" stable
+          uv run --frozen --no-build --only-group docs mike set-default -F mkdocs.yml --push stable

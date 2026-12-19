@@ -91,6 +91,25 @@ jobs:
       - run: just lint-check
         working-directory: disco-parquet-pyo3
 
+  docs:
+    # `--strict` turns every warning into a failure: a broken link, an unresolvable cross-reference,
+    # or a docstring documenting an argument the signature no longer has. That is what keeps the
+    # published docs from rotting. griffe reads the sources and the committed stub without importing
+    # them, so this needs neither the Rust toolchain nor a build. Deploying is `docs.yml`'s job.
+    name: Docs (properdocs --strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just docs
+        working-directory: disco-parquet-pyo3
+
   stubtest:
     # `mypy` only proves the stub is self-consistent; nothing there checks it against the API the
     # extension module actually exposes. `stubtest` imports the built module and compares, which is

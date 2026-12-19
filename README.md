@@ -1,4 +1,12 @@
-# disco-parquet Tech Docs
+# disco-parquet
+
+[![CI](https://github.com/jonasdedden/disco-parquet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jonasdedden/disco-parquet/actions/workflows/ci.yml)
+[![Documentation](https://img.shields.io/badge/docs-github.io-blue.svg)](https://jonasdedden.github.io/disco-parquet/)
+[![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fjonasdedden%2Fdisco-parquet%2Fmain%2Fdisco-parquet-pyo3%2Fpyproject.toml)](https://github.com/jonasdedden/disco-parquet/blob/main/disco-parquet-pyo3/pyproject.toml)
+[![MSRV](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjonasdedden%2Fdisco-parquet%2Fmain%2FCargo.toml&query=%24.workspace.package%5B%27rust-version%27%5D&label=MSRV&logo=rust)](https://github.com/jonasdedden/disco-parquet/blob/main/Cargo.toml)
+[![Types: mypy --strict](https://img.shields.io/static/v1?label=types&message=mypy%20--strict&color=2a6db2)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 
 This is a Python package written in Rust offering readers, writers and miscellaneous other tooling for Parquet data
 (both individual files as well as datasets).
@@ -7,6 +15,11 @@ It builds on the [Apache Arrow](https://arrow.apache.org/docs/index.html) framew
 [arrow-rs crate](https://docs.rs/crate/arrow/latest) ([GitHub](https://github.com/apache/arrow-rs)).
 
 ### Documentation
+
+The documentation is published at <https://jonasdedden.github.io/disco-parquet/>, with the
+[API reference](https://jonasdedden.github.io/disco-parquet/dev/reference/disco/parquet/) for every class and
+function of `disco.parquet`. It is generated from the docstrings, which are also what your editor shows. To build it
+locally, run `just docs` or `just docs-serve` in `disco-parquet-pyo3/`.
 
 ## Features
 
