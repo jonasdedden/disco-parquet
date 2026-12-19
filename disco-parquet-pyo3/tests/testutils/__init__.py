@@ -71,6 +71,11 @@ class IOStats(NamedTuple):
         return sum(self.bytes_transferred.values())
 
 
+def div_ceil(a: int, b: int) -> int:
+    """Integer division a/b, rounded up: how many groups of `b` it takes to hold `a`."""
+    return -(-a // b)
+
+
 def strace_script(
     script_path: Path, events: str, python_executable: str | None = None, additional_args: Sequence[str] = ()
 ) -> SubprocessOutput:

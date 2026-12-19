@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
+  are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs
   (the maintained continuation of MkDocs), Material and mkdocstrings. It holds the README, this
   changelog and an API reference rendered from the generated stub's
@@ -69,6 +71,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Breaking change**: `disco.parquet` is one flat namespace, like `pyarrow.parquet`, and
+  `disco.parquet.utils` is gone. `concat` is now imported from `disco.parquet` directly; the
+  `div_ceil` helper is no longer public. The API reference groups the namespace into sections
+  (reading, row selection, writing, write options, metadata, ...) instead.
+- Classes report `disco.parquet` as their module, so reprs, error messages and `help()` show
+  `disco.parquet.ParquetFile` rather than `builtins.ParquetFile`.
 - **Breaking change**: column statistics are removed, so that `disco.parquet` is only about reading
   and writing Parquet files and datasets. This removes `ParquetFile.column_statistics`,
   `ParquetDataset.column_statistics` and the `Statistics` class, along with the

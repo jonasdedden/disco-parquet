@@ -63,7 +63,7 @@ trait WrapsBatchIterator: Sized {
 }
 
 /// Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
-#[pyclass(unsendable)]
+#[pyclass(unsendable, module = "disco.parquet")]
 #[pyo3(name = "DatasetRecordBatchIterator")]
 pub struct PyDatasetRecordBatchIterator(pub DatasetRecordBatchIterator);
 
@@ -96,7 +96,7 @@ impl PyDatasetRecordBatchIterator {
 }
 
 /// Batched iterator over pyarrow RecordBatch objects for Parquet Files.
-#[pyclass(unsendable)]
+#[pyclass(unsendable, module = "disco.parquet")]
 #[pyo3(name = "FileRecordBatchIterator")]
 pub struct PyFileRecordBatchIterator(pub FileRecordBatchIterator);
 

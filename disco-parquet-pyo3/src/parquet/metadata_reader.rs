@@ -1,5 +1,5 @@
+use crate::parquet::write_options::PyCompression;
 use crate::utils::pyarrow::PyArrow;
-use crate::utils::python::PyCompression;
 use arrow::datatypes::Schema;
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::{ParquetFileInfo, RowGroupMetadata};
@@ -10,7 +10,7 @@ use std::{collections::HashMap, path::PathBuf};
 /// RowGroupMetadata class for metadata about a row group.
 ///
 /// Tries to be similar to `pyarrow.parquet.RowGroupMetaData`.
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "RowGroupMetadata")]
 #[derive(Clone)]
 pub struct PyRowGroupMetadata(pub RowGroupMetadata);
@@ -74,7 +74,7 @@ impl PyRowGroupMetadata {
 /// or the aggregation of the data in many parquet file footers.
 ///
 /// Tries to be similar to `pyarrow.parquet.FileMetaData`.
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetMetadata")]
 #[derive(Clone)]
 pub struct PyParquetMetadata(pub Arc<ParquetMetadata>);
@@ -190,7 +190,7 @@ impl PyParquetMetadata {
 
 /// A class containing information about how many row groups and how many rows per row group a
 /// Parquet files contains.
-#[pyclass(eq, hash, frozen)]
+#[pyclass(eq, hash, frozen, module = "disco.parquet")]
 #[pyo3(name = "ParquetFileInfo")]
 #[derive(Clone, PartialEq, Hash)]
 pub struct PyParquetFileInfo(pub ParquetFileInfo);

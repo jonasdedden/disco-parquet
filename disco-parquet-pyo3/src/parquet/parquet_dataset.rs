@@ -1,6 +1,8 @@
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
+use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use pyo3;
+use pyo3::FromPyObject;
 use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::path::PathBuf;
 
@@ -8,7 +10,6 @@ use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::utils::python::PyUseMetadataFileParam;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME,
     DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
@@ -54,7 +55,7 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 ///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
 ///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
 ///         read-ahead entirely.
-#[pyclass(subclass)]
+#[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetDataset")]
 pub struct PyParquetDataset(pub ParquetDataset);
 
@@ -288,5 +289,21 @@ impl PyParquetDataset {
 
     fn __repr__(&self) -> String {
         self.__str__()
+    }
+}
+
+/// `metadata_sidecar_file`: a path to the sidecar file, or whether to use the default one.
+#[derive(FromPyObject)]
+pub enum PyUseMetadataFileParam {
+    PathLike(String),
+    Bool(bool),
+}
+
+impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
+    fn from(val: PyUseMetadataFileParam) -> Self {
+        match val {
+            PyUseMetadataFileParam::PathLike(path) => Self::PathLike(path),
+            PyUseMetadataFileParam::Bool(b) => Self::Bool(b),
+        }
     }
 }

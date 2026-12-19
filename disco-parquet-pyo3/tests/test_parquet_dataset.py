@@ -21,7 +21,6 @@ from disco.parquet import (
     RowSelector,
     repartition_dataset,
 )
-from disco.parquet.utils import div_ceil
 from tests.conftest import (
     DEFAULT_METADATA_FILENAME,
     ParquetColumnRequestParams,
@@ -30,7 +29,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
+from tests.testutils import IOEvent, div_ceil, requires_strace, trace_io_syscalls
 
 
 def read_entire_dataset(dataset: ParquetDataset) -> list[dict[str, Any]]:

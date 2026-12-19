@@ -5,9 +5,11 @@ The prose pages are Markdown files at the repository root, which are also read o
 here, with the links that only make sense in one of those places rewritten for the other.
 
 There is also one API page per public module, so a new module appears in the nav without this file
-or `mkdocs.yml` being touched.
+or `mkdocs.yml` being touched. `disco.parquet` itself is one flat namespace, like
+`pyarrow.parquet`, so its page is split into the sections below instead.
 """
 
+import ast
 import re
 from pathlib import Path
 
@@ -20,6 +22,57 @@ SRC = PACKAGE_ROOT / "python"
 # A link into the published site, with whatever version segment it carries. Inside the site the
 # same link has to be relative, or a page served under one version would send the reader to another.
 SITE_PAGE = re.compile(r"https://jonasdedden\.github\.io/disco-parquet/[^/]+/([\w/]+?)/?(?=[)#])")
+
+
+# The sections of the `disco.parquet` page, in order. Every name in `disco.parquet.__all__` has to be
+# in exactly one of them, which is checked below, so a newly exported name cannot go undocumented.
+SECTIONS: dict[str, list[str]] = {
+    "Reading": ["ParquetFile", "ParquetDataset", "FileRecordBatchIterator", "DatasetRecordBatchIterator"],
+    "Row selection": ["RowSelection", "RowSelector", "RowSelectionPolicy", "PageIndexPolicy"],
+    "Writing": ["ParquetFileWriter", "ParquetDatasetWriter"],
+    "Write options": ["Compression", "ParquetCompression", "EnabledStatistics", "WriterVersion", "ColumnPath"],
+    "Metadata": ["ParquetMetadata", "RowGroupMetadata", "ParquetFileInfo"],
+    "Dataset operations": ["repartition_dataset", "concat"],
+    "Schema casting": ["cast_array", "cast_record_batch"],
+    "Storage": ["S3Config"],
+    "Defaults": [
+        "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
+        "DEFAULT_NUM_ROWS_PER_FILE",
+        "DEFAULT_COMPRESSION",
+        "DEFAULT_WRITER_VERSION",
+        "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
+        "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
+        "DEFAULT_FILE_BUFFER_SIZE",
+    ],
+    "Arrow PyCapsule protocols": ["ArrowArrayExportable", "ArrowSchemaExportable", "ArrowStreamExportable"],
+}
+
+
+def exported_names(init: Path) -> list[str]:
+    """`__all__` of a package, read without importing it (which would need the compiled module)."""
+    for node in ast.parse(init.read_text()).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            return [ast.literal_eval(element) for element in node.value.elts]  # type: ignore[attr-defined]
+    raise ValueError(f"{init} has no __all__")
+
+
+def sectioned_page(module: str, init: Path) -> str:
+    """The API page of a flat namespace: its docstring, then each member under its section."""
+    listed = [name for names in SECTIONS.values() for name in names]
+    exported = exported_names(init)
+    duplicates = sorted({name for name in listed if listed.count(name) > 1})
+    unlisted = sorted(set(exported) - set(listed))
+    unknown = sorted(set(listed) - set(exported))
+    if duplicates or unlisted or unknown:
+        raise ValueError(
+            f"SECTIONS in {__file__} is out of step with {module}.__all__: "
+            f"in more than one section {duplicates}, in no section {unlisted}, not exported {unknown}"
+        )
+    page = [f"---\ntitle: {module}\n---\n", f"::: {module}\n    options:\n      members: false\n"]
+    for section, names in SECTIONS.items():
+        page.append(f"## {section}\n")
+        page.extend(f"::: {module}.{name}\n    options:\n      heading_level: 3\n" for name in names)
+    return "\n".join(page)
 
 
 def site_link(match: re.Match[str]) -> str:
@@ -59,7 +112,10 @@ for path in sorted([*SRC.rglob("*.py"), *SRC.rglob("*.pyi")]):
     module = ".".join(parts)
     # Without an explicit title a page is named after its file, which would render a package's
     # index page as "Index".
-    publish(f"---\ntitle: {module}\n---\n\n::: {module}\n", str(Path("reference", doc)))
+    if module == "disco.parquet":
+        publish(sectioned_page(module, path), str(Path("reference", doc)))
+    else:
+        publish(f"---\ntitle: {module}\n---\n\n::: {module}\n", str(Path("reference", doc)))
 
 # `literate-nav` reads this to build the API nav, but it is still rendered as a page. Nothing links
 # to it; this keeps it out of the search index too.

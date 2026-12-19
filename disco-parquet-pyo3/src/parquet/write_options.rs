@@ -1,10 +1,9 @@
+//! The options the writers take: compression, statistics, format version and column paths.
+
 use disco_parquet_core::parquet::constants::DEFAULT_WRITER_VERSION;
-use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use log::warn;
-use parquet::arrow::arrow_reader::RowSelectionPolicy;
 use parquet::basic::{BrotliLevel, Compression, GzipLevel, ZstdLevel};
 use parquet::errors::ParquetError;
-use parquet::file::metadata::PageIndexPolicy;
 use parquet::file::properties::{EnabledStatistics, WriterVersion};
 use parquet::schema::types::ColumnPath;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -36,7 +35,7 @@ use std::str::FromStr;
 /// - gzip: 0..10 (6)
 /// - brotli: 0..11 (1)
 /// - zstd: 1..22 (1)
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "Compression")]
 pub struct PyCompression(pub Compression);
 
@@ -222,7 +221,7 @@ impl TryFrom<&str> for PyCompression {
     }
 }
 
-#[pyclass]
+#[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ColumnPath")]
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct PyColumnPath(pub ColumnPath);
@@ -289,7 +288,7 @@ impl PyColumnPath {
 ///         Setting this option will store one set of statistics for each relevant
 ///         column for each page and row group. The more row groups and the more
 ///         pages written, the more statistics will be stored.
-#[pyclass(rename_all = "UPPERCASE", from_py_object)]
+#[pyclass(rename_all = "UPPERCASE", from_py_object, module = "disco.parquet")]
 #[pyo3(name = "EnabledStatistics")]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PyEnabledStatistics {
@@ -308,22 +307,12 @@ impl From<PyEnabledStatistics> for EnabledStatistics {
     }
 }
 
-#[derive(FromPyObject)]
-pub enum PyUseMetadataFileParam {
-    PathLike(String),
-    Bool(bool),
-}
-
-impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
-    fn from(val: PyUseMetadataFileParam) -> Self {
-        match val {
-            PyUseMetadataFileParam::PathLike(path) => Self::PathLike(path),
-            PyUseMetadataFileParam::Bool(b) => Self::Bool(b),
-        }
-    }
-}
-
-#[pyclass(name = "WriterVersion", rename_all = "UPPERCASE", from_py_object)]
+#[pyclass(
+    name = "WriterVersion",
+    rename_all = "UPPERCASE",
+    from_py_object,
+    module = "disco.parquet"
+)]
 #[derive(Clone)]
 pub enum PyWriterVersion {
     /// Parquet format version 1.0
@@ -369,50 +358,6 @@ impl From<WriterVersion> for PyWriterVersion {
         match value {
             WriterVersion::PARQUET_1_0 => Self::V1_0,
             WriterVersion::PARQUET_2_0 => Self::V2_0,
-        }
-    }
-}
-
-/// Describes the policy for reading page indexes
-#[pyclass(name = "PageIndexPolicy", rename_all = "UPPERCASE", from_py_object)]
-#[derive(Clone)]
-pub enum PyPageIndexPolicy {
-    /// Do not read the page index.
-    Skip,
-    /// Read the page index if it exists, otherwise do not error.
-    Optional,
-    /// Require the page index to exist, and error if it does not.
-    Required,
-}
-
-impl From<PyPageIndexPolicy> for PageIndexPolicy {
-    fn from(value: PyPageIndexPolicy) -> Self {
-        match value {
-            PyPageIndexPolicy::Skip => Self::Skip,
-            PyPageIndexPolicy::Optional => Self::Optional,
-            PyPageIndexPolicy::Required => Self::Required,
-        }
-    }
-}
-
-/// Policy for picking a strategy to materialise [`RowSelection`] during execution.
-///
-/// Note that this is a user-provided preference, and the actual strategy used
-/// may differ based on safety considerations (e.g. page skipping).
-#[pyclass(name = "RowSelectionPolicy", rename_all = "UPPERCASE", from_py_object)]
-#[derive(Clone)]
-pub enum PyRowSelectionPolicy {
-    /// Use a queue of [`RowSelector`] values
-    Selectors,
-    /// Use a boolean mask to materialise the selection
-    Mask,
-}
-
-impl From<PyRowSelectionPolicy> for RowSelectionPolicy {
-    fn from(value: PyRowSelectionPolicy) -> Self {
-        match value {
-            PyRowSelectionPolicy::Selectors => Self::Selectors,
-            PyRowSelectionPolicy::Mask => Self::Mask,
         }
     }
 }

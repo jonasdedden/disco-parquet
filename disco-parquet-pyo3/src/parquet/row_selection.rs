@@ -21,7 +21,7 @@ use pyo3::{Bound, PyResult, pyclass, pymethods};
 ///     # Skip 5 rows
 ///     skip = RowSelector.skip(5)
 ///     ```
-#[pyclass(from_py_object)]
+#[pyclass(from_py_object, module = "disco.parquet")]
 #[pyo3(name = "RowSelector")]
 #[derive(Clone)]
 pub struct PyRowSelector(pub RowSelector);
@@ -92,7 +92,7 @@ impl PyRowSelector {
 ///         RowSelector.select(10),
 ///     ])
 ///     ```
-#[pyclass(from_py_object)]
+#[pyclass(from_py_object, module = "disco.parquet")]
 #[pyo3(name = "RowSelection")]
 #[derive(Clone)]
 pub struct PyRowSelection(pub RowSelection);
