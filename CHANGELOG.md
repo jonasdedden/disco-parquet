@@ -56,6 +56,36 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- **Breaking change**: `ParquetFile.read_row_group` always returns a `pyarrow.Table`, like
+  `pyarrow.parquet.ParquetFile.read_row_group`. It used to return a `pyarrow.RecordBatch` unless
+  `table_batch_size` was passed. `table_batch_size` now only sets the maximum chunk size of the
+  table. A row group too large for a single batch is no longer an error but a multi-chunk table.
+- The type stub is generated rather than hand-written. The hand-maintained
+  `python/disco/parquet/__init__.pyi` is replaced by `python/disco/parquet/_lib.pyi`, produced by
+  stock `maturin generate-stubs` from PyO3's `experimental-inspect` introspection data (`just stubs`)
+  and held fresh by a `stubs-check` CI job. It passes `mypy --strict` and `stubtest`.
+  User-visible consequence: `read_row_batches` now returns the named iterator classes `FileRecordBatchIterator` /
+  `DatasetRecordBatchIterator` (exported from `disco.parquet._lib`) instead of `Any`; integer
+  parameters accept any `SupportsIndex`.
+- **Not for release yet**: PyO3 0.29 → 0.30.1, which needs arrow-rs on pyo3 0.30. No arrow-rs
+  release has that yet, so `arrow`/`parquet` are pinned to the git head of apache/arrow-rs#11692
+  (60.2.0 + the bump). Switch back to a crates.io version once one is out.
+- The pinned Rust toolchain moves to 1.100 and the MSRV (`rust-version`) from 1.88 to 1.95, which
+  object_store 0.14.3 and parking_lot 0.13 require. Every crate now inherits `rust-version`, so
+  Cargo's MSRV-aware resolver honours it.
+- arrow-rs 59.1 → 60.2, object_store 0.13 → 0.14, pyo3-file 0.17 → 0.19, pyo3-log 0.13.4 → 0.13.5.
+  `RowGroupMetadata.ordinal` is an `i32` upstream now. `ParquetObjectReader` is deprecated upstream
+  (apache/arrow-rs#10308); the uses are marked `#[expect(deprecated)]` until they are migrated.
+- `ParquetCompression` is a plain alias for a union of single-value `Literal`s rather than a PEP 695
+  `type` alias, so that `stubtest` can verify it without an allowlist. Type checkers see the same
+  type. At runtime it is now a `typing.Union`, so `typing.get_args(ParquetCompression)` returns the
+  `Literal`s rather than the strings.
+- `ArrowSchemaExportable` / `ArrowArrayExportable` / `ArrowStreamExportable` now type their
+  arguments and results as `CapsuleType` rather than `object`, which is what the PyCapsule interface
+  passes and what `pyarrow-stubs` declares, so pyarrow's own classes satisfy them.
+- `disco.parquet.utils.concat` typed `column_compression` as `dict[ColumnPath | str, ...]`, but the
+  writers reject a `ColumnPath` instance outright — the accepted key is a `str` or a sequence of
+  `str`. Annotation only; no runtime behaviour changed.
 - **Breaking change**: Ray support is removed. The `disco.parquet.ray_utils` module, the `ray`
   optional dependency and extra, and their tests are gone. Ray Data changed its default block
   parallelism in 2.55, so `ray_utils.repartition_dataset` no longer produced the row group sizes it

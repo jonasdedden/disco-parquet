@@ -527,7 +527,7 @@ TEST_CASES = [
             },
         ),
         pa.schema(
-            fields=[pa.field("column2", pa.float64()), pa.field("column1", pa.int64())],  # type: ignore[arg-type]
+            fields=[pa.field("column2", pa.float64()), pa.field("column1", pa.int64())],
         ),
     ),
 ]
@@ -656,10 +656,10 @@ def test_parquet_file_read_row_group_with_explicit_schema(
 ) -> None:
     path, data, _ = parquet_data_request
     first_file = path / sorted(os.listdir(path))[0]
-    record_batch_from_single_row_group = ParquetFile(first_file).read_row_group(
+    table_from_single_row_group = ParquetFile(first_file).read_row_group(
         row_group_id=0, schema=PyCapsuleArrowSchemaAdapter(target_schema) if use_pycapsule_adapter else target_schema
     )
-    coerced_data = record_batch_from_single_row_group.to_pylist(maps_as_pydicts="strict")
+    coerced_data = table_from_single_row_group.to_pylist(maps_as_pydicts="strict")
     for input_row, output_row in zip(
         data,
         coerced_data,

@@ -26,8 +26,7 @@ mod utils;
 #[pyo3::pymodule]
 mod _lib {
     use disco_parquet_core::parquet::constants as core_constants;
-    use pyo3::prelude::PyModule;
-    use pyo3::{Bound, PyResult};
+    use pyo3::PyResult;
 
     #[pymodule_export]
     use crate::parquet::metadata_reader::{
@@ -39,6 +38,13 @@ mod _lib {
     use crate::parquet::parquet_file::PyParquetFile;
     #[pymodule_export]
     use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
+    // Exported from `_lib` only, not re-exported from `disco.parquet`: nobody constructs these, but
+    // they are what `read_row_batches` returns, and a `#[pyclass]` that no module exports is
+    // introspected as `Any` because the stub has no name to point at.
+    #[pymodule_export]
+    use crate::parquet::record_data_reader::{
+        PyDatasetRecordBatchIterator, PyFileRecordBatchIterator,
+    };
     #[pymodule_export]
     use crate::parquet::repartition::repartition_dataset;
     #[pymodule_export]
@@ -81,16 +87,14 @@ mod _lib {
     #[pymodule_export]
     const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();
 
-    // `pyo3_log` has to be wired up while the module is initialising, and PyO3 cannot introspect
-    // the body of a `#[pymodule_init]`, so its presence alone makes the generated stub carry a
-    // `def __getattr__(name: str) -> Incomplete: ...` catch-all. Everything that can be stated
-    // declaratively is therefore stated above, leaving this function with only the side effect
-    // that has nowhere else to live.
-    // The macro expands the call as `init(module)?`, so the return type has to be a `Result` even
-    // though nothing in here can fail.
+    // `pyo3_log` has to be wired up while the module is initialising, which needs a
+    // `#[pymodule_init]`. Declared without the module argument on purpose: PyO3 then knows it
+    // cannot add members, so the generated stub stays complete (no `__getattr__` catch-all) and
+    // keeps its `__all__`. The macro expands the call as `init()?`, so the return type has to be a
+    // `Result` even though nothing in here can fail.
     #[allow(clippy::unnecessary_wraps)]
     #[pymodule_init]
-    fn init(_m: &Bound<'_, PyModule>) -> PyResult<()> {
+    fn init() -> PyResult<()> {
         pyo3_log::init();
         Ok(())
     }

@@ -10,7 +10,7 @@ use std::{collections::HashMap, path::PathBuf};
 /// RowGroupMetadata class for metadata about a row group.
 ///
 /// Tries to be similar to `pyarrow.parquet.RowGroupMetaData`.
-#[pyclass(skip_from_py_object)]
+#[pyclass]
 #[pyo3(name = "RowGroupMetadata")]
 #[derive(Clone)]
 pub struct PyRowGroupMetadata(pub RowGroupMetadata);
@@ -46,7 +46,7 @@ impl PyRowGroupMetadata {
 
     /// One-indexed ordinal location of the row group in the file.
     #[getter]
-    fn ordinal(&self) -> Option<i16> {
+    fn ordinal(&self) -> Option<i32> {
         self.0.ordinal
     }
 
@@ -74,7 +74,7 @@ impl PyRowGroupMetadata {
 /// or the aggregation of the data in many parquet file footers.
 ///
 /// Tries to be similar to `pyarrow.parquet.FileMetaData`.
-#[pyclass(skip_from_py_object)]
+#[pyclass]
 #[pyo3(name = "ParquetMetadata")]
 #[derive(Clone)]
 pub struct PyParquetMetadata(pub Arc<ParquetMetadata>);
@@ -190,7 +190,7 @@ impl PyParquetMetadata {
 
 /// A class containing information about how many row groups and how many rows per row group a
 /// Parquet files contains.
-#[pyclass(eq, hash, frozen, skip_from_py_object)]
+#[pyclass(eq, hash, frozen)]
 #[pyo3(name = "ParquetFileInfo")]
 #[derive(Clone, PartialEq, Hash)]
 pub struct PyParquetFileInfo(pub ParquetFileInfo);

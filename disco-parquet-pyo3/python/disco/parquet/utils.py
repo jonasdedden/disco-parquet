@@ -13,7 +13,6 @@ from . import (
     DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
     ArrowSchemaExportable,
-    ColumnPath,
     Compression,
     EnabledStatistics,
     ParquetDataset,
@@ -42,7 +41,10 @@ def concat(
     writer_version: WriterVersion = DEFAULT_WRITER_VERSION,
     target_rows_per_row_group: int = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
     target_rows_per_file: int = DEFAULT_NUM_ROWS_PER_FILE,
-    column_compression: dict[ColumnPath | str, Compression | str] | None = None,
+    # Not `ColumnPath` — the writers extract their keys through `PyColumnPath::extract`, which
+    # accepts a `str` or a sequence of `str` and rejects a `ColumnPath` instance outright. Kept in
+    # step with the generated `_lib.pyi`, which is what actually reaches the extension.
+    column_compression: dict[str | Sequence[str], Compression | str] | None = None,
     compression: str | None = DEFAULT_COMPRESSION,
     statistics_enabled: EnabledStatistics | None = None,
     statistics_truncate_length: int | None = DEFAULT_STATISTICS_TRUNCATE_LENGTH,

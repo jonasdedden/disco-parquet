@@ -403,17 +403,17 @@ def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
 
 @requires_strace
 @pytest.mark.file_buffering
-# Unlike read-ahead, write buffering is not clamped and keeps paying off all the way up: the whole
-# output is written through it, so the count keeps falling until one buffer holds the file. The large
-# sizes therefore stay. Below 8 KiB nothing changes, so `None` (unbuffered) and 1 (smallest buffered)
-# cover that end between them.
+# Since arrow-rs 60 (apache/arrow-rs#10353) buffered pages are spliced with `write_all` instead of
+# `io::copy`, whose internal 8 KiB buffer is what used to make the syscall count scale with
+# `file_buffer_size` (on 59.1.0 this swept 1026 → 513 → 9 → 1). It now takes 3 writes at any buffer
+# size below the whole file, and 1 once a single buffer holds it.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
     [
-        (None, 1026),
-        (1, 1026),
-        (16 * 1024, 513),
-        (1024**2, 9),
+        (None, 3),
+        (1, 3),
+        (16 * 1024, 3),
+        (1024**2, 3),
         (16 * 1024**2, 1),
     ],
 )
@@ -474,17 +474,15 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
 
 @requires_strace
 @pytest.mark.file_buffering
-# Unlike read-ahead, write buffering is not clamped and keeps paying off all the way up: the whole
-# output is written through it, so the count keeps falling until one buffer holds the file. The large
-# sizes therefore stay. Below 8 KiB nothing changes, so `None` (unbuffered) and 1 (smallest buffered)
-# cover that end between them.
+# Ten files' worth of the same counts as `test_write_file_with_io_buffering`; see the note there
+# for why the sweep flattened.
 @pytest.mark.parametrize(
     "file_buffer_size,expected_write_syscalls",
     [
-        (None, 10260),
-        (1, 10260),
-        (16 * 1024, 5130),
-        (1024**2, 90),
+        (None, 30),
+        (1, 30),
+        (16 * 1024, 30),
+        (1024**2, 30),
         (16 * 1024**2, 10),
     ],
 )

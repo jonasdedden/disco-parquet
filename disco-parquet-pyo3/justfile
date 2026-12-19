@@ -62,12 +62,18 @@ lock:
 @pdoc: base-install
     just run_grp lint -- pdoc -t docs/themes/rust -d google disco.parquet._lib
 
-# Generates type stubs from the PyO3 introspection data into 'out_dir', for comparison against the
-# hand-written 'python/disco/parquet/__init__.pyi'. See docs/experimental-inspect-evaluation.md for
-# why the generated stubs are not the ones we ship.
-[group('docs')]
-@stubs out_dir="../target/stubs":
-    just run_grp build -- maturin generate-stubs -F experimental-inspect -o {{out_dir}}
+# Regenerates the shipped type stub 'python/disco/parquet/_lib.pyi' from the PyO3 introspection
+# data embedded in the extension. This file is generated, not written: edit the Rust and rerun.
+# It is committed as the generator writes it, and excluded from ruff for that reason.
+[group('stubs')]
+@stubs:
+    just run_grp build -- maturin generate-stubs -F experimental-inspect -o python
+
+# Fails if the committed stub is not what 'just stubs' produces from the current Rust source.
+[group('stubs')]
+@stubs-check: stubs
+    git diff --exit-code -- python/disco/parquet/_lib.pyi \
+        || (echo "'python/disco/parquet/_lib.pyi' is stale — run 'just stubs' and commit." && exit 1)
 
 # Installs dependencies, but no dev dependencies. Will skip building the package.
 [group('misc')]
@@ -109,15 +115,13 @@ lock:
 @mypy: base-install
     just run_grp lint -- mypy python tests
 
-# Checks the hand-written stub file against the actual runtime API of the built extension.
+# Checks the type stubs against the actual runtime API of the built extension.
 #
 # Deliberately not part of 'lint-check': this needs the compiled extension, and therefore a Rust
 # toolchain, whereas the rest of the Python linting only reads source. CI runs it as its own job.
 [group('linting - Python')]
 @stubtest: base-install develop
-    just run_grp lint -- python -m mypy.stubtest disco.parquet \
-        --mypy-config-file pyproject.toml \
-        --allowlist stubtest-allowlist.txt
+    just run_grp lint -- python -m mypy.stubtest disco.parquet --mypy-config-file pyproject.toml
 
 # Lints the Python package, tries to fix errors.
 [group('linting - Python')]

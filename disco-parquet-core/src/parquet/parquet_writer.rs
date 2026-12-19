@@ -1,7 +1,7 @@
 use crate::errors::DiscoParquetError;
 use crate::utils::fileutils::FileWriter;
 use arrow::array::RecordBatch;
-use arrow::datatypes::{Schema, SchemaRef};
+use arrow::datatypes::{Metadata, Schema, SchemaRef};
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_writer::ArrowWriterOptions;
 use parquet::basic::Compression;
@@ -14,12 +14,14 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub fn convert_arrow_metadata_to_parquet_metadata(
-    metadata: HashMap<String, String>,
-) -> Vec<KeyValue> {
+/// Copies Arrow schema metadata into Parquet footer key-value pairs.
+///
+/// Each key and value is cloned once. That cannot be avoided: `KeyValue` owns its strings, and the
+/// schema keeps its metadata, because the writer also embeds it in the footer's `ARROW:schema`.
+pub fn convert_arrow_metadata_to_parquet_metadata(metadata: &Metadata) -> Vec<KeyValue> {
     metadata
-        .into_iter()
-        .map(|(key, value)| KeyValue::new(key, value))
+        .iter()
+        .map(|(key, value)| KeyValue::new(key.clone(), value.clone()))
         .collect()
 }
 
@@ -78,7 +80,7 @@ fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterPr
         .set_writer_version(options.writer_version)
         .set_max_row_group_row_count(Some(options.target_rows_per_row_group.get()))
         .set_key_value_metadata(Some(convert_arrow_metadata_to_parquet_metadata(
-            schema.metadata.clone(),
+            &schema.metadata,
         )))
         .set_statistics_truncate_length(
             options
@@ -467,10 +469,14 @@ mod tests {
         buffer.len()
     }
 
-    /// Values larger than the data page size limit each land in their own page, and both encodings
-    /// that could deduplicate them work per page: the dictionary is abandoned once it outgrows its
-    /// limit, and DELTA_BYTE_ARRAY resets its prefix state at every page boundary. So output for a
-    /// column of large repeated values is the full raw size unless a limit is raised.
+    /// With the default limits, a column of large repeated values starts dictionary-encoded, and
+    /// the dictionary is abandoned once it outgrows its limit. Its page is still written, though,
+    /// so it costs one full copy of the value. Since arrow-rs 60 the values after the fallback
+    /// share a single DELTA_BYTE_ARRAY data page, which deduplicates them by prefix, so they cost
+    /// one more copy. That makes two in total. (arrow-rs 59 gave each value larger than the data
+    /// page size limit its own page, and DELTA_BYTE_ARRAY resets its prefix state at every page
+    /// boundary, so nothing was deduplicated and the output was the full raw size.) Getting down to
+    /// a single copy still needs the dictionary page size limit raised.
     ///
     /// This test exists so that a future arrow-rs upgrade which changes the behaviour again is
     /// noticed here rather than in the output size of real datasets.
@@ -486,11 +492,14 @@ mod tests {
         // minimum. 1 KiB of slack keeps this off that boundary without being a blanket "×2".
         let sized_for_one_value = NonZeroUsize::new(VALUE_LEN + 4 + 1024).unwrap();
 
-        // With the arrow-rs defaults nothing deduplicates: output is the full raw size.
+        // With the arrow-rs defaults: the abandoned dictionary page plus one deduplicated
+        // DELTA_BYTE_ARRAY page, i.e. about two copies of the value.
         let default_size = written_size(&options());
         assert!(
-            default_size as f64 > raw as f64 * 0.9,
-            "expected no deduplication at default limits, got {default_size} for {raw} raw bytes"
+            (2 * VALUE_LEN - VALUE_LEN / 10..2 * VALUE_LEN + VALUE_LEN / 10)
+                .contains(&default_size),
+            "expected about two {VALUE_LEN} byte copies at default limits, \
+             got {default_size} for {raw} raw bytes"
         );
 
         // Sized to the dictionary, output collapses to a single copy of the value plus indices.

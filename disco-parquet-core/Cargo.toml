@@ -4,6 +4,7 @@ description = "Core crate around Rust tooling for interacting with parquet files
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 thiserror = "2.0.19"

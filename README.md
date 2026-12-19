@@ -92,5 +92,5 @@ path = Path("test.parquet")
 with ParquetFileWriter(path, schema) as writer:
     writer.write_batch(batch)
 
-assert ParquetFile(path).read_row_group(0) == batch
+assert ParquetFile(path).read_row_group(0) == pyarrow.Table.from_batches([batch])
 ```

@@ -19,7 +19,12 @@ use parquet::arrow::arrow_reader::{
     ArrowReaderBuilder, ArrowReaderMetadata, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
-use parquet::arrow::async_reader::{ParquetObjectReader, ParquetRecordBatchStreamBuilder};
+// `ParquetObjectReader` is deprecated since arrow-rs 60 in favour of a hand-written
+// `AsyncFileReader` (apache/arrow-rs#10308). Migrating is its own change; until then the uses are
+// marked so that the deprecation stays visible without failing `warnings = "deny"`.
+#[expect(deprecated)]
+use parquet::arrow::async_reader::ParquetObjectReader;
+use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -115,11 +120,6 @@ fn apply_read_options<T>(
         builder = builder.with_row_selection_policy(policy);
     }
     Ok(builder)
-}
-
-pub enum RowGroupReadResult {
-    Single(RecordBatch),
-    Chunks(Vec<RecordBatch>),
 }
 
 pub struct DatasetRecordBatchIterator {
@@ -329,6 +329,7 @@ impl RemoteFileRecordBatchReader {
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
                 let object_path = ObjectStorePath::from(path.as_str());
+                #[expect(deprecated)]
                 let mut async_reader = ParquetObjectReader::new(store, object_path);
                 if let Some(len) = content_length {
                     async_reader = async_reader.with_file_size(len);
@@ -437,23 +438,23 @@ impl ParquetFile {
         }
     }
 
-    /// Read one row group, either as a single batch or, when `table_internal_batch_size` is set,
-    /// as a series of batches to be assembled into a `Table`.
+    /// Read one row group as a non-empty series of batches of at most `batch_size` rows each
+    /// (as few as possible when `None`).
     ///
     /// Overrides `row_group_ids` and `batch_size` on the supplied options; the rest of the request
     /// (projection, target schema, row selection) is honoured as given.
     pub fn read_single_row_group(
         &self,
         row_group_id: usize,
-        table_internal_batch_size: Option<usize>,
+        batch_size: Option<usize>,
         mut options: ReadOptions,
-    ) -> Result<RowGroupReadResult, DiscoParquetError> {
+    ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
         let path_buf = match &self.source {
             FileSource::Local(p) => p.clone(),
             FileSource::Remote { path, .. } => PathBuf::from(path),
         };
         options.row_group_ids = Some(vec![row_group_id]);
-        options.batch_size = table_internal_batch_size.or(Some(MAX_BATCH_SIZE));
+        options.batch_size = batch_size.or(Some(MAX_BATCH_SIZE));
         let batches: Vec<RecordBatch> = self
             .init_row_batch_iterator(Arc::new(options))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -465,23 +466,7 @@ impl ParquetFile {
             });
         }
 
-        match table_internal_batch_size {
-            None => {
-                if batches.len() != 1 {
-                    return Err(DiscoParquetError::UnexpectedParquetDataState {
-                        path: path_buf,
-                        message: format!(
-                            "Expected single batch but found {} batches",
-                            batches.len()
-                        ),
-                    });
-                }
-                Ok(RowGroupReadResult::Single(
-                    batches.into_iter().next().unwrap(),
-                ))
-            }
-            Some(_) => Ok(RowGroupReadResult::Chunks(batches)),
-        }
+        Ok(batches)
     }
 }
 

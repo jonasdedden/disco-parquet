@@ -117,6 +117,31 @@ jobs:
       - run: just stubtest
         working-directory: disco-parquet-pyo3
 
+  stubs-fresh:
+    # `python/disco/parquet/_lib.pyi` is generated from the introspection data embedded in the
+    # extension, not written by hand. Nothing stops someone editing the Rust and forgetting to
+    # rerun `just stubs`, and the result would be a stub that `stubtest` still accepts for a while
+    # — it only compares what the stub *does* say. This job regenerates and fails on any diff.
+    name: Stub freshness (regenerate and diff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: python-test
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: disco-parquet-pyo3/uv.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just stubs-check
+        working-directory: disco-parquet-pyo3
+
   python-test:
     # Sharded because the two halves are almost exactly balanced (60s and 51s locally), so running
     # them in parallel roughly halves this job, which is the whole workflow's critical path. The

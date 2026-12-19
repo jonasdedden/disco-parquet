@@ -6,7 +6,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Final, Literal, NamedTuple, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol, TypeVar, cast
 
 import boto3
 import pyarrow
@@ -18,6 +18,9 @@ from pyarrow.dataset import WrittenFile
 from pyarrow.lib import Schema
 
 from disco.parquet import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamExportable, S3Config
+
+if TYPE_CHECKING:
+    from typing_extensions import CapsuleType
 
 DEFAULT_METADATA_FILENAME: Final[str] = "_metadata"
 type Primitive = str | bytes | float | int
@@ -286,20 +289,20 @@ def parquet_data_request(request: pytest.FixtureRequest, tmp_path: Path) -> Parq
         final_path = tmp_path
 
         def file_visitor(written_file: WrittenFile) -> None:
-            file_metadata.append(written_file.metadata)  # type: ignore[attr-defined]
+            assert written_file.metadata is not None
+            file_metadata.append(written_file.metadata)
 
         pyarrow.dataset.write_dataset(
             table,
             format="parquet",
             base_dir=final_path,
-            file_options=pyarrow.dataset.ParquetFileFormat().make_write_options(  # type: ignore[call-arg]
+            file_options=pyarrow.dataset.ParquetFileFormat().make_write_options(
                 compression=compression_codecs,
             ),
             max_rows_per_group=request.param.num_rows_per_row_group,
             min_rows_per_group=1,
             max_rows_per_file=request.param.num_rows_per_file,
-            # Pyarrow type hints for file_visitor are incorrect
-            file_visitor=file_visitor,  # type: ignore[arg-type]
+            file_visitor=file_visitor,
         )
         if metadata_filename := request.param.metadata_filename:
             merge_metadata_into_single_file(file_metadata, table.schema, final_path, metadata_filename)
@@ -337,7 +340,7 @@ def _make_s3_dataset_fixture(endpoint_url: str) -> S3DatasetFixture:
     s3.create_bucket(Bucket=S3_BUCKET)
 
     schema: pyarrow.Schema = pyarrow.schema(
-        [  # type: ignore[arg-type]
+        [
             pyarrow.field("idx", pyarrow.uint64()),
             pyarrow.field("value", pyarrow.string()),
         ]
@@ -353,19 +356,20 @@ def _make_s3_dataset_fixture(endpoint_url: str) -> S3DatasetFixture:
         tmp_path = Path(tmp_dir)
 
         def _file_visitor(written_file: WrittenFile) -> None:
-            collected_metadata.append(written_file.metadata)  # type: ignore[attr-defined]
+            assert written_file.metadata is not None
+            collected_metadata.append(written_file.metadata)
 
         pyarrow.dataset.write_dataset(
             table,
             format="parquet",
             base_dir=str(tmp_path),
-            file_options=pyarrow.dataset.ParquetFileFormat().make_write_options(  # type: ignore[call-arg]
+            file_options=pyarrow.dataset.ParquetFileFormat().make_write_options(
                 compression="snappy",
             ),
             max_rows_per_group=50,
             min_rows_per_group=1,
             max_rows_per_file=50,
-            file_visitor=_file_visitor,  # type: ignore[arg-type]
+            file_visitor=_file_visitor,
         )
 
         # Upload the generated parquet files using canonical key names
@@ -440,7 +444,7 @@ class PyCapsuleArrowSchemaAdapter(ArrowSchemaExportable):
         assert isinstance(obj, ArrowSchemaExportable)
         self.obj = obj
 
-    def __arrow_c_schema__(self) -> object:
+    def __arrow_c_schema__(self) -> CapsuleType:
         return self.obj.__arrow_c_schema__()
 
 
@@ -451,7 +455,7 @@ class PyCapsuleArrowArrayAdapter(ArrowArrayExportable):
         assert isinstance(obj, ArrowArrayExportable)
         self.obj = obj
 
-    def __arrow_c_array__(self, requested_schema: object | None = None) -> tuple[object, object]:
+    def __arrow_c_array__(self, requested_schema: CapsuleType | None = None) -> tuple[CapsuleType, CapsuleType]:
         return self.obj.__arrow_c_array__(requested_schema)
 
 
@@ -462,7 +466,7 @@ class PyCapsuleArrowStreamAdapter(ArrowStreamExportable):
         assert isinstance(obj, ArrowStreamExportable)
         self.obj = obj
 
-    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+    def __arrow_c_stream__(self, requested_schema: CapsuleType | None = None) -> CapsuleType:
         return self.obj.__arrow_c_stream__(requested_schema)
 
 

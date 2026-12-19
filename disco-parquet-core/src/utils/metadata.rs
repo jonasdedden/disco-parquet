@@ -6,6 +6,10 @@ use fs_err::tokio::File as AsyncFile;
 use futures::{FutureExt, future::BoxFuture};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
+// `ParquetObjectReader` is deprecated since arrow-rs 60 in favour of a hand-written
+// `AsyncFileReader` (apache/arrow-rs#10308). Migrating is its own change; until then the uses are
+// marked so that the deprecation stays visible without failing `warnings = "deny"`.
+#[expect(deprecated)]
 use parquet::arrow::async_reader::ParquetObjectReader;
 use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, MetadataFetch};
 use parquet::errors::ParquetError;
@@ -62,6 +66,7 @@ pub async fn get_metadata_for_path_async(
     };
     let object_path = ObjectStorePath::from(path);
     let try_fetch = || async {
+        #[expect(deprecated)]
         let mut reader = ParquetObjectReader::new(Arc::clone(&store), object_path.clone());
         let arc_meta = reader
             .get_metadata(None)

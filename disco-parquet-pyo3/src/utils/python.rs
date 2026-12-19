@@ -1,6 +1,3 @@
-use crate::utils::pyarrow::PyArrow;
-use arrow::array::RecordBatch;
-use arrow::pyarrow::Table;
 use disco_parquet_core::parquet::constants::DEFAULT_WRITER_VERSION;
 use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use log::warn;
@@ -14,8 +11,8 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PyType;
 // The `type_hint_*` macros recurse into themselves unqualified, so they have to be in scope by
 // name; `type_hint_union!(..)` alone does not compile.
-use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyResult, pyclass};
-use pyo3::{Python, pymethods};
+use pyo3::pymethods;
+use pyo3::{Borrowed, Bound, FromPyObject, PyAny, PyErr, PyResult, pyclass};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use std::str::FromStr;
@@ -322,34 +319,6 @@ impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
         match val {
             PyUseMetadataFileParam::PathLike(path) => Self::PathLike(path),
             PyUseMetadataFileParam::Bool(b) => Self::Bool(b),
-        }
-    }
-}
-
-pub enum PyRowGroupReadResult {
-    Single(PyArrow<RecordBatch>),
-    Chunks(PyArrow<Table>),
-}
-
-impl<'py> IntoPyObject<'py> for PyRowGroupReadResult {
-    type Target = PyAny;
-
-    type Output = Bound<'py, Self::Target>;
-
-    type Error = PyErr;
-
-    // A union rather than the two `@overload`s the hand-written stub uses: introspection has no way
-    // to express that `table_batch_size` is what discriminates the two.
-    #[cfg(feature = "experimental-inspect")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
-        <PyArrow<RecordBatch> as IntoPyObject<'py>>::OUTPUT_TYPE,
-        <PyArrow<Table> as IntoPyObject<'py>>::OUTPUT_TYPE
-    );
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, PyErr> {
-        match self {
-            Self::Single(batch) => batch.into_pyobject(py),
-            Self::Chunks(chunks) => chunks.into_pyobject(py),
         }
     }
 }
