@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- When the 64 KiB footer read returns a whole remote file or Python file-like object, both
+  `read()` and iteration use those bytes instead of fetching them again.
 - Remote files are read with fewer round trips (#28):
   - The next row groups are fetched while the current one is decoded: up to 8 row groups and
     64 MiB ahead, each row group with one `get_ranges` call, by following the scan plan of

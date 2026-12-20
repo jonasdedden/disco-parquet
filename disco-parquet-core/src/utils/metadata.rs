@@ -21,7 +21,7 @@ use tokio::sync::Semaphore;
 
 use crate::errors::DiscoParquetError;
 use crate::utils::object_store_reader::ObjectStoreReader;
-use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder};
+use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder, retry_store_error};
 
 struct AsyncFileMetadata {
     file: AsyncFile,
@@ -73,13 +73,7 @@ pub async fn get_metadata_for_path_async(
     };
     try_fetch
         .retry(retry_builder())
-        .when(|e: &DiscoParquetError| match e {
-            DiscoParquetError::ObjectStoreError(store_err) => !matches!(
-                store_err,
-                object_store::Error::NotFound { .. } | object_store::Error::PermissionDenied { .. }
-            ),
-            _ => false,
-        })
+        .when(retry_store_error)
         .await
 }
 
@@ -138,6 +132,13 @@ pub const FOOTER_PREFETCH: u64 = 64 * 1024;
 /// # Errors
 /// When the source cannot be read, or holds no valid footer.
 pub fn read_footer(reader: &SharedReadAt) -> Result<ParquetMetaData, DiscoParquetError> {
+    Ok(read_footer_with_file(reader)?.0)
+}
+
+/// Keep the bytes only when the first read already covered the entire file.
+pub(crate) fn read_footer_with_file(
+    reader: &SharedReadAt,
+) -> Result<(ParquetMetaData, Option<Bytes>), DiscoParquetError> {
     let size = reader.len();
     let mut fetch = FOOTER_PREFETCH.min(size);
     loop {
@@ -147,7 +148,7 @@ pub fn read_footer(reader: &SharedReadAt) -> Result<ParquetMetaData, DiscoParque
         let tail = reader.bytes_at(size - fetch, length)?;
         let mut parser = ParquetMetaDataReader::new();
         match parser.try_parse_sized(&tail, size) {
-            Ok(()) => return Ok(parser.finish()?),
+            Ok(()) => return Ok((parser.finish()?, (size <= FOOTER_PREFETCH).then_some(tail))),
             Err(ParquetError::NeedMoreData(needed))
                 if (needed as u64) > fetch && (needed as u64) <= size =>
             {
