@@ -2200,11 +2200,9 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   The retry only fired for object store errors, but those always arrived wrapped in a Parquet
   error, so it never fired. For the same reason, a failing remote read now raises <code>OSError</code>
   (<code>Object store error: ...</code>) instead of <code>ValueError</code> (<code>Parquet error: External(...)</code>).</li>
-<li>Dataset metadata is now deterministic. <code>schema</code>, <code>additional_schemas</code>, <code>version</code>, <code>created_by</code> and
-  <code>column_compression</code> were taken from whichever file footer a concurrent read happened to finish
-  first; they now always come from the dataset's alphanumerically first file. This was user-visible
-  through <code>repartition_dataset(preserve_compression=True)</code>, which could pick a different output
-  compression on different runs for a dataset whose files differ in compression.</li>
+<li>Dataset metadata is now deterministic. <code>schema</code>, <code>version</code>, <code>created_by</code> and <code>column_compression</code>
+  were taken from whichever file footer a concurrent read happened to finish first; they now always
+  come from the dataset's alphanumerically first file.</li>
 <li><code>ParquetDatasetWriter.close()</code> no longer fails when the writer received no batches and the output
   directory does not yet exist.</li>
 <li><code>ParquetDatasetWriter.is_closed()</code> returned <code>True</code> for a writer that had never been written to.</li>
@@ -2215,10 +2213,6 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   the sidecar could remain wrongly included in or excluded from the dataset.</li>
 <li>Reading a sidecar under a dataset path containing glob metacharacters either panicked (<code>[</code>
   unbalanced) or silently failed to find an existing sidecar (<code>[...]</code>, <code>*</code>).</li>
-<li><code>repartition_dataset(logging_frequency=0)</code> panicked with a division by zero; it now means
-  "disabled", the same as <code>None</code>.</li>
-<li><code>disco.parquet.utils.concat</code> raised <code>ZeroDivisionError</code> on an empty input, and its progress log
-  reported a row count one batch behind.</li>
 <li>Reading a local Parquet file no longer transfers the same bytes twice. Byte ranges are served by
   positioned reads (<code>pread</code>) from a single descriptor instead of a duplicated descriptor wrapped in a
   buffer, removing the read amplification a large <code>file_buffer_size</code> used to cause: on an 80 MiB
@@ -2238,9 +2232,31 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Breaking change</strong>: <code>disco.parquet</code> is one flat namespace, like <code>pyarrow.parquet</code>, and
-  <code>disco.parquet.utils</code> is gone. <code>concat</code> is now imported from <code>disco.parquet</code> directly; the
-  <code>div_ceil</code> helper is no longer public. The API reference groups the namespace into sections
-  (reading, row selection, writing, write options, metadata, ...) instead.</li>
+  <code>disco.parquet.utils</code> is gone, along with its <code>div_ceil</code> helper and <code>concat</code> (see below). The API
+  reference groups the namespace into sections (reading, row selection, writing, write options,
+  metadata, ...) instead.</li>
+<li><strong>Breaking change</strong>: the public API is trimmed to what has a counterpart in <code>pyarrow.parquet</code> or
+  arro3, so that <code>disco.parquet</code> is about reading and writing Parquet and nothing around it.
+  Removed, with what to use instead:</li>
+<li><code>repartition_dataset</code> and <code>concat</code>: read with <code>ParquetDataset</code>/<code>ParquetFile</code> and write the
+    batches with <code>ParquetDatasetWriter</code>/<code>ParquetFileWriter</code>.</li>
+<li><code>cast_array</code> and <code>cast_record_batch</code>: pass <code>schema=</code> to <code>read_row_batches</code>/<code>read_row_group</code>, or
+    cast with <code>pyarrow</code> (<code>Array.cast</code>, <code>RecordBatch.cast</code>).</li>
+<li><code>ParquetFileInfo</code>, <code>ParquetFile.file_info</code> and <code>gather_parquet_file_info</code> on both readers:
+    <code>metadata().row_groups</code>, whose entries carry <code>file_name</code> and <code>num_rows</code>.</li>
+<li><code>ParquetFile.head</code> and <code>ParquetFile.tail</code>: <code>RowSelection.range(0, n)</code> and
+    <code>RowSelection.range(num_rows - n, num_rows)</code>. To combine one with <code>RowSelection.intersection</code>,
+    which keeps whatever the longer operand selects past the end of the shorter one, spell out the
+    trailing skip as <code>head</code> did: <code>RowSelection.from_selectors([RowSelector.select(n),
+    RowSelector.skip(num_rows - n)])</code>.</li>
+<li>Dataset size estimates: <code>ParquetDataset.approx_num_rows</code>, the <code>max_files</code> parameter of
+    <code>ParquetDataset.metadata</code> (which is now always exact), and <code>approximated_with_num_files</code>,
+    <code>total_num_files</code>, <code>memory_size</code> and <code>additional_schemas</code> on <code>ParquetMetadata</code>. Use
+    <code>ParquetDataset.num_files</code> for the file count.</li>
+<li>The <code>ColumnPath</code> class: <code>column_compression</code> keys are column names, or sequences of names for
+    nested columns, as before.</li>
+<li>The <code>DEFAULT_*</code> constants. The defaults are those shown in the writers' signatures and
+    docstrings.</li>
 <li>Classes report <code>disco.parquet</code> as their module, so reprs, error messages and <code>help()</code> show
   <code>disco.parquet.ParquetFile</code> rather than <code>builtins.ParquetFile</code>.</li>
 <li><strong>Breaking change</strong>: column statistics are removed, so that <code>disco.parquet</code> is only about reading
