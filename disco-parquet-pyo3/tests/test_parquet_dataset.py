@@ -25,7 +25,8 @@ from tests.conftest import (
     ParquetDataRequest,
     ParquetDataRequestParams,
     S3DatasetFixture,
-    s3_config,
+    s3_options,
+    s3_url,
 )
 from tests.testutils import (
     IOEvent,
@@ -88,7 +89,7 @@ def test_basic_roundtrip(parquet_data_request: ParquetDataRequest) -> None:
     dataset = ParquetDataset(source=path)
 
     assert read_entire_dataset(dataset) == data
-    schema = ParquetFile(dataset.files[0]).metadata().schema
+    schema = ParquetFile(path / dataset.files[0]).metadata().schema
     assert schema.metadata == params.file_metadata
     assert schema.field("idx").metadata == params.columns["idx"].metadata
 
@@ -111,7 +112,7 @@ def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
     dataset = ParquetDataset(source=dataset_dir)
 
     assert dataset.num_files == 1
-    assert dataset.files == [first_file]
+    assert dataset.files == [first_file.name]
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
     assert dataset.metadata().num_rows == 3
 
@@ -121,14 +122,14 @@ def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
 
     # The existing instance still reports its snapshot.
     assert dataset.num_files == 1
-    assert dataset.files == [first_file]
+    assert dataset.files == [first_file.name]
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
     assert dataset.metadata().num_rows == 3
 
     # A fresh instance sees both files.
     reopened = ParquetDataset(source=dataset_dir)
     assert reopened.num_files == 2
-    assert reopened.files == [first_file, second_file]
+    assert reopened.files == [first_file.name, second_file.name]
     assert read_entire_dataset(reopened) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
     assert reopened.metadata().num_rows == 6
 
@@ -151,7 +152,7 @@ def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
     # Explicitly changing configuration is the one thing that forces a re-listing.
     dataset.exclude_files = None
     assert dataset.num_files == 2
-    assert dataset.files == [first_file, second_file]
+    assert dataset.files == [first_file.name, second_file.name]
 
 
 def assert_row_groups_cover_dataset(row_groups: dict[str, list[int]], params: ParquetDataRequestParams) -> None:
@@ -239,7 +240,7 @@ def test_row_groups_without_sidecar_metadata_file(parquet_data_request: ParquetD
 
     assert_row_groups_cover_dataset(row_groups, params)
     # Without a sidecar the footers are the source, so each file's entry is exactly its footer.
-    assert row_groups == {file.name: row_group_sizes(file) for file in dataset.files}
+    assert row_groups == {file: row_group_sizes(directory_path / file) for file in dataset.files}
 
 
 @pytest.mark.parametrize(
@@ -599,7 +600,7 @@ def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
     assert metadata.num_rows == 6
 
     file_list = dataset.files
-    assert set(file_list) == set([first_file, second_file])
+    assert set(file_list) == {first_file.name, second_file.name}
 
     time.sleep(0.01)
 
@@ -608,7 +609,7 @@ def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
     file_list = dataset.files
-    assert set(file_list) == set([first_file])
+    assert file_list == [first_file.name]
 
     dataset.exclude_files = None  # Include all files again
     metadata = dataset.metadata()
@@ -854,13 +855,13 @@ def test_row_selector(parquet_data_request: ParquetDataRequest) -> None:
 
 
 def test_parquet_dataset_from_s3_read_row_batches(s3_dataset: S3DatasetFixture) -> None:
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix)
+    dataset = ParquetDataset(s3_url(s3_dataset, s3_dataset.prefix), storage_options=s3_options(s3_dataset))
     actual = read_entire_dataset(dataset)
     assert actual == s3_dataset.data
 
 
 def test_parquet_dataset_from_s3_metadata(s3_dataset: S3DatasetFixture) -> None:
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix)
+    dataset = ParquetDataset(s3_url(s3_dataset, s3_dataset.prefix), storage_options=s3_options(s3_dataset))
     meta = dataset.metadata()
     assert meta.num_rows == len(s3_dataset.data)
     assert meta.num_row_groups == 2  # 2 files, 1 row group each
@@ -869,7 +870,9 @@ def test_parquet_dataset_from_s3_metadata(s3_dataset: S3DatasetFixture) -> None:
 
 def test_parquet_dataset_from_s3_metadata_cached(s3_dataset_mutable: S3DatasetFixture) -> None:
     """metadata() should return stale cached data even after a new file is added to the bucket."""
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset_mutable), s3_dataset_mutable.prefix)
+    dataset = ParquetDataset(
+        s3_url(s3_dataset_mutable, s3_dataset_mutable.prefix), storage_options=s3_options(s3_dataset_mutable)
+    )
     meta1 = dataset.metadata()
 
     # Copy one of the existing dataset files to a new key within the same prefix
@@ -899,10 +902,12 @@ def test_parquet_dataset_from_s3_metadata_cached(s3_dataset_mutable: S3DatasetFi
 
 def test_parquet_dataset_from_s3_metadata_sidecar(s3_dataset: S3DatasetFixture) -> None:
     """Using a sidecar _metadata key should return accurate metadata without scanning footers."""
-    dataset = ParquetDataset.from_s3(
-        s3_config(s3_dataset),
-        s3_dataset.prefix,
-        metadata_sidecar_key=s3_dataset.sidecar_key,
+    # Named from the root of the store, as the fixture keeps the sidecar outside the dataset.
+    assert s3_dataset.sidecar_key is not None
+    dataset = ParquetDataset(
+        s3_url(s3_dataset, s3_dataset.prefix),
+        storage_options=s3_options(s3_dataset),
+        metadata_sidecar_file=f"/{s3_dataset.sidecar_key}",
     )
     meta = dataset.metadata()
     assert meta.num_rows == len(s3_dataset.data)
@@ -910,13 +915,16 @@ def test_parquet_dataset_from_s3_metadata_sidecar(s3_dataset: S3DatasetFixture) 
 
 
 def test_parquet_dataset_from_s3_num_files(s3_dataset: S3DatasetFixture) -> None:
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix)
+    dataset = ParquetDataset(s3_url(s3_dataset, s3_dataset.prefix), storage_options=s3_options(s3_dataset))
     assert dataset.num_files == 2
 
 
 def test_parquet_dataset_from_s3_exclude_keys(s3_dataset: S3DatasetFixture) -> None:
-    first_key = f"{s3_dataset.prefix}part-01-of-02.parquet"
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix, exclude_keys=[first_key])
+    dataset = ParquetDataset(
+        s3_url(s3_dataset, s3_dataset.prefix),
+        storage_options=s3_options(s3_dataset),
+        exclude_files=["part-01-of-02.parquet"],
+    )
     assert dataset.num_files == 1
     actual = read_entire_dataset(dataset)
     # Only the second half of the data should be present
@@ -926,7 +934,9 @@ def test_parquet_dataset_from_s3_exclude_keys(s3_dataset: S3DatasetFixture) -> N
 @pytest.mark.parametrize("prefetch_files", [0, 1, 2, 10])
 def test_parquet_dataset_from_s3_prefetch_files_correct_data(s3_dataset: S3DatasetFixture, prefetch_files: int) -> None:
     """prefetch_files values (including > num_files) should all yield the same rows."""
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix, prefetch_files=prefetch_files)
+    dataset = ParquetDataset(
+        s3_url(s3_dataset, s3_dataset.prefix), storage_options=s3_options(s3_dataset), prefetch_files=prefetch_files
+    )
     assert read_entire_dataset(dataset) == s3_dataset.data
 
 
@@ -935,7 +945,11 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     s3_dataset: S3DatasetFixture, read_ahead_batches: int
 ) -> None:
     """read_ahead_batches values (including 0, which clamps to 1) should all yield the same rows."""
-    dataset = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix, read_ahead_batches=read_ahead_batches)
+    dataset = ParquetDataset(
+        s3_url(s3_dataset, s3_dataset.prefix),
+        storage_options=s3_options(s3_dataset),
+        read_ahead_batches=read_ahead_batches,
+    )
     assert read_entire_dataset(dataset) == s3_dataset.data
 
 
@@ -1036,12 +1050,12 @@ def test_set_metadata_sidecar_file_invalidates_cached_file_list(
 
     dataset = ParquetDataset(source=path)
     # Populate the file-list cache while the sidecar still counts as a plain data file.
-    files_before = [file_path.relative_to(path) for file_path in dataset.files]
-    assert sidecar in files_before
+    files_before = dataset.files
+    assert str(sidecar) in files_before
 
     dataset.metadata_sidecar_file = str(sidecar)
 
-    assert sidecar not in [file_path.relative_to(path) for file_path in dataset.files]
+    assert str(sidecar) not in dataset.files
     assert dataset.num_files == len(files_before) - 1
 
 
@@ -1083,7 +1097,7 @@ def test_unknown_column_name_raises(parquet_data_request: ParquetDataRequest) ->
     with pytest.raises(KeyError, match="Could not find column 'nope'"):
         list(dataset.read_row_batches(column_names=["nope"]))
 
-    file = ParquetFile(dataset.files[0])
+    file = ParquetFile(Path(dataset.source) / dataset.files[0])
     with pytest.raises(KeyError, match="Could not find column 'nope'"):
         list(file.read_row_batches(column_names=["nope"]))
 
@@ -1111,4 +1125,4 @@ def test_sidecar_exclusion_matches_whole_filename(tmp_path: Path) -> None:
     pyarrow.parquet.write_table(table, where=tmp_path / "part-0.parquet")
 
     dataset = ParquetDataset(source=tmp_path, metadata_sidecar_file="_metadata.parquet")
-    assert sorted(p.name for p in dataset.files) == ["data_metadata.parquet", "part-0.parquet"]
+    assert sorted(dataset.files) == ["data_metadata.parquet", "part-0.parquet"]

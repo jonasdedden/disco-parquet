@@ -20,7 +20,7 @@ use crate::parquet::{
     metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
-use crate::storage::store_from_url;
+use crate::storage::{relative_key, resolve_key, store_from_url};
 use crate::utils::fileutils::key_from_path;
 use crate::utils::metadata::{
     get_metadata_for_file, get_metadata_for_file_async, get_metadata_for_path_async,
@@ -37,15 +37,17 @@ pub struct LocalDatasetState {
 
 pub struct RemoteDatasetState {
     pub store: Arc<dyn ObjectStore>,
-    /// S3 key prefix, e.g. `"datasets/my-dataset/"`.  Always ends in `/` if non-empty.
+    /// The dataset's key prefix, e.g. `"datasets/my-dataset/"`. Always ends in `/` if non-empty.
     pub prefix: String,
-    /// Full object keys to exclude (exact match).
+    /// Full object keys to exclude (exact match), resolved by [`resolve_key`].
     pub exclude_keys: Option<Vec<String>>,
     cached_files: ArcSwapOption<Vec<PathBuf>>,
     /// Number of additional files to open and start fetching ahead of the current file.
     pub prefetch_files: usize,
     /// Number of decoded batches to buffer per open file ahead of the consumer.
     pub read_ahead_batches: usize,
+    /// The URL the dataset was opened from, if it was, to show as its source.
+    pub url: Option<String>,
 }
 
 pub enum DatasetSource {
@@ -57,10 +59,8 @@ pub struct ParquetDataset {
     pub source: DatasetSource,
     pub max_concurrent_io_ops: usize,
     pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
-    /// Optional sidecar metadata file/key.
-    ///
-    /// - Local datasets: filename (relative to the dataset directory), e.g. `"_metadata"`.
-    /// - Remote datasets: full object key, e.g. `"datasets/my-dataset/_metadata"`.
+    /// Optional sidecar metadata file, as given: relative to the dataset (e.g. `"_metadata"`), or
+    /// from the root of the filesystem or store if it starts with `/`.
     ///
     /// When `Some`, `get_metadata` reads from this location instead of scanning all footers.
     pub metadata_sidecar_file: Option<String>,
@@ -249,16 +249,7 @@ impl ParquetDataset {
         {
             return Err(DiscoParquetError::InvalidParquetDatasetSource(source));
         }
-        let metadata_sidecar_file = match metadata_sidecar_file {
-            UseMetadataFileParam::PathLike(path) => Some(path),
-            UseMetadataFileParam::Bool(use_default) => {
-                if use_default {
-                    Some(DEFAULT_METADATA_FILE_NAME.to_owned())
-                } else {
-                    None
-                }
-            }
-        };
+        let metadata_sidecar_file = metadata_sidecar_file.file_name();
         Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
         let exclude_files = exclude_files
             .map(|paths| generate_valid_exclusion_paths_in_dataset(paths.as_ref(), &source))
@@ -294,8 +285,8 @@ impl ParquetDataset {
         store: Arc<dyn ObjectStore>,
         prefix: String,
         max_concurrent_io_ops: usize,
-        exclude_keys: Option<Vec<String>>,
-        metadata_sidecar_key: Option<String>,
+        exclude_files: Option<Vec<String>>,
+        metadata_sidecar_file: Option<String>,
         prefetch_files: usize,
         read_ahead_batches: usize,
     ) -> Result<Self, DiscoParquetError> {
@@ -310,6 +301,12 @@ impl ParquetDataset {
         } else {
             prefix
         };
+        let exclude_keys = exclude_files.map(|names| {
+            names
+                .iter()
+                .map(|name| resolve_key(&prefix, name))
+                .collect()
+        });
         Ok(Self {
             source: DatasetSource::Remote(RemoteDatasetState {
                 store,
@@ -318,25 +315,27 @@ impl ParquetDataset {
                 cached_files: ArcSwapOption::empty(),
                 prefetch_files,
                 read_ahead_batches,
+                url: None,
             }),
             max_concurrent_io_ops,
             cached_metadata: ArcSwapOption::empty(),
-            metadata_sidecar_file: metadata_sidecar_key,
+            metadata_sidecar_file,
         })
     }
 
     /// Open a Parquet dataset at a URL: `s3://`, `gs://`, `az://`, `file://` or `memory://`, with
     /// the dataset's prefix as the URL's path. `storage_options` configure the store, as in
-    /// [`store_from_url`]; the remaining arguments are those of [`Self::from_remote`], with
-    /// `exclude_keys` and `metadata_sidecar_key` being full keys within the store.
+    /// [`store_from_url`]; the remaining arguments are those of [`Self::from_remote`].
+    /// `exclude_files` and `metadata_sidecar_file` name files relative to the URL, or from the
+    /// root of the store if they start with `/`.
     ///
     /// `http(s)://` is rejected: plain HTTP has no way to list the files of a dataset.
     pub fn from_url<I, K, V>(
         url: &str,
         storage_options: I,
         max_concurrent_io_ops: usize,
-        exclude_keys: Option<Vec<String>>,
-        metadata_sidecar_key: Option<String>,
+        exclude_files: Option<Vec<String>>,
+        metadata_sidecar_file: Option<String>,
         prefetch_files: usize,
         read_ahead_batches: usize,
     ) -> Result<Self, DiscoParquetError>
@@ -353,20 +352,33 @@ impl ParquetDataset {
                  instead"
             )));
         }
-        Self::from_remote(
+        let mut dataset = Self::from_remote(
             store,
             prefix.to_string(),
             max_concurrent_io_ops,
-            exclude_keys,
-            metadata_sidecar_key,
+            exclude_files,
+            metadata_sidecar_file,
             prefetch_files,
             read_ahead_batches,
-        )
+        )?;
+        if let DatasetSource::Remote(state) = &mut dataset.source {
+            state.url = Some(url.to_owned());
+        }
+        Ok(dataset)
+    }
+
+    /// Where the metadata sidecar is: the name as given for a local dataset, the full key for a
+    /// remote one.
+    fn sidecar_location(&self) -> Option<String> {
+        let name = self.metadata_sidecar_file.as_deref()?;
+        Some(match &self.source {
+            DatasetSource::Local(_) => name.to_owned(),
+            DatasetSource::Remote(state) => resolve_key(&state.prefix, name),
+        })
     }
 
     pub fn traverse(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        self.source
-            .list_files(self.metadata_sidecar_file.as_deref())
+        self.source.list_files(self.sidecar_location().as_deref())
     }
 
     pub async fn gather_metadata_from_file_footers(
@@ -438,23 +450,34 @@ impl ParquetDataset {
 
     pub fn find_metadata_in_sidecar_file(&self) -> Result<RustParquetMetadata, DiscoParquetError> {
         let sidecar = self
-            .metadata_sidecar_file
-            .as_deref()
-            .unwrap_or(DEFAULT_METADATA_FILE_NAME);
+            .sidecar_location()
+            .unwrap_or_else(|| DEFAULT_METADATA_FILE_NAME.to_owned());
+        let sidecar = sidecar.as_str();
         match &self.source {
             DatasetSource::Local(state) => {
                 let sidecar_path = PathBuf::from(sidecar);
-                // Walk rather than glob. Both the sidecar name and the dataset path used to be
-                // spliced unescaped into a glob pattern, so a `[` in either made `glob` return an
-                // error that was then `expect`ed on. `Path::ends_with` compares whole path
-                // components, which is what the `**/{sidecar}` pattern meant here.
-                let found = WalkDir::new(&state.source)
-                    .sort_by_file_name()
-                    .into_iter()
-                    .filter_map(Result::ok)
-                    .find(|entry| entry.path().ends_with(&sidecar_path));
+                // Relative to the dataset, or absolute: joining an absolute path replaces the
+                // directory, as a leading `/` takes a remote name from the root of the store.
+                let direct = state.source.join(&sidecar_path);
+                // A relative name is otherwise looked for further down. Walk rather than glob:
+                // both the sidecar name and the dataset path used to be spliced unescaped into a
+                // glob pattern, so a `[` in either made `glob` return an error that was then
+                // `expect`ed on. `Path::ends_with` compares whole path components, which is what
+                // the `**/{sidecar}` pattern meant here.
+                let found = if direct.is_file() {
+                    Some(direct)
+                } else if sidecar_path.is_relative() {
+                    WalkDir::new(&state.source)
+                        .sort_by_file_name()
+                        .into_iter()
+                        .filter_map(Result::ok)
+                        .find(|entry| entry.path().ends_with(&sidecar_path))
+                        .map(walkdir::DirEntry::into_path)
+                } else {
+                    None
+                };
                 match found {
-                    Some(entry) => get_metadata_for_file(entry.path().to_path_buf())
+                    Some(path) => get_metadata_for_file(path)
                         .map_err(|_| DiscoParquetError::CouldNotReadMetadata(sidecar_path)),
                     None => Err(DiscoParquetError::CouldNotReadMetadata(sidecar_path)),
                 }
@@ -510,15 +533,7 @@ impl ParquetDataset {
                 state.exclude_keys = exclude_files.map(|paths| {
                     paths
                         .into_iter()
-                        .map(|p| {
-                            // If the caller passed a relative path, prefix it so it matches
-                            // the full object-store key used in `fetch_keys`.
-                            if p.is_relative() && !state.prefix.is_empty() {
-                                format!("{}{}", state.prefix, p.to_string_lossy())
-                            } else {
-                                p.to_string_lossy().into_owned()
-                            }
-                        })
+                        .map(|p| resolve_key(&state.prefix, &p.to_string_lossy()))
                         .collect()
                 });
             }
@@ -570,25 +585,33 @@ impl ParquetDataset {
         }
     }
 
-    pub fn exclude_files(&self) -> Option<Vec<PathBuf>> {
+    /// The excluded files, named as `files` names them: relative to the dataset with `/`
+    /// separators, or from the root (starting with `/`) if outside of it.
+    pub fn exclude_files(&self) -> Option<Vec<String>> {
         match &self.source {
-            DatasetSource::Local(s) => s
-                .exclude_files
-                .as_deref()
-                .map(<[std::path::PathBuf]>::to_vec),
-            DatasetSource::Remote(s) => s
-                .exclude_keys
-                .as_deref()
-                .map(|keys| keys.iter().map(PathBuf::from).collect()),
+            DatasetSource::Local(s) => s.exclude_files.as_deref().map(|paths| {
+                paths
+                    .iter()
+                    .map(|path| match path.strip_prefix(&s.source) {
+                        Ok(relative) => slash_separated(relative),
+                        Err(_) => path.to_string_lossy().into_owned(),
+                    })
+                    .collect()
+            }),
+            DatasetSource::Remote(s) => s.exclude_keys.as_deref().map(|keys| {
+                keys.iter()
+                    .map(|key| relative_key(&s.prefix, key))
+                    .collect()
+            }),
         }
     }
 
-    /// Return the dataset location as a string.
-    /// For local datasets this is the directory path; for remote datasets it is the key prefix.
+    /// Return the dataset location as a string: the directory path of a local dataset, the URL
+    /// of a remote one (or its key prefix, if it was not opened from a URL).
     pub fn path(&self) -> String {
         match &self.source {
             DatasetSource::Local(s) => s.source.to_string_lossy().into_owned(),
-            DatasetSource::Remote(s) => s.prefix.clone(),
+            DatasetSource::Remote(s) => s.url.clone().unwrap_or_else(|| s.prefix.clone()),
         }
     }
 
@@ -606,4 +629,22 @@ impl ParquetDataset {
     pub fn files(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
         self.traverse()
     }
+
+    /// The dataset's files relative to its source, with `/` separators on every platform, as
+    /// `exclude_files` takes them.
+    pub fn relative_files(&self) -> Result<Vec<String>, DiscoParquetError> {
+        Ok(self
+            .files_without_prefix()?
+            .iter()
+            .map(|path| slash_separated(path))
+            .collect())
+    }
+}
+
+/// A relative path with `/` separators on every platform, as files are named in object stores.
+fn slash_separated(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }

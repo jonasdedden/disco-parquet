@@ -179,7 +179,7 @@ def test_dataset(
     metadata = dataset.metadata()
     assert metadata.schema == schema
     assert metadata.schema.field("A").metadata == schema.field("A").metadata
-    arrow_metadata = pyarrow.parquet.ParquetFile(dataset.files[0]).metadata.metadata
+    arrow_metadata = pyarrow.parquet.ParquetFile(Path(dataset.source) / dataset.files[0]).metadata.metadata
     # Popping 'ARROW:schema' simultaneously ensures that we store the original arrow schema, as well it enables the
     # check for the test of user-defined key-value metadata to work
     assert arrow_metadata
@@ -189,7 +189,7 @@ def test_dataset(
     assert metadata.column_compression == {"A": Compression.from_string(compression).compression}
     assert metadata.num_rows == total_num_rows
     assert dataset.num_files == div_ceil(total_num_rows, target_rows_per_file)
-    files = dataset.files
+    files = [Path(dataset.source) / file for file in dataset.files]
     expected_idx_length = len(str(num_expected_files))
     assert all(
         file.name == f"part-{idx + 1:0{expected_idx_length}d}-of-{num_expected_files}.parquet"
@@ -237,7 +237,7 @@ def test_dataset_filename_formatting(
     assert list(itertools.chain.from_iterable(row_batch.to_pylist() for row_batch in dataset.read_row_batches())) == [
         {"A": i} for i in range(total_num_rows)
     ]
-    files = dataset.files
+    files = [Path(dataset.source) / file for file in dataset.files]
     expected_idx_length = len(str(expected_num_files))
 
     # if filename_index_digits is explicitly set, pad indexes by that amount
@@ -594,7 +594,7 @@ def test_documented_defaults(tmp_path: Path) -> None:
     with ParquetDatasetWriter(dataset_path, schema) as writer:
         writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(num_rows))}, schema=schema))
 
-    first_file, second_file = ParquetDataset(dataset_path).files
+    first_file, second_file = (dataset_path / file for file in ParquetDataset(dataset_path).files)
     assert sum(row_group_sizes(first_file)) == default_rows_per_file
     assert set(row_group_sizes(first_file)) == {default_rows_per_row_group}
     assert row_group_sizes(second_file) == [1]

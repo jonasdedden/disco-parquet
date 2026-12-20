@@ -22,7 +22,48 @@ pub struct RemoteFile {
     pub content_length: Option<u64>,
 }
 
-/// Build an object store from a URL, as the `from_url` constructors take it.
+/// Whether `source` is a URL (`scheme://...`) rather than a local path.
+///
+/// A scheme needs at least two characters, so a Windows path like `C://data` stays a path.
+pub fn is_url(source: &str) -> bool {
+    source.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.len() >= 2
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// The full key of `name` in a store, for a dataset under `prefix`.
+///
+/// Names are relative to the dataset, as files are named locally. Only a name starting with `/`
+/// is taken from the root of the store instead, as an absolute path is locally.
+pub fn resolve_key(prefix: &str, name: &str) -> String {
+    match name.strip_prefix('/') {
+        Some(from_root) => from_root.to_owned(),
+        None if prefix.is_empty() => name.to_owned(),
+        None => format!("{}/{name}", prefix.trim_end_matches('/')),
+    }
+}
+
+/// The name of the full `key` as [`resolve_key`] takes it: relative to `prefix` if it is under
+/// it, otherwise from the root of the store.
+pub fn relative_key(prefix: &str, key: &str) -> String {
+    let prefix = prefix.trim_end_matches('/');
+    if prefix.is_empty() {
+        return key.to_owned();
+    }
+    match key
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
+        Some(relative) => relative.to_owned(),
+        None => format!("/{key}"),
+    }
+}
+
+/// Build an object store from a URL, as the constructors take it.
 ///
 /// Supports every scheme `object_store` was built with: `s3://`, `gs://`, `az://`/`abfs[s]://`,
 /// `http[s]://`, `file://` and `memory://`. `storage_options` are passed straight to the store's
@@ -56,7 +97,40 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::store_from_url;
+    use super::{is_url, relative_key, resolve_key, store_from_url};
+
+    #[test]
+    fn urls_and_paths() {
+        assert!(is_url("s3://bucket/key"));
+        assert!(is_url("file:///data/ds"));
+        assert!(is_url("memory:///x"));
+        assert!(is_url("abfss://container@account.dfs.core.windows.net/x"));
+        assert!(!is_url("/data/ds"));
+        assert!(!is_url("relative/ds"));
+        assert!(!is_url("C://data"));
+        assert!(!is_url("C:\\data"));
+        assert!(!is_url("1x://data"));
+    }
+
+    #[test]
+    fn keys_relative_to_the_dataset_by_default() {
+        assert_eq!(resolve_key("ds", "part-1.parquet"), "ds/part-1.parquet");
+        assert_eq!(
+            resolve_key("ds/", "sub/part-1.parquet"),
+            "ds/sub/part-1.parquet"
+        );
+        assert_eq!(resolve_key("ds", "/other/_metadata"), "other/_metadata");
+        assert_eq!(resolve_key("", "part-1.parquet"), "part-1.parquet");
+        assert_eq!(
+            relative_key("ds/", "ds/sub/part-1.parquet"),
+            "sub/part-1.parquet"
+        );
+        assert_eq!(
+            relative_key("ds", "dsx/part-1.parquet"),
+            "/dsx/part-1.parquet"
+        );
+        assert_eq!(relative_key("", "part-1.parquet"), "part-1.parquet");
+    }
     use object_store::ObjectStoreExt;
     use object_store::PutPayload;
 

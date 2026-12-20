@@ -21,7 +21,6 @@ from ._lib import (
     RowSelection,
     RowSelectionPolicy,
     RowSelector,
-    S3Config,
     WriterVersion,
 )
 from ._types import ParquetCompression
@@ -47,7 +46,6 @@ __all__ = [
     "WriterVersion",
     "ParquetMetadata",
     "RowGroupMetadata",
-    "S3Config",
     "ArrowArrayExportable",
     "ArrowSchemaExportable",
     "ArrowStreamExportable",

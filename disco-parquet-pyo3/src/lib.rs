@@ -3,7 +3,6 @@
 #![allow(clippy::needless_pass_by_value)]
 mod errors;
 mod parquet;
-mod storage;
 mod utils;
 
 /// `disco.parquet` is a package offering both readers and writers for individual Parquet files
@@ -47,8 +46,6 @@ mod _lib {
     use crate::parquet::row_selection::{PyRowSelection, PyRowSelector};
     #[pymodule_export]
     use crate::parquet::write_options::{PyCompression, PyEnabledStatistics, PyWriterVersion};
-    #[pymodule_export]
-    use crate::storage::PyS3Config;
 
     // `pyo3_log` has to be wired up while the module is initialising, which needs a
     // `#[pymodule_init]`. Declared without the module argument on purpose: PyO3 then knows it

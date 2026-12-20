@@ -12,7 +12,7 @@ import pyarrow.parquet
 import pytest
 
 from disco.parquet import ParquetDataset, ParquetFile
-from tests.conftest import S3DatasetFixture, s3_config
+from tests.conftest import S3DatasetFixture, s3_options
 
 DATA = [{"idx": i, "value": f"val-{i}"} for i in range(100)]
 
@@ -182,7 +182,7 @@ def test_parquet_file_from_path_still_works(tmp_path: Path) -> None:
 def test_parquet_file_from_file_url(tmp_path: Path) -> None:
     path = tmp_path / "file.parquet"
     path.write_bytes(_parquet_bytes())
-    _assert_reads_fully(ParquetFile.from_url(path.as_uri()))
+    _assert_reads_fully(ParquetFile(path.as_uri()))
 
 
 def test_parquet_dataset_from_file_url(tmp_path: Path) -> None:
@@ -191,37 +191,42 @@ def test_parquet_dataset_from_file_url(tmp_path: Path) -> None:
         pyarrow.parquet.write_table(table.slice(i * 50, 50), tmp_path / f"part-{i}.parquet")
     (tmp_path / "ignored.txt").write_text("not parquet")
 
-    dataset = ParquetDataset.from_url(tmp_path.as_uri() + "/")
+    dataset = ParquetDataset(tmp_path.as_uri() + "/")
     assert dataset.num_files == 2
     assert [row for batch in dataset.read_row_batches() for row in batch.to_pylist()] == DATA
     assert dataset.metadata().num_rows == len(DATA)
 
-    # `exclude_keys` are keys within the store: for `file://` the absolute path without its leading "/".
-    first_key = str(tmp_path / "part-0.parquet").lstrip("/")
-    excluded = ParquetDataset.from_url(tmp_path.as_uri(), exclude_keys=[first_key])
-    assert excluded.num_files == 1
-    assert excluded.metadata().num_rows == 50
+    assert dataset.files == ["part-0.parquet", "part-1.parquet"]
+    assert dataset.source == tmp_path.as_uri() + "/"
+
+    # Relative to the URL by default; from the root of the store with a leading "/", which for
+    # `file://` is the absolute path.
+    for excluded_name in ["part-0.parquet", str(tmp_path / "part-0.parquet")]:
+        excluded = ParquetDataset(tmp_path.as_uri(), exclude_files=[excluded_name])
+        assert excluded.files == ["part-1.parquet"]
+        assert excluded.exclude_files == ["part-0.parquet"]
+        assert excluded.metadata().num_rows == 50
 
 
 def test_parquet_file_from_memory_url_missing_raises() -> None:
-    file = ParquetFile.from_url("memory:///does/not/exist.parquet")
-    assert file.source == "does/not/exist.parquet"
+    file = ParquetFile("memory:///does/not/exist.parquet")
+    assert file.source == "memory:///does/not/exist.parquet"
     with pytest.raises(OSError, match="not found"):
         file.metadata()
 
 
 def test_parquet_dataset_from_empty_memory_url() -> None:
-    dataset = ParquetDataset.from_url("memory:///no-such-dataset/")
+    dataset = ParquetDataset("memory:///no-such-dataset/")
     assert dataset.num_files == 0
-    assert dataset.source == "no-such-dataset/"
+    assert dataset.source == "memory:///no-such-dataset/"
 
 
 def test_parquet_file_from_s3_url(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
-    file = ParquetFile.from_url(f"s3://{s3_dataset.bucket}/{key}", storage_options=_s3_options(s3_dataset))
-    assert file.source == key
+    file = ParquetFile(f"s3://{s3_dataset.bucket}/{key}", storage_options=s3_options(s3_dataset))
+    assert file.source == f"s3://{s3_dataset.bucket}/{key}"
     assert list(itertools.chain.from_iterable(b.to_pylist() for b in file.read_row_batches())) == expected_data
     assert file.metadata().num_rows == len(expected_data)
     assert file.read_row_group(0).to_pylist() == expected_data
@@ -229,56 +234,71 @@ def test_parquet_file_from_s3_url(
 
 def test_parquet_dataset_from_s3_url(s3_dataset: S3DatasetFixture) -> None:
     url = f"s3://{s3_dataset.bucket}/{s3_dataset.prefix}"
-    dataset = ParquetDataset.from_url(url, storage_options=_s3_options(s3_dataset), prefetch_files=1)
+    dataset = ParquetDataset(url, storage_options=s3_options(s3_dataset), prefetch_files=1)
     assert dataset.num_files == 2
     assert [row for batch in dataset.read_row_batches() for row in batch.to_pylist()] == s3_dataset.data
 
-    with_sidecar = ParquetDataset.from_url(
-        url, storage_options=_s3_options(s3_dataset), metadata_sidecar_key=s3_dataset.sidecar_key
+    assert dataset.files == ["part-01-of-02.parquet", "part-02-of-02.parquet"]
+
+    assert s3_dataset.sidecar_key is not None
+    with_sidecar = ParquetDataset(
+        url, storage_options=s3_options(s3_dataset), metadata_sidecar_file=f"/{s3_dataset.sidecar_key}"
     )
     assert with_sidecar.metadata().num_row_groups == 2
 
-    excluded = ParquetDataset.from_url(
-        url,
-        storage_options=_s3_options(s3_dataset),
-        exclude_keys=[f"{s3_dataset.prefix}part-01-of-02.parquet"],
-    )
-    assert [row for batch in excluded.read_row_batches() for row in batch.to_pylist()] == s3_dataset.data[50:]
+    for excluded_name in ["part-01-of-02.parquet", f"/{s3_dataset.prefix}part-01-of-02.parquet"]:
+        excluded = ParquetDataset(url, storage_options=s3_options(s3_dataset), exclude_files=[excluded_name])
+        assert excluded.files == ["part-02-of-02.parquet"]
+        assert [row for batch in excluded.read_row_batches() for row in batch.to_pylist()] == s3_dataset.data[50:]
 
 
-def test_from_s3_matches_from_url(s3_dataset: S3DatasetFixture) -> None:
-    from_s3 = ParquetDataset.from_s3(s3_config(s3_dataset), s3_dataset.prefix)
-    from_url = ParquetDataset.from_url(
-        f"s3://{s3_dataset.bucket}/{s3_dataset.prefix}", storage_options=_s3_options(s3_dataset)
-    )
-    assert from_s3.files == from_url.files
-    assert from_s3.source == from_url.source
+def test_storage_options_for_a_local_path_raise(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="only apply to a URL"):
+        ParquetDataset(tmp_path, storage_options={"aws_region": "x"})
+    with pytest.raises(ValueError, match="only apply to a URL"):
+        ParquetFile(tmp_path / "x.parquet", storage_options={"aws_region": "x"})
 
 
-def test_from_url_invalid_url_raises() -> None:
-    with pytest.raises(ValueError, match="Invalid URL"):
-        ParquetFile.from_url("not a url")
-    with pytest.raises(ValueError, match="Invalid URL"):
-        ParquetDataset.from_url("not a url")
+def test_non_url_string_is_a_path() -> None:
+    with pytest.raises(FileNotFoundError):
+        ParquetFile("not a url")
+    with pytest.raises(FileNotFoundError):
+        ParquetDataset("not a url")
 
 
-def test_from_url_unsupported_scheme_raises() -> None:
+def test_unsupported_url_scheme_raises() -> None:
     with pytest.raises(OSError, match="ftp://"):
-        ParquetFile.from_url("ftp://host/file.parquet")
+        ParquetFile("ftp://host/file.parquet")
     with pytest.raises(OSError, match="ftp://"):
-        ParquetDataset.from_url("ftp://host/dataset/")
+        ParquetDataset("ftp://host/dataset/")
 
 
 def test_dataset_from_http_url_raises() -> None:
     with pytest.raises(ValueError, match="HTTP"):
-        ParquetDataset.from_url("https://example.com/dataset/")
+        ParquetDataset("https://example.com/dataset/")
 
 
-def _s3_options(fixture: S3DatasetFixture) -> dict[str, str]:
-    return {
-        "aws_endpoint": fixture.endpoint_url,
-        "aws_region": fixture.region,
-        "aws_access_key_id": "test",
-        "aws_secret_access_key": "test",
-        "aws_allow_http": "true",
-    }
+def test_local_sidecar_relative_or_absolute(tmp_path: Path) -> None:
+    """A sidecar is named relative to the dataset, or by an absolute path anywhere."""
+    dataset_dir = tmp_path / "ds"
+    dataset_dir.mkdir()
+    table = pyarrow.table({"a": list(range(10))})
+    pyarrow.parquet.write_table(table.slice(0, 5), dataset_dir / "part-0.parquet")
+    pyarrow.parquet.write_table(table.slice(5), dataset_dir / "part-1.parquet")
+    collector: list[Any] = []
+    for name in ["part-0.parquet", "part-1.parquet"]:
+        metadata = pyarrow.parquet.read_metadata(dataset_dir / name)
+        metadata.set_file_path(name)
+        collector.append(metadata)
+    collector[0].append_row_groups(collector[1])
+    outside = tmp_path / "elsewhere" / "_metadata"
+    outside.parent.mkdir()
+    collector[0].write_metadata_file(outside)
+
+    dataset = ParquetDataset(dataset_dir, metadata_sidecar_file=str(outside))
+    assert dataset.metadata_sidecar_file == str(outside)
+    assert dataset.files == ["part-0.parquet", "part-1.parquet"]
+    assert dataset.metadata().num_rows == 10
+
+    (dataset_dir / "_metadata").write_bytes(outside.read_bytes())
+    assert ParquetDataset(dataset_dir, metadata_sidecar_file=True).metadata().num_rows == 10

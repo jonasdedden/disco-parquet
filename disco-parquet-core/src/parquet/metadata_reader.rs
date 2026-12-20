@@ -252,6 +252,19 @@ pub enum UseMetadataFileParam {
     Bool(bool),
 }
 
+impl UseMetadataFileParam {
+    /// The sidecar's file name: the one given, the default one for `true`, none for `false`.
+    pub fn file_name(self) -> Option<String> {
+        match self {
+            Self::PathLike(name) => Some(name),
+            Self::Bool(true) => {
+                Some(crate::parquet::constants::DEFAULT_METADATA_FILE_NAME.to_owned())
+            }
+            Self::Bool(false) => None,
+        }
+    }
+}
+
 impl ParquetDataset {
     /// Metadata for the dataset: from the sidecar file if one is set, otherwise aggregated from
     /// every file footer.

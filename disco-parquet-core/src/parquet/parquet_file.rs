@@ -43,6 +43,8 @@ pub enum FileSource {
 pub struct ParquetFile {
     pub source: FileSource,
     pub(crate) cached_metadata: Option<ArrowReaderMetadata>,
+    /// The URL the file was opened from, if it was, to show as its source.
+    url: Option<String>,
 }
 
 impl ParquetFile {
@@ -55,6 +57,7 @@ impl ParquetFile {
         Ok(Self {
             source: FileSource::Local(source),
             cached_metadata: None,
+            url: None,
         })
     }
 
@@ -67,6 +70,7 @@ impl ParquetFile {
                 content_length: remote.content_length,
             },
             cached_metadata: None,
+            url: None,
         }
     }
 
@@ -79,11 +83,13 @@ impl ParquetFile {
         V: Into<String>,
     {
         let (store, path) = store_from_url(url, storage_options)?;
-        Ok(Self::from_remote(RemoteFile {
+        let mut file = Self::from_remote(RemoteFile {
             store,
             path: path.to_string(),
             content_length: None,
-        }))
+        });
+        file.url = Some(url.to_owned());
+        Ok(file)
     }
 
     /// Open a Parquet file held completely in memory. `name` stands in for the path wherever one
@@ -101,17 +107,19 @@ impl ParquetFile {
                 name: name.into(),
             },
             cached_metadata: None,
+            url: None,
         }
     }
 
     /// Return the file location as a string.
-    /// For local files this is the filesystem path; for remote files it is the object store key;
+    /// For local files this is the filesystem path; for remote files it is the URL they were
+    /// opened from, or else the object store key;
     /// for any other source it is the name given to [`Self::from_reader`] or [`Self::from_bytes`].
     pub fn path(&self) -> String {
         match &self.source {
             FileSource::Local(path) => path.to_string_lossy().into_owned(),
             FileSource::Reader { name, .. } => name.clone(),
-            FileSource::Remote { path, .. } => path.clone(),
+            FileSource::Remote { path, .. } => self.url.clone().unwrap_or_else(|| path.clone()),
         }
     }
 
@@ -237,7 +245,7 @@ mod tests {
         });
 
         let file = ParquetFile::from_url("memory:///core-test-ds/a.parquet", NO_OPTIONS).unwrap();
-        assert_eq!(file.path(), "core-test-ds/a.parquet");
+        assert_eq!(file.path(), "memory:///core-test-ds/a.parquet");
         assert_eq!(num_rows(&file), 2);
 
         let dataset = ParquetDataset::from_url(
@@ -251,6 +259,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dataset.num_files().unwrap(), 2);
+        assert_eq!(dataset.path(), "memory:///core-test-ds");
+        assert_eq!(
+            dataset.relative_files().unwrap(),
+            ["a.parquet", "b.parquet"]
+        );
+
+        let excluded = ParquetDataset::from_url(
+            "memory:///core-test-ds",
+            NO_OPTIONS,
+            4,
+            Some(vec!["a.parquet".to_owned()]),
+            None,
+            DEFAULT_PREFETCH_FILES,
+            DEFAULT_READ_AHEAD_BATCHES,
+        )
+        .unwrap();
+        assert_eq!(excluded.relative_files().unwrap(), ["b.parquet"]);
+        assert_eq!(excluded.exclude_files().unwrap(), ["a.parquet"]);
     }
 
     #[test]

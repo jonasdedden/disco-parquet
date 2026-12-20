@@ -17,12 +17,11 @@ from _typeshed import SupportsGetItem, SupportsRead, SupportsWrite
 from collections.abc import Buffer, Sequence
 from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
 from os import PathLike
-from pathlib import Path
 from pyarrow import RecordBatch, Schema, Table
 from typing import Any, Final, SupportsIndex, final
 from typing_extensions import disjoint_base
 
-__all__ = ["Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "WriterVersion"]
+__all__ = ["Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "WriterVersion"]
 
 @final
 class Compression:
@@ -154,30 +153,42 @@ class ParquetDataset:
 
     `__init__`: Initialize a `ParquetDataset` reader.
 
+    Files are named relative to `source` (`"part-1.parquet"`, `"year=2024/part-1.parquet"`), in
+    `exclude_files`, `metadata_sidecar_file` and `files` alike. A name starting with `/` is taken
+    from the root of the filesystem, or of the object store, instead.
+
     Args:
-        source: A `Path` or `str` pointing to a Parquet dataset.
-        metadata_sidecar_file: `bool` or `string`/`Path` value. Provide a filename or `True` to use
-            a single metadata sidecar file when computing metadata for a multi-file dataset. Using
-            this setting makes sense if the parquet directory contains many files and the filesystem
-            has slow file access (for example, MooseFS). In that case, using this setting may result
-            in faster computation of multi-file metadata (like number of row groups per file), at
-            the cost of greater memory consumption (the full `_metadata` file will be loaded into
-            memory). Provide `True` as a value to use the metadata sidecar file at the default
-            location `_metadata`, and provide an explicit string or `Path` to specify a non-default
-            name of the metadata file.
-        max_concurrent_io_ops: How many concurrent IO operations to do at maximum. Can be used to
-            stabilize concurrent async operations on filesystems which easily overload (network
-            filesystems for example).
-        exclude_files: Files to exclude from the dataset, either relative to the dataset `source`
-            or absolute.
+        source: The dataset: a local directory as a `Path` or `str`, or a URL whose path is the
+            prefix shared by its files: `s3://bucket/prefix/`, `gs://bucket/prefix/`,
+            `az://container/prefix/` (also `abfs[s]://`), `file:///absolute/directory/` or
+            `memory:///prefix/`. All `memory://` URLs share one in-memory store for the lifetime of
+            the process. `http[s]://` is not supported, as plain HTTP cannot list a dataset's files.
+        storage_options: Options for the object store of a URL `source`, passed to
+            `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
+            "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
+            `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
+            given here are read from the environment. Not allowed for a local `source`.
+        metadata_sidecar_file: Read the dataset's metadata from a single `_metadata` sidecar file
+            instead of every file's footer: `True` for `_metadata`, or the sidecar's name. This
+            pays off for datasets of many files on storage with slow access, at the cost of
+            holding the whole sidecar in memory.
+        exclude_files: Files to leave out of the dataset.
+        max_concurrent_io_ops: How many IO operations to run concurrently at most, e.g. footer
+            reads. Lower it for storage that is easily overloaded, such as network filesystems.
+        prefetch_files: For a URL `source`: how many files to open and start fetching ahead of the
+            one being read, hiding the latency of opening each. Defaults to 0.
+        read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
+            ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
+            Defaults to 1.
     """
-    def __new__(cls, /, source: str | PathLike[str], metadata_sidecar_file: str | bool = ..., max_concurrent_io_ops: SupportsIndex = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
-    def exclude_files(self, /) -> list[Path] | None:
+    def exclude_files(self, /) -> list[str] | None:
         """
-        Files to exclude from the dataset, either relative to the dataset `source` or absolute
+        Files left out of the dataset, relative to `source` as `files` names them (or from the
+        root, starting with `/`, if outside of it).
         """
     @exclude_files.setter
     def exclude_files(self, /, exclude_files: SupportsGetItem[int, str | PathLike[str]] | None) -> None:
@@ -186,67 +197,10 @@ class ParquetDataset:
         excluded files actually exist in the dataset
         """
     @property
-    def files(self, /) -> list[Path]:
+    def files(self, /) -> list[str]:
         """
-        Return all parquet data files that the dataset consists of. Its underlying implementation is
-        cached.
-        """
-    @staticmethod
-    def from_s3(config: S3Config, prefix: str, max_concurrent_io_ops: SupportsIndex = ..., exclude_keys: SupportsGetItem[int, str] | None = None, metadata_sidecar_key: str | None = None, prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset:
-        """
-        Open a Parquet dataset stored in S3 (or an S3-compatible store).
-
-        Args:
-            config: An `S3Config` describing the bucket and credentials.
-            prefix: The key prefix shared by all objects in the dataset, e.g.
-                `"datasets/my-dataset/"`.  Must end in `"/"` if non-empty.
-            max_concurrent_io_ops: Maximum number of concurrent S3 requests.
-            exclude_keys: Optional list of full object keys to exclude from the
-                dataset (exact match).
-            metadata_sidecar_key: Full object key of a `_metadata` sidecar file, e.g.
-                `"datasets/my-dataset/_metadata"`.  When set, metadata is read from this
-                single object instead of scanning all file footers.
-            prefetch_files: Number of additional files to open and start fetching concurrently
-                ahead of the file currently being consumed. Setting this to 1 or more causes
-                the next file's tokio download task to start while the current file is still
-                being decoded, hiding per-file startup latency. Defaults to 0 (no prefetch).
-            read_ahead_batches: Number of decoded batches to buffer between the async fetch
-                task and the Python consumer for each open file. A value of 1 (the default)
-                gives one batch of overlap between decoding and consumption. Increase this to
-                smooth out decoding stalls at the cost of higher peak RSS.
-        """
-    @staticmethod
-    def from_url(url: str, *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex = ..., exclude_keys: SupportsGetItem[int, str] | None = None, metadata_sidecar_key: str | None = None, prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset:
-        """
-        Open a Parquet dataset at a URL, the URL's path being the prefix shared by its files.
-
-        Supported are `s3://bucket/prefix/`, `gs://bucket/prefix/`, `az://container/prefix/` (also
-        `abfs[s]://`), `file:///absolute/directory/` and `memory:///prefix/`. All `memory://` URLs
-        share one in-memory store for the lifetime of the process. `http[s]://` is not supported,
-        as plain HTTP cannot list a dataset's files; open those with `ParquetFile.from_url`.
-
-        Args:
-            url: The URL of the dataset.
-            storage_options: Options for the store, passed to `object_store`'s builder for the
-                URL's scheme, e.g. `{"aws_region": "eu-west-1", "aws_endpoint": "http://..."}`,
-                `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
-                given here are read from the environment.
-            max_concurrent_io_ops: Maximum number of concurrent requests to the store.
-            exclude_keys: Optional list of full object keys to exclude from the dataset (exact
-                match). Keys are relative to the store, not to the URL: for
-                `s3://bucket/datasets/my-dataset/` a key is e.g.
-                `"datasets/my-dataset/part-0.parquet"`, and for `file:///data/ds/` it is
-                `"data/ds/part-0.parquet"`.
-            metadata_sidecar_key: Full object key of a `_metadata` sidecar file, relative to the
-                store like `exclude_keys`, e.g. `"datasets/my-dataset/_metadata"`. When set,
-                metadata is read from this single object instead of scanning all file footers.
-            prefetch_files: Number of additional files to open and start fetching concurrently
-                ahead of the file currently being consumed. Defaults to 0 (no prefetch).
-            read_ahead_batches: Number of decoded batches to buffer between the async fetch
-                task and the Python consumer for each open file. Defaults to 1.
-
-        Returns:
-            A `ParquetDataset` reading from the URL.
+        The dataset's Parquet files, relative to `source` and with `/` separators, as
+        `exclude_files` takes them. Listed once, then cached.
         """
     @property
     def max_concurrent_io_ops(self, /) -> int:
@@ -261,9 +215,7 @@ class ParquetDataset:
     @property
     def metadata_sidecar_file(self, /) -> str | None:
         """
-        Optional sidecar metadata file/key.
-        For local datasets: filename relative to the dataset directory.
-        For remote datasets: full object key.
+        The metadata sidecar file, relative to `source` (or from the root if it starts with `/`).
         """
     @metadata_sidecar_file.setter
     def metadata_sidecar_file(self, /, metadata_sidecar_file: str | bool) -> None: ...
@@ -303,8 +255,7 @@ class ParquetDataset:
     @property
     def source(self, /) -> str:
         """
-        The source location of the ParquetDataset.
-        For local datasets this is the directory path; for remote datasets it is the key prefix.
+        The source the dataset was opened from: its directory, or its URL.
         """
 
 @final
@@ -438,50 +389,29 @@ class ParquetFile:
     `__init__`: Initialize a `ParquetFile` reader.
 
     Args:
-        source: A `Path` or `str` pointing to a local Parquet file; the file's contents as `bytes`,
+        source: A `Path` or `str` pointing to a local Parquet file; a URL (`s3://bucket/key`,
+            `gs://bucket/key`, `az://container/key`, also `abfs[s]://`, `http[s]://host/path`,
+            `file:///absolute/path` or `memory:///key`, all `memory://` URLs sharing one in-memory
+            store for the lifetime of the process); the file's contents as `bytes`,
             `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
             binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
             are used in place; other buffers, which could change later, are copied once, here. A
             seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
             and the column chunks a read needs, so it must stay open while the `ParquetFile` is
             used, and its position is moved by every read. A file-like object that cannot seek
-            is read completely, here, from its start. For files in object storage, see
-            `from_url`.
+            is read completely, here, from its start.
+        storage_options: Options for the object store of a URL `source`, passed to
+            `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
+            "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
+            `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
+            given here are read from the environment. Not allowed for any other `source`.
     """
-    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes]) -> ParquetFile: ...
+    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     def clear_metadata_cache(self, /) -> None:
         """
         Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
-        """
-    @staticmethod
-    def from_s3(config: S3Config, path: str) -> ParquetFile:
-        """
-        Open a Parquet file stored in S3 (or an S3-compatible store).
-
-        Args:
-            config: An `S3Config` describing the bucket and credentials.
-            path: The object key within the bucket, e.g. `"prefix/part-0.parquet"`.
-        """
-    @staticmethod
-    def from_url(url: str, *, storage_options: dict[str, str] | None = None) -> ParquetFile:
-        """
-        Open a Parquet file at a URL.
-
-        Supported are `s3://bucket/key`, `gs://bucket/key`, `az://container/key` (also
-        `abfs[s]://`), `http[s]://host/path`, `file:///absolute/path` and `memory:///key`. All
-        `memory://` URLs share one in-memory store for the lifetime of the process.
-
-        Args:
-            url: The URL of the file.
-            storage_options: Options for the store, passed to `object_store`'s builder for the
-                URL's scheme, e.g. `{"aws_region": "eu-west-1", "aws_endpoint": "http://..."}`,
-                `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
-                given here are read from the environment.
-
-        Returns:
-            A `ParquetFile` reading from the URL.
         """
     def metadata(self, /) -> ParquetMetadata:
         """
@@ -562,9 +492,8 @@ class ParquetFile:
     @property
     def source(self, /) -> str:
         """
-        The source location of the ParquetFile.
-        For local files this is the filesystem path; for remote files it is the object store key;
-        for in-memory sources it is `"<bytes>"` or `"<file-like>"`.
+        The source the file was opened from: its path, its URL, or `"<bytes>"` or
+        `"<file-like>"`.
         """
 
 @final
@@ -915,23 +844,6 @@ class RowSelector:
         Args:
             row_count: Number of rows to skip
         """
-
-@final
-class S3Config:
-    """
-    S3-compatible storage configuration.
-
-    Credentials can be provided explicitly or picked up from the environment
-    (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN).
-
-    Args:
-        bucket: The S3 bucket name.
-        region: AWS region, e.g. `"eu-west-1"`. Falls back to `AWS_REGION` env var.
-        endpoint: Optional custom endpoint URL (for MinIO or other S3-compatible stores).
-        access_key_id: Optional AWS access key.  Falls back to `AWS_ACCESS_KEY_ID`.
-        secret_access_key: Optional AWS secret key.  Falls back to `AWS_SECRET_ACCESS_KEY`.
-    """
-    def __new__(cls, /, bucket: str, region: str | None = None, endpoint: str | None = None, access_key_id: str | None = None, secret_access_key: str | None = None) -> S3Config: ...
 
 @final
 class WriterVersion:

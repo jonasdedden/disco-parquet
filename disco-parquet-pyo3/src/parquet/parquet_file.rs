@@ -1,9 +1,9 @@
 use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::PyParquetMetadata;
+use crate::parquet::parquet_dataset::reject_storage_options;
 use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
@@ -11,12 +11,12 @@ use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
-use disco_parquet_core::storage::RemoteFile;
+use disco_parquet_core::storage::is_url;
 use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
 use pyo3::exceptions::PyTypeError;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::sync::MutexExt;
-use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyTypeMethods};
+use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyStringMethods, PyTypeMethods};
 use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
@@ -27,10 +27,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-/// What `ParquetFile(source)` accepts: a local path, the bytes of a file, or a binary file-like
-/// object.
+/// What `ParquetFile(source)` accepts: a local path, a URL, the bytes of a file, or a binary
+/// file-like object.
 pub enum PyParquetFileSource {
     Path(PathBuf),
+    Url(String),
     /// A source read on demand, and what to show in place of a path.
     Reader(SharedReadAt, &'static str),
 }
@@ -50,6 +51,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
 
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let py = obj.py();
+        if let Ok(source) = obj.cast::<PyString>()
+            && is_url(source.to_str()?)
+        {
+            return Ok(Self::Url(source.to_str()?.to_owned()));
+        }
         // Paths first: `os.fspath` would also take `bytes`, which here are the file's contents.
         if obj.is_instance_of::<PyString>() || obj.hasattr(intern!(py, "__fspath__"))? {
             return Ok(Self::Path(obj.extract()?));
@@ -175,76 +181,54 @@ impl ReadAt for PyFileLikeReadAt {
 /// `__init__`: Initialize a `ParquetFile` reader.
 ///
 /// Args:
-///     source: A `Path` or `str` pointing to a local Parquet file; the file's contents as `bytes`,
+///     source: A `Path` or `str` pointing to a local Parquet file; a URL (`s3://bucket/key`,
+///         `gs://bucket/key`, `az://container/key`, also `abfs[s]://`, `http[s]://host/path`,
+///         `file:///absolute/path` or `memory:///key`, all `memory://` URLs sharing one in-memory
+///         store for the lifetime of the process); the file's contents as `bytes`,
 ///         `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
 ///         binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
 ///         are used in place; other buffers, which could change later, are copied once, here. A
 ///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
 ///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
 ///         used, and its position is moved by every read. A file-like object that cannot seek
-///         is read completely, here, from its start. For files in object storage, see
-///         `from_url`.
+///         is read completely, here, from its start.
+///     storage_options: Options for the object store of a URL `source`, passed to
+///         `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
+///         "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
+///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
+///         given here are read from the environment. Not allowed for any other `source`.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
 
 #[pymethods]
 impl PyParquetFile {
-    /// The source location of the ParquetFile.
-    /// For local files this is the filesystem path; for remote files it is the object store key;
-    /// for in-memory sources it is `"<bytes>"` or `"<file-like>"`.
+    /// The source the file was opened from: its path, its URL, or `"<bytes>"` or
+    /// `"<file-like>"`.
     #[getter]
     fn source(&self) -> String {
         self.0.path()
     }
 
     #[new]
-    pub fn new(source: PyParquetFileSource) -> PyResult<Self> {
+    #[pyo3(signature = (source, *, storage_options=None))]
+    pub fn new(
+        source: PyParquetFileSource,
+        storage_options: Option<HashMap<String, String>>,
+    ) -> PyResult<Self> {
+        if let PyParquetFileSource::Url(url) = source {
+            return Ok(Self(
+                ParquetFile::from_url(&url, storage_options.unwrap_or_default()).into_py()?,
+            ));
+        }
+        reject_storage_options(storage_options.as_ref())?;
         match source {
             PyParquetFileSource::Path(path) => Ok(Self(ParquetFile::new(path).into_py()?)),
             PyParquetFileSource::Reader(reader, name) => {
                 Ok(Self(ParquetFile::from_reader(reader, name)))
             }
+            PyParquetFileSource::Url(_) => unreachable!("handled above"),
         }
-    }
-
-    /// Open a Parquet file at a URL.
-    ///
-    /// Supported are `s3://bucket/key`, `gs://bucket/key`, `az://container/key` (also
-    /// `abfs[s]://`), `http[s]://host/path`, `file:///absolute/path` and `memory:///key`. All
-    /// `memory://` URLs share one in-memory store for the lifetime of the process.
-    ///
-    /// Args:
-    ///     url: The URL of the file.
-    ///     storage_options: Options for the store, passed to `object_store`'s builder for the
-    ///         URL's scheme, e.g. `{"aws_region": "eu-west-1", "aws_endpoint": "http://..."}`,
-    ///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
-    ///         given here are read from the environment.
-    ///
-    /// Returns:
-    ///     A `ParquetFile` reading from the URL.
-    #[staticmethod]
-    #[pyo3(signature = (url, *, storage_options=None))]
-    pub fn from_url(url: &str, storage_options: Option<HashMap<String, String>>) -> PyResult<Self> {
-        Ok(Self(
-            ParquetFile::from_url(url, storage_options.unwrap_or_default()).into_py()?,
-        ))
-    }
-
-    /// Open a Parquet file stored in S3 (or an S3-compatible store).
-    ///
-    /// Args:
-    ///     config: An `S3Config` describing the bucket and credentials.
-    ///     path: The object key within the bucket, e.g. `"prefix/part-0.parquet"`.
-    #[staticmethod]
-    #[pyo3(signature = (config, path))]
-    pub fn from_s3(config: PyS3Config, path: String) -> PyResult<Self> {
-        let store = config.build_store()?;
-        Ok(Self(ParquetFile::from_remote(RemoteFile {
-            store,
-            path,
-            content_length: None,
-        })))
     }
 
     /// Experimental: Populate the metadata cache for faster repeated access to rows or row groups
@@ -405,9 +389,10 @@ impl PyParquetFile {
 
     fn __str__(&self) -> String {
         match &self.0.source {
-            FileSource::Local(path) => format!("ParquetFile:('{}')", path.display()),
             FileSource::Reader { name, .. } => format!("ParquetFile:({name})"),
-            FileSource::Remote { store, path, .. } => format!("ParquetFile:({store}, '{path}')"),
+            FileSource::Local(_) | FileSource::Remote { .. } => {
+                format!("ParquetFile:('{}')", self.0.path())
+            }
         }
     }
 
