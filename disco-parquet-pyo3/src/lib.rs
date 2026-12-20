@@ -25,65 +25,30 @@ mod utils;
 // function form produces an empty, `__getattr__`-tagged stub no matter what the function adds.
 #[pyo3::pymodule]
 mod _lib {
-    use disco_parquet_core::parquet::constants as core_constants;
     use pyo3::PyResult;
 
     #[pymodule_export]
-    use crate::parquet::metadata_reader::{
-        PyParquetFileInfo, PyParquetMetadata, PyRowGroupMetadata,
-    };
+    use crate::parquet::metadata_reader::{PyParquetMetadata, PyRowGroupMetadata};
     #[pymodule_export]
     use crate::parquet::parquet_dataset::PyParquetDataset;
     #[pymodule_export]
     use crate::parquet::parquet_file::PyParquetFile;
     #[pymodule_export]
     use crate::parquet::parquet_writer::{PyParquetDatasetWriter, PyParquetFileWriter};
-    // Nobody constructs these, but they are what `read_row_batches` returns, so callers need their
-    // names to annotate with.
     #[pymodule_export]
     use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
+    // Nobody constructs these, but they are what `read_row_batches` returns, so callers need their
+    // names to annotate with.
     #[pymodule_export]
     use crate::parquet::record_data_reader::{
         PyDatasetRecordBatchIterator, PyFileRecordBatchIterator,
     };
     #[pymodule_export]
-    use crate::parquet::repartition::repartition_dataset;
-    #[pymodule_export]
     use crate::parquet::row_selection::{PyRowSelection, PyRowSelector};
     #[pymodule_export]
-    use crate::parquet::schemas::{cast_array, cast_record_batch};
-    #[pymodule_export]
-    use crate::parquet::write_options::{
-        PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
-    };
+    use crate::parquet::write_options::{PyCompression, PyEnabledStatistics, PyWriterVersion};
     #[pymodule_export]
     use crate::storage::PyS3Config;
-
-    /// Number of rows a row group is targeted to hold by default.
-    #[pymodule_export]
-    const DEFAULT_NUM_ROWS_PER_ROW_GROUP: usize =
-        core_constants::DEFAULT_NUM_ROWS_PER_ROW_GROUP.get();
-    /// Number of rows a single file of a dataset is targeted to hold by default.
-    #[pymodule_export]
-    const DEFAULT_NUM_ROWS_PER_FILE: usize = core_constants::DEFAULT_NUM_ROWS_PER_FILE.get();
-    /// Maximum length that statistics values are truncated to by default.
-    #[pymodule_export]
-    const DEFAULT_STATISTICS_TRUNCATE_LENGTH: usize =
-        core_constants::DEFAULT_STATISTICS_TRUNCATE_LENGTH.get();
-    /// Maximum length that column index values are truncated to by default.
-    #[pymodule_export]
-    const DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: usize =
-        core_constants::DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH.get();
-    /// Size in bytes of the buffer used for the structural IO of a file.
-    #[pymodule_export]
-    const DEFAULT_FILE_BUFFER_SIZE: usize = core_constants::DEFAULT_FILE_BUFFER_SIZE;
-
-    /// Name of the compression codec used by default.
-    #[pymodule_export]
-    const DEFAULT_COMPRESSION: &str = crate::parquet::write_options::DEFAULT_COMPRESSION_NAME;
-    /// Parquet format version written by default.
-    #[pymodule_export]
-    const DEFAULT_WRITER_VERSION: PyWriterVersion = PyWriterVersion::from_core_default();
 
     // `pyo3_log` has to be wired up while the module is initialising, which needs a
     // `#[pymodule_init]`. Declared without the module argument on purpose: PyO3 then knows it

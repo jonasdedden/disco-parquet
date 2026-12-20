@@ -16,12 +16,11 @@ from disco.parquet import (
     ParquetDataset,
     ParquetDatasetWriter,
     ParquetFile,
-    ParquetFileInfo,
     ParquetFileWriter,
     WriterVersion,
 )
 from tests.conftest import PyCapsuleArrowArrayAdapter, PyCapsuleArrowSchemaAdapter
-from tests.testutils import IOEvent, div_ceil, requires_strace, trace_io_syscalls
+from tests.testutils import IOEvent, div_ceil, requires_strace, row_group_sizes, trace_io_syscalls
 
 
 @pytest.mark.parametrize(
@@ -188,25 +187,26 @@ def test_dataset(
     assert arrow_metadata == schema.metadata
     assert metadata.schema.metadata == schema.metadata
     assert metadata.column_compression == {"A": Compression.from_string(compression).compression}
-    assert dataset.approx_num_rows(None) == total_num_rows
+    assert metadata.num_rows == total_num_rows
     assert dataset.num_files == div_ceil(total_num_rows, target_rows_per_file)
-    file_infos = dataset.gather_parquet_file_info()
+    files = dataset.files
     expected_idx_length = len(str(num_expected_files))
     assert all(
-        Path(file_info.path).name == f"part-{idx + 1:0{expected_idx_length}d}-of-{num_expected_files}.parquet"
-        for idx, file_info in enumerate(file_infos)
+        file.name == f"part-{idx + 1:0{expected_idx_length}d}-of-{num_expected_files}.parquet"
+        for idx, file in enumerate(files)
     )
 
-    file_info: ParquetFileInfo
-    for idx, file_info in enumerate(file_infos):
-        assert all(num_rows == target_rows_per_row_group for num_rows in file_info.num_rows_per_row_group[:-1])
-        assert file_info.num_rows_per_row_group[-1] <= target_rows_per_row_group
-        if idx < len(file_infos) - 1:
-            assert sum(file_info.num_rows_per_row_group) == target_rows_per_file
-            assert file_info.num_row_groups == div_ceil(target_rows_per_file, target_rows_per_row_group)
+    max_row_groups_per_file = div_ceil(target_rows_per_file, target_rows_per_row_group)
+    for idx, file in enumerate(files):
+        rows_per_row_group = row_group_sizes(file)
+        assert all(num_rows == target_rows_per_row_group for num_rows in rows_per_row_group[:-1])
+        assert rows_per_row_group[-1] <= target_rows_per_row_group
+        if idx < len(files) - 1:
+            assert sum(rows_per_row_group) == target_rows_per_file
+            assert len(rows_per_row_group) == max_row_groups_per_file
         else:
-            assert sum(file_info.num_rows_per_row_group) <= target_rows_per_file
-            assert file_info.num_row_groups <= div_ceil(target_rows_per_file, target_rows_per_row_group)
+            assert sum(rows_per_row_group) <= target_rows_per_file
+            assert len(rows_per_row_group) <= max_row_groups_per_file
 
 
 @pytest.mark.parametrize("target_rows_per_file", [99, 100, 101, 1_000, 9_999, 10_000, 10_001])
@@ -237,24 +237,21 @@ def test_dataset_filename_formatting(
     assert list(itertools.chain.from_iterable(row_batch.to_pylist() for row_batch in dataset.read_row_batches())) == [
         {"A": i} for i in range(total_num_rows)
     ]
-    file_infos = dataset.gather_parquet_file_info()
+    files = dataset.files
     expected_idx_length = len(str(expected_num_files))
 
     # if filename_index_digits is explicitly set, pad indexes by that amount
     if filename_index_digits is not None:
-        index_strings = [f"{idx + 1:0{filename_index_digits}d}" for idx in range(len(file_infos))]
+        index_strings = [f"{idx + 1:0{filename_index_digits}d}" for idx in range(len(files))]
     # if it's not explicitly set, but num of expected files is set, the writer shall infer an index padding
     elif filename_index_digits is None and set_num_expected_files:
-        index_strings = [f"{idx + 1:0{expected_idx_length}d}" for idx in range(len(file_infos))]
+        index_strings = [f"{idx + 1:0{expected_idx_length}d}" for idx in range(len(files))]
     # otherwise, don't pad at all
     else:
-        index_strings = [f"{idx + 1}" for idx in range(len(file_infos))]
+        index_strings = [f"{idx + 1}" for idx in range(len(files))]
     suffix = f"-of-{expected_num_files}" if set_num_expected_files else ""
 
-    assert all(
-        Path(file_info.path).name == f"part-{index_strings[idx]}{suffix}.parquet"
-        for idx, file_info in enumerate(file_infos)
-    )
+    assert all(file.name == f"part-{index_strings[idx]}{suffix}.parquet" for idx, file in enumerate(files))
 
 
 @pytest.mark.parametrize(
@@ -603,3 +600,37 @@ def test_dataset_writer__close_without_writes_creates_missing_directory(tmp_path
     dataset = ParquetDataset(output_dir)
     assert dataset.num_files == 1
     assert dataset.metadata().num_rows == 0
+
+
+def test_documented_defaults(tmp_path: Path) -> None:
+    """The defaults the writers' docstrings state, checked with pyarrow against what is written.
+
+    The values have no Python-visible constants, so this is what keeps the documentation honest.
+    """
+    schema = pyarrow.schema([pyarrow.field("A", type=pyarrow.int64())])
+    default_rows_per_row_group = 5120
+    default_rows_per_file = 256 * default_rows_per_row_group
+    num_rows = default_rows_per_file + 1
+
+    dataset_path = tmp_path / "dataset"
+    with ParquetDatasetWriter(dataset_path, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(num_rows))}, schema=schema))
+
+    first_file, second_file = ParquetDataset(dataset_path).files
+    assert sum(row_group_sizes(first_file)) == default_rows_per_file
+    assert set(row_group_sizes(first_file)) == {default_rows_per_row_group}
+    assert row_group_sizes(second_file) == [1]
+
+    metadata = pyarrow.parquet.ParquetFile(first_file).metadata
+    assert metadata.format_version == "2.6"
+    assert metadata.row_group(0).column(0).compression == "SNAPPY"
+    statistics = metadata.row_group(0).column(0).statistics
+    assert statistics is not None and statistics.has_min_max
+
+    long_value_path = tmp_path / "long-value.parquet"
+    string_schema = pyarrow.schema([pyarrow.field("S", type=pyarrow.string())])
+    with ParquetFileWriter(long_value_path, string_schema) as file_writer:
+        file_writer.write_batch(pyarrow.RecordBatch.from_pydict({"S": ["a" * 2000]}, schema=string_schema))
+    string_statistics = pyarrow.parquet.ParquetFile(long_value_path).metadata.row_group(0).column(0).statistics
+    assert string_statistics is not None
+    assert string_statistics.min == "a" * 1024

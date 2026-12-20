@@ -30,20 +30,9 @@ SECTIONS: dict[str, list[str]] = {
     "Reading": ["ParquetFile", "ParquetDataset", "FileRecordBatchIterator", "DatasetRecordBatchIterator"],
     "Row selection": ["RowSelection", "RowSelector", "RowSelectionPolicy", "PageIndexPolicy"],
     "Writing": ["ParquetFileWriter", "ParquetDatasetWriter"],
-    "Write options": ["Compression", "ParquetCompression", "EnabledStatistics", "WriterVersion", "ColumnPath"],
-    "Metadata": ["ParquetMetadata", "RowGroupMetadata", "ParquetFileInfo"],
-    "Dataset operations": ["repartition_dataset", "concat"],
-    "Schema casting": ["cast_array", "cast_record_batch"],
+    "Write options": ["Compression", "ParquetCompression", "EnabledStatistics", "WriterVersion"],
+    "Metadata": ["ParquetMetadata", "RowGroupMetadata"],
     "Storage": ["S3Config"],
-    "Defaults": [
-        "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
-        "DEFAULT_NUM_ROWS_PER_FILE",
-        "DEFAULT_COMPRESSION",
-        "DEFAULT_WRITER_VERSION",
-        "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
-        "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
-        "DEFAULT_FILE_BUFFER_SIZE",
-    ],
     "Arrow PyCapsule protocols": ["ArrowArrayExportable", "ArrowSchemaExportable", "ArrowStreamExportable"],
 }
 

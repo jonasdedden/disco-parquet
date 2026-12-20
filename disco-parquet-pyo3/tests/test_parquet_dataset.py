@@ -1,5 +1,4 @@
 import itertools
-import logging
 import os
 import re
 import textwrap
@@ -19,7 +18,6 @@ from disco.parquet import (
     ParquetFileWriter,
     RowSelection,
     RowSelector,
-    repartition_dataset,
 )
 from tests.conftest import (
     DEFAULT_METADATA_FILENAME,
@@ -29,7 +27,13 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, div_ceil, requires_strace, trace_io_syscalls
+from tests.testutils import (
+    IOEvent,
+    requires_strace,
+    row_group_sizes,
+    row_groups_by_file,
+    trace_io_syscalls,
+)
 
 
 def read_entire_dataset(dataset: ParquetDataset) -> list[dict[str, Any]]:
@@ -109,7 +113,7 @@ def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
     assert dataset.num_files == 1
     assert dataset.files == [first_file]
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
-    assert dataset.approx_num_rows(None) == 3
+    assert dataset.metadata().num_rows == 3
 
     table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
     second_file = dataset_dir / "part-2.parquet"
@@ -119,14 +123,14 @@ def test_dataset_is_a_snapshot_of_its_files(tmp_path: Path) -> None:
     assert dataset.num_files == 1
     assert dataset.files == [first_file]
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
-    assert dataset.approx_num_rows(None) == 3
+    assert dataset.metadata().num_rows == 3
 
     # A fresh instance sees both files.
     reopened = ParquetDataset(source=dataset_dir)
     assert reopened.num_files == 2
     assert reopened.files == [first_file, second_file]
     assert read_entire_dataset(reopened) == [{"A": 1}, {"A": 2}, {"A": 3}, {"A": 4}, {"A": 5}, {"A": 6}]
-    assert reopened.approx_num_rows(None) == 6
+    assert reopened.metadata().num_rows == 6
 
 
 def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
@@ -150,6 +154,15 @@ def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
     assert dataset.files == [first_file, second_file]
 
 
+def assert_row_groups_cover_dataset(row_groups: dict[str, list[int]], params: ParquetDataRequestParams) -> None:
+    """The row groups of every file add up to the requested data, listed in file order."""
+    num_full_row_groups, remainder_rowgroup_size = divmod(params.num_rows, params.num_rows_per_row_group)
+    all_row_group_sizes = list(itertools.chain.from_iterable(row_groups.values()))
+    assert len(all_row_group_sizes) == num_full_row_groups + bool(remainder_rowgroup_size)
+    assert sum(all_row_group_sizes) == params.num_rows
+    assert list(row_groups) == sorted(row_groups)
+
+
 @pytest.mark.parametrize(
     "parquet_data_request",
     [
@@ -168,20 +181,11 @@ def test_setters_drop_the_cached_listing(tmp_path: Path) -> None:
     ],
     indirect=["parquet_data_request"],
 )
-def test_gather_parquet_file_info_from_default_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
+def test_row_groups_from_default_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
     path, data, params = parquet_data_request
     assert (path / "_metadata").exists()
-    file_info_objects = list(ParquetDataset(source=path, metadata_sidecar_file=True).gather_parquet_file_info())
-    num_rows, row_group_size = params.num_rows, params.num_rows_per_row_group
-    num_full_row_groups, remainder_rowgroup_size = divmod(num_rows, row_group_size)
-    expected_total_num_row_groups = num_full_row_groups + bool(remainder_rowgroup_size)
-    assert expected_total_num_row_groups == sum([rg.num_row_groups for rg in file_info_objects])
-    all_row_group_sizes = list(itertools.chain.from_iterable(rg.num_rows_per_row_group for rg in file_info_objects))
-    assert expected_total_num_row_groups == len(all_row_group_sizes)
-    assert num_rows == sum(all_row_group_sizes)
-    # Assert that parquet file info objects are ordered by filename
-    actual_paths_ordered = [file_info.path for file_info in file_info_objects]
-    assert actual_paths_ordered == sorted(actual_paths_ordered)
+    row_groups = row_groups_by_file(ParquetDataset(source=path, metadata_sidecar_file=True))
+    assert_row_groups_cover_dataset(row_groups, params)
 
 
 @pytest.mark.parametrize(
@@ -196,25 +200,13 @@ def test_gather_parquet_file_info_from_default_sidecar_metadata_file(parquet_dat
     ],
     indirect=["parquet_data_request"],
 )
-def test_gather_parquet_file_info_from_explicit_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
+def test_row_groups_from_explicit_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
     path, data, params = parquet_data_request
     assert (path / "special_metadata_location.parquet").exists()
-    file_info_objects = list(
-        ParquetDataset(
-            source=path, metadata_sidecar_file="special_metadata_location.parquet"
-        ).gather_parquet_file_info()
+    row_groups = row_groups_by_file(
+        ParquetDataset(source=path, metadata_sidecar_file="special_metadata_location.parquet")
     )
-
-    num_rows, row_group_size = params.num_rows, params.num_rows_per_row_group
-    num_full_row_groups, remainder_rowgroup_size = divmod(num_rows, row_group_size)
-    expected_total_num_row_groups = num_full_row_groups + bool(remainder_rowgroup_size)
-    assert expected_total_num_row_groups == sum([rg.num_row_groups for rg in file_info_objects])
-    all_row_group_sizes = list(itertools.chain.from_iterable(rg.num_rows_per_row_group for rg in file_info_objects))
-    assert expected_total_num_row_groups == len(all_row_group_sizes)
-    assert num_rows == sum(all_row_group_sizes)
-    # Assert that parquet file info objects are ordered by filename
-    actual_paths_ordered = [file_info.path for file_info in file_info_objects]
-    assert actual_paths_ordered == sorted(actual_paths_ordered)
+    assert_row_groups_cover_dataset(row_groups, params)
 
 
 @pytest.mark.parametrize(
@@ -238,23 +230,16 @@ def test_gather_parquet_file_info_from_explicit_sidecar_metadata_file(parquet_da
     ],
     indirect=["parquet_data_request"],
 )
-def test_gather_parquet_file_info_without_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
+def test_row_groups_without_sidecar_metadata_file(parquet_data_request: ParquetDataRequest) -> None:
     path, data, params = parquet_data_request
 
     directory_path = path if path.is_dir() else path.parent
+    dataset = ParquetDataset(source=directory_path)
+    row_groups = row_groups_by_file(dataset)
 
-    num_rows, row_group_size = params.num_rows, params.num_rows_per_row_group
-    num_full_row_groups, remainder_rowgroup_size = divmod(num_rows, row_group_size)
-    file_info_objects = list(ParquetDataset(source=directory_path).gather_parquet_file_info())
-    expected_total_num_row_groups = num_full_row_groups + bool(remainder_rowgroup_size)
-    assert all([rg.path.is_relative_to(path) for rg in file_info_objects])
-    assert expected_total_num_row_groups == sum([rg.num_row_groups for rg in file_info_objects])
-    all_row_group_sizes = list(itertools.chain.from_iterable(rg.num_rows_per_row_group for rg in file_info_objects))
-    assert expected_total_num_row_groups == len(all_row_group_sizes)
-    assert num_rows == sum(all_row_group_sizes)
-    # Assert that parquet file info objects are ordered by filename
-    actual_paths_ordered = [file_info.path for file_info in file_info_objects]
-    assert actual_paths_ordered == sorted(actual_paths_ordered)
+    assert_row_groups_cover_dataset(row_groups, params)
+    # Without a sidecar the footers are the source, so each file's entry is exactly its footer.
+    assert row_groups == {file.name: row_group_sizes(file) for file in dataset.files}
 
 
 @pytest.mark.parametrize(
@@ -268,40 +253,15 @@ def test_gather_parquet_file_info_without_sidecar_metadata_file(parquet_data_req
     ],
     indirect=["parquet_data_request"],
 )
-def test_gather_parquet_file_info__missing_sidecar_metadata_file__raises(
+def test_metadata__missing_sidecar_metadata_file__raises(
     parquet_data_request: ParquetDataRequest,
 ) -> None:
     path, data, params = parquet_data_request
 
     directory_path = path if path.is_dir() else path.parent
 
-    num_rows, row_group_size = params.num_rows, params.num_rows_per_row_group
-    num_max_size_rowgroups, remainder_rowgroup_size = divmod(num_rows, row_group_size)
-
     with pytest.raises(ValueError):
-        ParquetDataset(source=directory_path, metadata_sidecar_file=True).gather_parquet_file_info()
-
-
-@pytest.mark.parametrize(
-    "parquet_data_request",
-    [
-        ParquetDataRequestParams(
-            num_rows=1_000_000,
-            num_rows_per_row_group=1_000,
-            num_rows_per_file=2_000,
-        ),
-    ],
-    indirect=["parquet_data_request"],
-)
-@pytest.mark.parametrize("num_footers", [1, 10, 30, 50, 100, None])
-def test_approx_num_rows(parquet_data_request: ParquetDataRequest, num_footers: int) -> None:
-    path, data, params = parquet_data_request
-
-    directory_path = path if path.is_dir() else path.parent
-
-    num_rows = params.num_rows
-
-    assert ParquetDataset(source=directory_path).approx_num_rows(num_footers=num_footers) == num_rows
+        ParquetDataset(source=directory_path, metadata_sidecar_file=True).metadata()
 
 
 @pytest.mark.parametrize(
@@ -353,148 +313,6 @@ def test_num_files(parquet_data_request: ParquetDataRequest) -> None:
     assert file.num_files == params.num_rows / params.num_rows_per_file
 
 
-@pytest.mark.parametrize(
-    "parquet_data_request",
-    [
-        ParquetDataRequestParams(
-            num_rows=10_000,
-            num_rows_per_row_group=10,
-            num_rows_per_file=100,
-            columns={
-                "idx": ParquetColumnRequestParams(idx=True, pyarrow_type=pyarrow.uint64()),
-                "A": ParquetColumnRequestParams(true_random=True, metadata={b"column_foo": b"column_bar"}),
-            },
-            file_metadata={b"file_foo": b"file_bar"},
-        ),
-    ],
-    indirect=["parquet_data_request"],
-)
-@pytest.mark.parametrize(
-    "target_rows_per_file, target_rows_per_row_group",
-    [
-        (0, 10),
-        (10, 0),
-        (1, 10),
-        (100, 10),
-        (532, 65),
-        (1000, 10),
-        (1000, 85),
-        (1000, 100),
-        (1536, 295),
-        (5282, 392),
-        (10000, 572),
-        (10000, 1000),
-    ],
-)
-def test_repartition(
-    parquet_data_request: ParquetDataRequest,
-    tmp_path: Path,
-    target_rows_per_file: int,
-    target_rows_per_row_group: int,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    path, data, params = parquet_data_request
-    assert isinstance(params, ParquetDataRequestParams)
-
-    directory_path = path if path.is_dir() else path.parent
-    original_dataset = ParquetDataset(source=directory_path)
-    original_data = list(
-        itertools.chain.from_iterable(batch.to_pylist() for batch in original_dataset.read_row_batches())
-    )
-
-    new_path = tmp_path / "repartitioned"
-
-    if target_rows_per_file <= 0 or target_rows_per_row_group <= 0 or target_rows_per_file < target_rows_per_row_group:
-        with pytest.raises(ValueError):
-            repartition_dataset(
-                original_dataset,
-                new_path,
-                target_rows_per_row_group=target_rows_per_row_group,
-                target_rows_per_file=target_rows_per_file,
-            )
-        return
-
-    with caplog.at_level(logging.INFO):
-        repartition_dataset(
-            original_dataset,
-            new_path,
-            target_rows_per_row_group=target_rows_per_row_group,
-            target_rows_per_file=target_rows_per_file,
-            schema=original_dataset.metadata().schema,
-        )
-
-    repartitioned_dataset = ParquetDataset(source=new_path)
-    assert (
-        list(itertools.chain.from_iterable(batch.to_pylist() for batch in repartitioned_dataset.read_row_batches()))
-        == original_data
-    )
-
-    file_infos = repartitioned_dataset.gather_parquet_file_info()
-    # Test whether there is an expected amount of files given 'target_rows_per_file'
-    expected_num_files = div_ceil(params.num_rows, target_rows_per_file)
-    expected_idx_length = len(str(expected_num_files))
-    assert len(file_infos) == expected_num_files
-    assert all(
-        Path(file_info.path).name == f"part-{idx + 1:0{expected_idx_length}d}-of-{expected_num_files}.parquet"
-        for idx, file_info in enumerate(file_infos)
-    )
-    assert re.search(
-        rf"Repartitioning \d{{1,3}}\.\d{{2}}% complete \(\d+ / {params.num_rows} rows and \d+ / {expected_num_files} files written\)",
-        caplog.text,
-    )
-    assert re.search(
-        rf"\({params.num_rows} rows across {expected_num_files} files will be written\)",
-        caplog.text,
-    )
-
-    # Test whether file- and column-level metadata is preserved
-    schema = ParquetFile(file_infos[0].path).metadata().schema
-    assert schema.metadata == params.file_metadata
-    assert schema.field("A").metadata == params.columns["A"].metadata
-
-    # Test whether there are an expected amount of row groups per file
-    # given 'target_rows_per_row_group' and 'target_rows_per_file', at least in all files besides the last one
-    expected_num_row_groups_per_file = div_ceil(target_rows_per_file, target_rows_per_row_group)
-    assert all(file_info.num_row_groups == expected_num_row_groups_per_file for file_info in file_infos[:-1])
-    # The last file is allowed to have fewer than expected row groups
-    assert file_infos[-1].num_row_groups <= expected_num_row_groups_per_file
-
-    for file_info in file_infos:
-        # Test whether all row groups have the expected number of rows given 'target_rows_per_row_group'
-        assert all(
-            row_group_size == target_rows_per_row_group for row_group_size in file_info.num_rows_per_row_group[:-1]
-        )
-        # The last row group is allowed to have fewer than expected rows
-        assert file_info.num_rows_per_row_group[-1] <= target_rows_per_row_group
-
-
-def test_repartition_empty_dataset(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    source = tmp_path / "repartition-source"
-    source.mkdir()
-    schema = pyarrow.schema(
-        (("A", pyarrow.string()),),
-    )
-    pyarrow.parquet.ParquetWriter(source / "0_out.parquet", schema=schema).close()
-    sink = tmp_path / "repartitioned"
-    sink.mkdir()
-    with caplog.at_level(logging.INFO):
-        repartition_dataset(ParquetDataset(source=source), sink, target_rows_per_row_group=1, target_rows_per_file=1)
-    assert re.search(
-        r"The input dataset at \"[^\\]+\" seems to be empty. There is no way to infer which compression shall be used. "
-        r"Will write an empty output dataset with no compression.",
-        caplog.text,
-    )
-    assert re.search(
-        r"\(0 rows across 1 files will be written\)",
-        caplog.text,
-    )
-    new_dataset = ParquetDataset(source=sink)
-    assert read_entire_dataset(new_dataset) == []
-    assert new_dataset.num_files == 1
-    assert new_dataset.files == [Path(sink / "part-1-of-1.parquet")]
-    assert ParquetFile(new_dataset.files[0]).metadata().schema == schema
-
-
 def test_iterator_with_empties(tmp_path_factory: pytest.TempPathFactory) -> None:
     source = tmp_path_factory.mktemp("source")
     schema = pyarrow.schema(
@@ -532,31 +350,24 @@ def test_iterator_with_empties(tmp_path_factory: pytest.TempPathFactory) -> None
     ],
     indirect=["parquet_data_request"],
 )
-@pytest.mark.parametrize("approximate_from_num_files", [None, 1, 5, 10, 20])
-def test_metadata(parquet_data_request: ParquetDataRequest, approximate_from_num_files: int | None) -> None:
+def test_metadata(parquet_data_request: ParquetDataRequest) -> None:
     path, _, params = parquet_data_request
 
     directory_path = path if path.is_dir() else path.parent
-    actual_metadata = ParquetDataset(source=directory_path).metadata(max_files=approximate_from_num_files)
+    actual_metadata = ParquetDataset(source=directory_path).metadata()
     expected_schema = pyarrow.schema(
         [
             pyarrow.field(name, column_request.pyarrow_type, metadata=column_request.metadata)
             for name, column_request in params.columns.items()
         ]
     )
-    expected_total_num_files = params.num_rows / params.num_rows_per_file
 
     assert actual_metadata.created_by
     assert actual_metadata.created_by.startswith(f"parquet-cpp-arrow version {pyarrow.cpp_version}")
     assert actual_metadata.num_rows == params.num_rows
     assert actual_metadata.num_row_groups == params.num_rows / params.num_rows_per_row_group
-    assert actual_metadata.memory_size == pytest.approx(367680, rel=1e-1)
     assert actual_metadata.schema == expected_schema
-    total_num_row_groups = params.num_rows / params.num_rows_per_row_group
-    row_groups_per_file = total_num_row_groups / expected_total_num_files
-    assert len(actual_metadata.row_groups) == row_groups_per_file * (
-        approximate_from_num_files or expected_total_num_files
-    )
+    assert len(actual_metadata.row_groups) == params.num_rows / params.num_rows_per_row_group
     assert actual_metadata.column_compression
     assert set(actual_metadata.column_compression.keys()) == set(params.columns.keys())
     pyarrow_to_rust_compression = {"NONE": "uncompressed"}
@@ -564,10 +375,6 @@ def test_metadata(parquet_data_request: ParquetDataRequest, approximate_from_num
         assert compression == pyarrow_to_rust_compression.get(
             params.columns[col_path].compression, params.columns[col_path].compression.lower()
         )
-
-    assert actual_metadata.approximated_with_num_files == approximate_from_num_files or expected_total_num_files
-    assert actual_metadata.total_num_files == expected_total_num_files
-    assert actual_metadata.additional_schemas == []
 
 
 @pytest.mark.parametrize(
@@ -602,13 +409,11 @@ def test_metadata_from_sidecar_file(parquet_data_request: ParquetDataRequest) ->
             for name, column_request in params.columns.items()
         ]
     )
-    expected_total_num_files = params.num_rows / params.num_rows_per_file
 
     assert actual_metadata.created_by
     assert actual_metadata.created_by.startswith(f"parquet-cpp-arrow version {pyarrow.cpp_version}")
     assert actual_metadata.num_rows == params.num_rows
     assert actual_metadata.num_row_groups == params.num_rows / params.num_rows_per_row_group
-    assert actual_metadata.memory_size == pytest.approx(320064, rel=1e-1)
     assert actual_metadata.schema == expected_schema
     assert actual_metadata.column_compression
     assert set(actual_metadata.column_compression.keys()) == set(params.columns.keys())
@@ -617,14 +422,11 @@ def test_metadata_from_sidecar_file(parquet_data_request: ParquetDataRequest) ->
         assert compression == pyarrow_to_rust_compression.get(
             params.columns[col_path].compression, params.columns[col_path].compression.lower()
         )
-    # The metadata sidecar file should always have exactly accurate numbers
     assert len(actual_metadata.row_groups) == params.num_rows / params.num_rows_per_row_group
-    assert actual_metadata.approximated_with_num_files == expected_total_num_files
-    assert actual_metadata.total_num_files == expected_total_num_files
 
 
 def test_metadata_is_cached_per_instance(tmp_path: Path) -> None:
-    """Metadata is computed once per (instance, max_files) and then reused.
+    """Metadata is computed once per instance and then reused.
 
     As with the file listing, it is not revalidated against the filesystem; a new instance picks
     up files written since.
@@ -638,7 +440,6 @@ def test_metadata_is_cached_per_instance(tmp_path: Path) -> None:
 
     dataset = ParquetDataset(source=dataset_dir)
     metadata = dataset.metadata()
-    assert metadata.total_num_files == 1
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
 
@@ -646,40 +447,12 @@ def test_metadata_is_cached_per_instance(tmp_path: Path) -> None:
     pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
 
     metadata = dataset.metadata()
-    assert metadata.total_num_files == 1
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
 
     metadata = ParquetDataset(source=dataset_dir).metadata()
-    assert metadata.total_num_files == 2
     assert len(metadata.row_groups) == 2
     assert metadata.num_rows == 6
-
-
-def test_parquet_file_info_follows_the_cached_snapshot(tmp_path: Path) -> None:
-    dataset_dir = tmp_path / "dataset"
-    dataset_dir.mkdir()
-
-    table = pyarrow.Table.from_pydict({"A": [1, 2, 3]})
-    first_file = dataset_dir / "part-1.parquet"
-    pyarrow.parquet.write_table(table, first_file)
-
-    dataset = ParquetDataset(source=dataset_dir)
-    file_infos = dataset.gather_parquet_file_info()
-    assert len(file_infos) == 1
-    assert file_infos[0].num_row_groups == 1
-    assert file_infos[0].num_rows_per_row_group == [3]
-
-    table = pyarrow.Table.from_pydict({"A": [4, 5, 6]})
-    pyarrow.parquet.write_table(table, dataset_dir / "part-2.parquet")
-
-    assert len(dataset.gather_parquet_file_info()) == 1
-
-    file_infos = ParquetDataset(source=dataset_dir).gather_parquet_file_info()
-    assert len(file_infos) == 2
-    for file_info in file_infos:
-        assert file_info.num_row_groups == 1
-        assert file_info.num_rows_per_row_group == [3]
 
 
 @pytest.mark.parametrize(
@@ -743,9 +516,6 @@ def test_metadata_operations_with_broken_symlinks__raise_descriptive_exception(
     expected_error_contents = f"Failed to open file `{broken_symlink_path}`: No such file or directory (os error 2)"
 
     with pytest.raises(FileNotFoundError, match=re.escape(expected_error_contents)):
-        dataset.gather_parquet_file_info()
-
-    with pytest.raises(FileNotFoundError, match=re.escape(expected_error_contents)):
         dataset.metadata()
 
 
@@ -774,9 +544,6 @@ def test_metadata_operations_with_permission_error__raise_descriptive_exception(
     bad_file_path = path / bad_file
     bad_file_path.chmod(222)  # Write-only
     expected_error_contents = f"Failed to open file `{bad_file_path}`: Permission denied (os error 13)"
-
-    with pytest.raises(PermissionError, match=re.escape(expected_error_contents)):
-        dataset.gather_parquet_file_info()
 
     with pytest.raises(PermissionError, match=re.escape(expected_error_contents)):
         dataset.metadata()
@@ -815,87 +582,6 @@ def test_read_row_batches_exclude_files(
     assert not dataset_column_values.intersection(skipped_file_column_values)
 
 
-@pytest.mark.parametrize(
-    "parquet_data_request",
-    [
-        # 10 files with 20 row groups
-        ParquetDataRequestParams(
-            num_rows=10_000,
-            num_rows_per_row_group=500,
-            num_rows_per_file=1_000,
-            columns={
-                "idx": ParquetColumnRequestParams(idx=True, pyarrow_type=pyarrow.uint64()),
-                "A": ParquetColumnRequestParams(true_random=True, metadata={b"column_foo": b"column_bar"}),
-            },
-            file_metadata={b"file_foo": b"file_bar"},
-        ),
-    ],
-    indirect=["parquet_data_request"],
-)
-def test_repartition_exclude_files(parquet_data_request: ParquetDataRequest, tmp_path: Path) -> None:
-    path, _, params = parquet_data_request
-    target_rows_per_file = 5_000
-    target_rows_per_row_group = 1_000
-
-    directory_path = path if path.is_dir() else path.parent
-    original_dataset = ParquetDataset(source=directory_path)
-    original_data = list(
-        itertools.chain.from_iterable(batch.to_pylist() for batch in original_dataset.read_row_batches())
-    )
-
-    # Create an empty file which will break repartitioning if it is not skipped
-    file_path_to_skip = path / "part-11-of-11.parquet"
-    file_path_to_skip.touch()
-
-    dataset_excluding_files = ParquetDataset(
-        source=directory_path,
-        exclude_files=[file_path_to_skip],  # Exclude the empty file
-    )
-    new_path = tmp_path / "repartitioned"
-    repartition_dataset(
-        dataset_excluding_files,
-        new_path,
-        target_rows_per_row_group=target_rows_per_row_group,
-        target_rows_per_file=target_rows_per_file,
-    )
-
-    repartitioned_dataset = ParquetDataset(source=new_path)
-    assert (
-        list(itertools.chain.from_iterable(batch.to_pylist() for batch in repartitioned_dataset.read_row_batches()))
-        == original_data
-    )
-
-    file_infos = repartitioned_dataset.gather_parquet_file_info()
-    # Test whether there is an expected amount of files given 'target_rows_per_file'
-    expected_num_files = div_ceil(params.num_rows, target_rows_per_file)
-    expected_idx_length = len(str(expected_num_files))
-    assert len(file_infos) == expected_num_files
-    assert all(
-        Path(file_info.path).name == f"part-{idx + 1:0{expected_idx_length}d}-of-{expected_num_files}.parquet"
-        for idx, file_info in enumerate(file_infos)
-    )
-
-    # Test whether file- and column-level metadata is preserved
-    schema = ParquetFile(file_infos[0].path).metadata().schema
-    assert schema.metadata == params.file_metadata
-    assert schema.field("A").metadata == params.columns["A"].metadata
-
-    # Test whether there are an expected amount of row groups per file
-    # given 'target_rows_per_row_group' and 'target_rows_per_file', at least in all files besides the last one
-    expected_num_row_groups_per_file = div_ceil(target_rows_per_file, target_rows_per_row_group)
-    assert all(file_info.num_row_groups == expected_num_row_groups_per_file for file_info in file_infos[:-1])
-    # The last file is allowed to have fewer than expected row groups
-    assert file_infos[-1].num_row_groups <= expected_num_row_groups_per_file
-
-    for file_info in file_infos:
-        # Test whether all row groups have the expected number of rows given 'target_rows_per_row_group'
-        assert all(
-            row_group_size == target_rows_per_row_group for row_group_size in file_info.num_rows_per_row_group[:-1]
-        )
-        # The last row group is allowed to have fewer than expected rows
-        assert file_info.num_rows_per_row_group[-1] <= target_rows_per_row_group
-
-
 def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
     dataset_dir = tmp_path / "dataset"
     dataset_dir.mkdir()
@@ -909,7 +595,6 @@ def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
 
     dataset = ParquetDataset(source=dataset_dir)
     metadata = dataset.metadata()
-    assert metadata.total_num_files == 2
     assert len(metadata.row_groups) == 2
     assert metadata.num_rows == 6
 
@@ -920,7 +605,6 @@ def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
 
     dataset.exclude_files = [second_file]  # Exclude a file
     metadata = dataset.metadata()
-    assert metadata.total_num_files == 1
     assert len(metadata.row_groups) == 1
     assert metadata.num_rows == 3
     file_list = dataset.files
@@ -928,37 +612,8 @@ def test_metadata_recalculated_after_file_excluded(tmp_path: Path) -> None:
 
     dataset.exclude_files = None  # Include all files again
     metadata = dataset.metadata()
-    assert metadata.total_num_files == 2
-
-
-def test_parquet_file_info_recalculated_after_file_excluded(tmp_path: Path) -> None:
-    dataset_dir = tmp_path / "dataset"
-    dataset_dir.mkdir()
-
-    first_table = pyarrow.Table.from_pydict({"A": [1, 2, 3]})
-    first_file = dataset_dir / "part-1.parquet"
-    pyarrow.parquet.write_table(first_table, first_file)
-    second_table = pyarrow.Table.from_pydict({"A": [1, 2, 3]})
-    second_file = dataset_dir / "part-2.parquet"
-    pyarrow.parquet.write_table(second_table, second_file)
-
-    dataset = ParquetDataset(source=dataset_dir)
-    file_infos = dataset.gather_parquet_file_info()
-    assert len(file_infos) == 2
-    for file_info in file_infos:
-        assert file_info.num_row_groups == 1
-        assert file_info.num_rows_per_row_group == [3]
-
-    time.sleep(0.01)
-
-    dataset.exclude_files = [second_file]  # Exclude a file
-    file_infos = dataset.gather_parquet_file_info()
-    assert len(file_infos) == 1
-    assert file_infos[0].path == first_file
-
-    dataset.exclude_files = None  # Include all files again
-    file_infos = dataset.gather_parquet_file_info()
-    assert len(file_infos) == 2
+    assert len(metadata.row_groups) == 2
+    assert metadata.num_rows == 6
 
 
 @pytest.mark.parametrize(
@@ -1002,7 +657,7 @@ def test_metadata__multiple_schemas_in_dataset(tmp_path: Path) -> None:
 
     data = {"A": ["1", "2", "3"], "B": [1, 2, 3]}
 
-    # Write 2 files with each schema, to test that each unique schema appears only once in additional_schemas
+    # Write 2 files with each schema, so that neither schema wins merely by being in the majority
     pyarrow.parquet.write_table(pyarrow.table(data, schema=first_schema), where=tmp_path / "part-0.parquet")
     pyarrow.parquet.write_table(pyarrow.table(data, schema=first_schema), where=tmp_path / "part-1.parquet")
     pyarrow.parquet.write_table(pyarrow.table(data, schema=second_schema), where=tmp_path / "part-2.parquet")
@@ -1013,7 +668,6 @@ def test_metadata__multiple_schemas_in_dataset(tmp_path: Path) -> None:
     # The primary schema comes from the alphanumerically first file (`part-0.parquet`), not from
     # whichever concurrent footer read happened to finish first, so this is stable across runs.
     assert actual_metadata.schema == first_schema
-    assert actual_metadata.additional_schemas == [second_schema]
 
 
 def test_metadata__is_deterministic_for_heterogeneous_dataset(tmp_path: Path) -> None:
@@ -1043,7 +697,6 @@ def test_metadata__is_deterministic_for_heterogeneous_dataset(tmp_path: Path) ->
     for _ in range(15):
         actual_metadata = ParquetDataset(source=tmp_path).metadata()
         assert actual_metadata.schema == first_schema
-        assert actual_metadata.additional_schemas == [second_schema]
         assert actual_metadata.column_compression == {"A": "gzip"}
         assert actual_metadata.num_rows == 12 * 3
 
@@ -1080,9 +733,7 @@ def test_metadata__small_dataset(tmp_path: Path) -> None:
     metadata = dataset.metadata()
     assert metadata.schema == schema
     assert metadata.num_rows == 1
-    assert metadata.total_num_files == 1
     assert metadata.num_row_groups == 1
-    assert dataset.approx_num_rows() == 1
 
 
 @pytest.mark.parametrize(
@@ -1214,7 +865,6 @@ def test_parquet_dataset_from_s3_metadata(s3_dataset: S3DatasetFixture) -> None:
     assert meta.num_rows == len(s3_dataset.data)
     assert meta.num_row_groups == 2  # 2 files, 1 row group each
     assert meta.schema.names == ["idx", "value"]
-    assert meta.total_num_files == 2
 
 
 def test_parquet_dataset_from_s3_metadata_cached(s3_dataset_mutable: S3DatasetFixture) -> None:
@@ -1243,7 +893,6 @@ def test_parquet_dataset_from_s3_metadata_cached(s3_dataset_mutable: S3DatasetFi
         meta2 = dataset.metadata()
         assert meta2.num_rows == meta1.num_rows
         assert meta2.num_row_groups == meta1.num_row_groups
-        assert meta2.total_num_files == meta1.total_num_files
     finally:
         s3.delete_object(Bucket=s3_dataset_mutable.bucket, Key=extra_key)
 
@@ -1258,8 +907,6 @@ def test_parquet_dataset_from_s3_metadata_sidecar(s3_dataset: S3DatasetFixture) 
     meta = dataset.metadata()
     assert meta.num_rows == len(s3_dataset.data)
     assert meta.num_row_groups == 2
-    # With a sidecar, approximated_with_num_files should equal total_num_files
-    assert meta.approximated_with_num_files == meta.total_num_files
 
 
 def test_parquet_dataset_from_s3_num_files(s3_dataset: S3DatasetFixture) -> None:
@@ -1438,28 +1085,6 @@ def test_sidecar_lookup_with_glob_metacharacters_in_path(tmp_path: Path, dirname
     dataset = ParquetDataset(source=dataset_dir, metadata_sidecar_file=True)
     assert dataset.metadata().num_rows == 3
     assert read_entire_dataset(dataset) == [{"A": 1}, {"A": 2}, {"A": 3}]
-
-
-@pytest.mark.parametrize(
-    "parquet_data_request",
-    [ParquetDataRequestParams(num_rows=100, num_rows_per_row_group=10, num_rows_per_file=50)],
-    indirect=["parquet_data_request"],
-)
-def test_repartition_with_zero_logging_frequency(parquet_data_request: ParquetDataRequest) -> None:
-    """`logging_frequency=0` reached a `% frequency`, panicking on division by zero. It now means
-    "disabled", the same as `None`."""
-    path, data, _ = parquet_data_request
-    output_dir = path.parent / "repartitioned"
-
-    repartition_dataset(
-        ParquetDataset(source=path),
-        output_dir,
-        target_rows_per_row_group=10,
-        target_rows_per_file=50,
-        logging_frequency=0,
-    )
-
-    assert read_entire_dataset(ParquetDataset(source=output_dir)) == data
 
 
 @pytest.mark.parametrize(

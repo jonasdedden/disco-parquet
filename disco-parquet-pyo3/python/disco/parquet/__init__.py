@@ -1,21 +1,12 @@
 """Readers and writers for Parquet files and datasets (directories of Parquet files), written in Rust.
 
 The whole API is this one flat namespace, like `pyarrow.parquet`: `ParquetFile` and
-`ParquetDataset` to read, `ParquetFileWriter` and `ParquetDatasetWriter` to write, and the options,
-metadata and helper functions that go with them. Data comes and goes as `pyarrow` objects, or as
-anything implementing the Arrow PyCapsule interface (see `disco.parquet.protocols`).
+`ParquetDataset` to read, `ParquetFileWriter` and `ParquetDatasetWriter` to write, and the options
+and metadata that go with them. Data comes and goes as `pyarrow` objects, or as anything
+implementing the Arrow PyCapsule interface (see `disco.parquet.protocols`).
 """
 
-from ._concat import concat
 from ._lib import (
-    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH,
-    DEFAULT_COMPRESSION,
-    DEFAULT_FILE_BUFFER_SIZE,
-    DEFAULT_NUM_ROWS_PER_FILE,
-    DEFAULT_NUM_ROWS_PER_ROW_GROUP,
-    DEFAULT_STATISTICS_TRUNCATE_LENGTH,
-    DEFAULT_WRITER_VERSION,
-    ColumnPath,
     Compression,
     DatasetRecordBatchIterator,
     EnabledStatistics,
@@ -24,7 +15,6 @@ from ._lib import (
     ParquetDataset,
     ParquetDatasetWriter,
     ParquetFile,
-    ParquetFileInfo,
     ParquetFileWriter,
     ParquetMetadata,
     RowGroupMetadata,
@@ -33,9 +23,6 @@ from ._lib import (
     RowSelector,
     S3Config,
     WriterVersion,
-    cast_array,
-    cast_record_batch,
-    repartition_dataset,
 )
 from ._types import ParquetCompression
 from ._version import VERSION
@@ -44,37 +31,24 @@ from .protocols import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamE
 __version__ = VERSION
 
 __all__ = [
-    "DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH",
-    "DEFAULT_COMPRESSION",
-    "DEFAULT_NUM_ROWS_PER_ROW_GROUP",
-    "DEFAULT_NUM_ROWS_PER_FILE",
-    "DEFAULT_STATISTICS_TRUNCATE_LENGTH",
-    "DEFAULT_WRITER_VERSION",
-    "DEFAULT_FILE_BUFFER_SIZE",
-    "Compression",
-    "ColumnPath",
-    "EnabledStatistics",
-    "ParquetCompression",
-    "ParquetDataset",
     "ParquetFile",
-    "ParquetFileInfo",
-    "ParquetFileWriter",
-    "ParquetMetadata",
-    "ParquetDatasetWriter",
-    "RowGroupMetadata",
-    "repartition_dataset",
-    "concat",
+    "ParquetDataset",
     "FileRecordBatchIterator",
     "DatasetRecordBatchIterator",
-    "ArrowSchemaExportable",
-    "ArrowArrayExportable",
-    "ArrowStreamExportable",
-    "cast_array",
-    "cast_record_batch",
-    "RowSelector",
     "RowSelection",
-    "WriterVersion",
-    "PageIndexPolicy",
+    "RowSelector",
     "RowSelectionPolicy",
+    "PageIndexPolicy",
+    "ParquetFileWriter",
+    "ParquetDatasetWriter",
+    "Compression",
+    "ParquetCompression",
+    "EnabledStatistics",
+    "WriterVersion",
+    "ParquetMetadata",
+    "RowGroupMetadata",
     "S3Config",
+    "ArrowArrayExportable",
+    "ArrowSchemaExportable",
+    "ArrowStreamExportable",
 ]

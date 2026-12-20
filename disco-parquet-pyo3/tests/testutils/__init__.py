@@ -10,7 +10,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+import pyarrow.parquet
 import pytest
+
+from disco.parquet import ParquetDataset
 
 LOGGER = logging.getLogger(__name__)
 
@@ -142,3 +145,20 @@ def trace_io_syscalls(
             bytes_transferred[event] += int(sizes.group(2))
 
     return IOStats(events, bytes_requested, bytes_transferred)
+
+
+def row_group_sizes(path: Path) -> list[int]:
+    """Rows in each row group of a Parquet file, read independently of `disco.parquet` with pyarrow."""
+    metadata = pyarrow.parquet.ParquetFile(path).metadata
+    return [metadata.row_group(i).num_rows for i in range(metadata.num_row_groups)]
+
+
+def row_groups_by_file(dataset: ParquetDataset) -> dict[str, list[int]]:
+    """Rows in each row group of every file of a dataset, keyed by the file's path in the dataset.
+
+    Read from `ParquetDataset.metadata()`, so it reflects the sidecar file when one is configured.
+    """
+    result: dict[str, list[int]] = {}
+    for row_group in dataset.metadata().row_groups:
+        result.setdefault(row_group.file_name, []).append(row_group.num_rows)
+    return result

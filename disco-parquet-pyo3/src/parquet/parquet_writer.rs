@@ -108,20 +108,23 @@ pub enum PyFileWriterInput {
 ///     writer_version: Which parquet version will be written. Currently available are V1_0
 ///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
 ///         this can have significant benefits on both compression and performance metrics.
+///         Defaults to `V2_0`.
 ///     target_rows_per_row_group: How many rows each row group ideally shall have.
+///         Defaults to 5120.
 ///     column_compression: Which compression to use for which column. Has precedence over
 ///         `compression` if that's also used. If `None` (and `compression` is also `None`), no
 ///         compression will be used.
 ///     compression: Which compression to use for all columns. Can be overridden for specific
 ///         columns with `column_compression`. If `None`, no compression will be used.
+///         Defaults to `SNAPPY`.
 ///     statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
 ///     statistics_truncate_length: Sets the max length of min/max value fields for page or row
 ///         group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
 ///         `PAGE`).
-///         `None` means that there will be no limit.
+///         `None` means that there will be no limit. Defaults to 1024.
 ///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
 ///         if enabled (when `statistics_enabled` is set to `PAGE`).
-///         `None` means that there will be no limit.
+///         `None` means that there will be no limit. Defaults to 1024.
 ///     data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
 ///         Raise this above your largest expected value if a column holds values bigger than the
 ///         limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
@@ -141,6 +144,7 @@ pub enum PyFileWriterInput {
 ///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
 ///         `None` will disable buffering. If `file` is a Python file descriptor, buffering is
 ///         skipped because it's assumed the underlying Python object already uses buffering.
+///         Defaults to 1 MiB.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
@@ -279,22 +283,25 @@ impl PyParquetFileWriter {
 ///     writer_version: Which parquet version will be written. Currently available are V1_0
 ///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
 ///         this can have significant benefits on both compression and performance metrics.
+///         Defaults to `V2_0`.
 ///     target_rows_per_row_group: How many rows each row group ideally shall have.
+///         Defaults to 5120.
 ///     target_rows_per_file: How many rows each file ideally shall have.
+///         Defaults to 1310720 (256 row groups of the default size).
 ///     column_compression: Which compression to use for which column. Has precedence over
 ///         `compression` if that's also used. If `None` (and `compression` is also `None`), no
 ///         compression will be used.
 ///     compression: Which compression to use for all columns. Can be overridden for specific
 ///         columns with `column_compression`. If `None` (and `column_compression` is also `None`),
-///         no compression will be used.
+///         no compression will be used. Defaults to `SNAPPY`.
 ///     statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
 ///     statistics_truncate_length: Sets the max length of min/max value fields for page or row
 ///         group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
 ///         `PAGE`).
-///         `None` means that there will be no limit.
+///         `None` means that there will be no limit. Defaults to 1024.
 ///     column_index_truncate_length: Sets the max length of min/max value fields for column index,
 ///         if enabled (when `statistics_enabled` is set to `PAGE`).
-///         `None` means that there will be no limit.
+///         `None` means that there will be no limit. Defaults to 1024.
 ///     data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
 ///         Raise this above your largest expected value if a column holds values bigger than the
 ///         limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
@@ -326,7 +333,7 @@ impl PyParquetFileWriter {
 ///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
 ///         here coalesces many small writes into few large ones without ever transferring a byte
 ///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-///         `None` will disable buffering.
+///         `None` will disable buffering. Defaults to 1 MiB.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
