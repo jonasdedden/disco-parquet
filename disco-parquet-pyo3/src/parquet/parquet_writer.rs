@@ -14,15 +14,21 @@ use disco_parquet_core::parquet::parquet_writer::{
 };
 use either::Either;
 use fs_err::File;
-use pyo3::{FromPyObject, Py, PyAny, PyResult, Python, pyclass, pymethods};
-use pyo3_file::PyFileLikeObject;
+#[cfg(feature = "experimental-inspect")]
+use pyo3::inspect::PyStaticExpr;
+use pyo3::{Borrowed, FromPyObject, Py, PyAny, PyErr, PyResult, Python, pyclass, pymethods};
+#[cfg(feature = "experimental-inspect")]
+use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
+use pyo3_io::PyBinaryWrite;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-/// Where a `ParquetFileWriter` writes to. Neither side is buffered here: arrow-rs wraps every sink
-/// in a `BufWriter` of its own (`TrackedWrite`).
-type PyFileWriter = Either<File, PyFileLikeObject>;
+/// Where a `ParquetFileWriter` writes to: a local file, or a binary Python file-like object.
+/// Neither side is buffered here: arrow-rs wraps every sink in a `BufWriter` of its own
+/// (`TrackedWrite`), so each write to a file-like object is one buffer's worth, written under a
+/// single attach to Python however many `write()` calls it takes.
+type PyFileWriter = Either<File, PyBinaryWrite>;
 
 /// Convert the Python-facing writer keyword arguments into core [`WriterOptions`].
 ///
@@ -61,11 +67,32 @@ pub(crate) fn build_writer_options(
     }
 }
 
-#[derive(FromPyObject)]
+/// What `ParquetFileWriter(file)` accepts: a local path, or a binary file-like object.
 pub enum PyFileWriterInput {
-    PathBuf(PathBuf),
-    String(String),
-    PyFileLike(PyFileLikeObject),
+    Path(PathBuf),
+    FileLike(PyBinaryWrite),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyFileWriterInput {
+    type Error = PyErr;
+
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: PyStaticExpr = type_hint_union!(
+        <PathBuf as FromPyObject<'_, '_>>::INPUT_TYPE,
+        type_hint_subscript!(
+            type_hint_identifier!("_typeshed", "SupportsWrite"),
+            type_hint_identifier!("builtins", "bytes")
+        )
+    );
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(path) = obj.extract::<PathBuf>() {
+            return Ok(Self::Path(path));
+        }
+        // Rejects text streams, closed files and ones that are not writable, before anything
+        // has been written.
+        Ok(Self::FileLike(PyBinaryWrite::py_new(obj.to_owned())?))
+    }
 }
 
 /// Writer interface for a single Parquet file.
@@ -104,7 +131,10 @@ pub enum PyFileWriterInput {
 /// `__init__`: Initialize a new ParquetFileWriter.
 ///
 /// Args:
-///     file: Path or Binary Buffer to write to.
+///     file: Path or binary file-like object to write to. A file-like object needs a `write()`
+///         taking `bytes` (`flush()` is called if it has one); a text-mode stream or one that
+///         cannot be written raises `TypeError`, a closed file `ValueError`, before anything is
+///         written.
 ///     schema: The schema in which the RecordBatches are encoded in.
 ///     writer_version: Which parquet version will be written. Currently available are V1_0
 ///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
@@ -180,9 +210,8 @@ impl PyParquetFileWriter {
         Ok(Self(
             ParquetFileWriter::try_new(
                 match file {
-                    PyFileWriterInput::String(string) => Either::Left(File::create(string)?),
-                    PyFileWriterInput::PathBuf(path) => Either::Left(File::create(path)?),
-                    PyFileWriterInput::PyFileLike(pyfile) => Either::Right(pyfile),
+                    PyFileWriterInput::Path(path) => Either::Left(File::create(path)?),
+                    PyFileWriterInput::FileLike(file) => Either::Right(file),
                 },
                 schema.0,
                 &build_writer_options(

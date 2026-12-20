@@ -5,6 +5,7 @@ import itertools
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pyarrow
 import pyarrow.parquet
@@ -612,3 +613,46 @@ def test_documented_defaults(tmp_path: Path) -> None:
     string_statistics = pyarrow.parquet.ParquetFile(long_value_path).metadata.row_group(0).column(0).statistics
     assert string_statistics is not None
     assert string_statistics.min == "a" * 1024
+
+
+@pytest.mark.parametrize(
+    "text_stream", [io.StringIO, lambda: io.TextIOWrapper(io.BytesIO())], ids=["StringIO", "TextIOWrapper"]
+)
+def test_file_writer_rejects_text_stream(text_stream: Any) -> None:
+    """Parquet is binary: a text stream is refused up front instead of having bytes decoded into it."""
+    schema = pyarrow.schema([pyarrow.field("A", pyarrow.int64())])
+    stream = text_stream()
+    with pytest.raises(TypeError, match="binary"):
+        ParquetFileWriter(stream, schema)
+    assert stream.tell() == 0
+
+
+def test_file_writer_rejects_read_only_and_closed_files(tmp_path: Path) -> None:
+    schema = pyarrow.schema([pyarrow.field("A", pyarrow.int64())])
+    path = tmp_path / "file.parquet"
+    path.write_bytes(b"")
+    with path.open("rb") as read_only, pytest.raises(TypeError, match="writable"):
+        ParquetFileWriter(read_only, schema)
+    closed = path.open("wb")
+    closed.close()
+    with pytest.raises(ValueError, match="closed file"):
+        ParquetFileWriter(closed, schema)
+
+
+def test_file_writer_to_duck_typed_sink() -> None:
+    """Any object with a binary `write()` is a sink, `flush()` being optional."""
+
+    class Sink:
+        def __init__(self) -> None:
+            self.chunks: list[bytes] = []
+
+        def write(self, data: bytes) -> int:
+            self.chunks.append(bytes(data))
+            return len(data)
+
+    schema = pyarrow.schema([pyarrow.field("A", pyarrow.int64())])
+    sink = Sink()
+    with ParquetFileWriter(sink, schema) as writer:
+        writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(100))}, schema=schema))
+    table = pyarrow.parquet.read_table(pyarrow.BufferReader(b"".join(sink.chunks)))
+    assert table.column("A").to_pylist() == list(range(100))

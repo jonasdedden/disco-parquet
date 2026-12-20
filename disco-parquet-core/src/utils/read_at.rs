@@ -4,7 +4,7 @@ use bytes::Bytes;
 use parquet::errors::ParquetError;
 use parquet::file::reader::{ChunkReader, Length};
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::sync::Arc;
 
 /// Something a Parquet file can be read from at arbitrary offsets.
@@ -104,14 +104,24 @@ impl Length for SharedReadAt {
     }
 }
 
+/// How much a [`ChunkReader::get_read`] reader fetches at a time, as arrow-rs's own `File` reader
+/// does.
+const READ_AHEAD: usize = 8 * 1024;
+
 impl ChunkReader for SharedReadAt {
-    type T = ReadAtCursor;
+    /// Buffered, as callers expect: arrow-rs decodes page headers through it a byte at a time,
+    /// which unbuffered would be one `read_at` per byte. For a Python file-like object, that is
+    /// one round trip into Python each.
+    type T = BufReader<ReadAtCursor>;
 
     fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
-        Ok(ReadAtCursor {
-            source: self.clone(),
-            position: start,
-        })
+        Ok(BufReader::with_capacity(
+            READ_AHEAD,
+            ReadAtCursor {
+                source: self.clone(),
+                position: start,
+            },
+        ))
     }
 
     fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
@@ -178,6 +188,35 @@ mod tests {
             let end = buf.len().min(1);
             self.0.read_at(offset, &mut buf[..end])
         }
+    }
+
+    /// A source that counts its `read_at` calls.
+    struct Counting(Bytes, std::sync::atomic::AtomicUsize);
+
+    impl ReadAt for Counting {
+        fn size(&self) -> u64 {
+            self.0.size()
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.read_at(offset, buf)
+        }
+    }
+
+    #[test]
+    fn byte_wise_reads_are_buffered() {
+        let counting = Arc::new(Counting(
+            Bytes::from(vec![7; 3 * READ_AHEAD]),
+            std::sync::atomic::AtomicUsize::new(0),
+        ));
+        let source = SharedReadAt(Arc::clone(&counting) as Arc<dyn ReadAt>);
+        let mut reader = source.get_read(10).unwrap();
+        let mut byte = [0; 1];
+        for _ in 0..1000 {
+            reader.read_exact(&mut byte).unwrap();
+        }
+        assert_eq!(counting.1.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]

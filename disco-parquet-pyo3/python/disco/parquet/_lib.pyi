@@ -399,7 +399,8 @@ class ParquetFile:
             seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
             and the column chunks a read needs, so it must stay open while the `ParquetFile` is
             used, and its position is moved by every read. A file-like object that cannot seek
-            is read completely, here, from its start.
+            is read completely, here, from its start. A text-mode stream or one that cannot be
+            read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
             `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
             "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
@@ -535,7 +536,10 @@ class ParquetFileWriter:
     `__init__`: Initialize a new ParquetFileWriter.
 
     Args:
-        file: Path or Binary Buffer to write to.
+        file: Path or binary file-like object to write to. A file-like object needs a `write()`
+            taking `bytes` (`flush()` is called if it has one); a text-mode stream or one that
+            cannot be written raises `TypeError`, a closed file `ValueError`, before anything is
+            written.
         schema: The schema in which the RecordBatches are encoded in.
         writer_version: Which parquet version will be written. Currently available are V1_0
             and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
@@ -574,7 +578,7 @@ class ParquetFileWriter:
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, file: str | PathLike[str] | SupportsRead[Any] | SupportsWrite[Any], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
+    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.
