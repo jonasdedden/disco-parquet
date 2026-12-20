@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- `ParquetDataset.read()` now reads up to four local files concurrently. Set
+  `max_concurrent_io_ops=1` for serial reads.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.

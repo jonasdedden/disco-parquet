@@ -2,7 +2,7 @@ use crate::parquet::push_reader::{PushReader, READ_AHEAD_BYTES, ReadAhead};
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::metadata::read_footer_with_file;
 use crate::utils::read_at::SharedReadAt;
-use crate::utils::runtime::{block_on, runtime_handle};
+use crate::utils::runtime::{block_on, num_runtime_workers, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
     parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES},
@@ -923,24 +923,49 @@ impl ParquetDataset {
             batches.extend(read.batches);
             Ok(())
         };
-        if let DatasetSource::Remote(s) = &self.source {
+        if matches!(self.source, DatasetSource::Local(_))
+            && (paths.len() <= 1 || self.max_concurrent_io_ops == 1)
+        {
+            for path in paths.iter() {
+                append(path, read_local_file(path, None, &options)?)?;
+            }
+        } else {
             // Only spawn work inside the window. `buffered` yields in listing order, so errors
             // and schema mismatches are deterministic and stop scheduling further reads.
-            let limit = self.max_concurrent_io_ops;
+            let limit = match self.source {
+                // Local reads are usually bandwidth-bound; more workers cost CPU and
+                // per-decoder memory with diminishing returns.
+                DatasetSource::Local(_) => {
+                    self.max_concurrent_io_ops.min(num_runtime_workers()).min(4)
+                }
+                DatasetSource::Remote(_) => self.max_concurrent_io_ops,
+            };
             let budget = read_ahead_budget(limit.min(paths.len()));
             let handle = runtime_handle();
             let mut reads = stream::iter(paths.iter())
                 .map(|path| {
                     let options = Arc::clone(&options);
-                    let store = Arc::clone(&s.store);
-                    let key = key_from_path(path).map(ObjectStorePath::from);
-                    let task = handle.spawn(async move {
-                        let key = key?;
-                        let footer =
-                            FileFooter::remote(&store, &key, None, ArrowReaderOptions::default())
+                    let task = match &self.source {
+                        DatasetSource::Local(_) => {
+                            let path = path.clone();
+                            handle.spawn_blocking(move || read_local_file(&path, None, &options))
+                        }
+                        DatasetSource::Remote(s) => {
+                            let store = Arc::clone(&s.store);
+                            let key = key_from_path(path).map(ObjectStorePath::from);
+                            handle.spawn(async move {
+                                let key = key?;
+                                let footer = FileFooter::remote(
+                                    &store,
+                                    &key,
+                                    None,
+                                    ArrowReaderOptions::default(),
+                                )
                                 .await?;
-                        read_remote_file(store, key, &footer, &options, budget).await
-                    });
+                                read_remote_file(store, key, &footer, &options, budget).await
+                            })
+                        }
+                    };
                     AbortOnDropHandle::new(task)
                 })
                 .buffered(limit.max(1));
@@ -951,10 +976,6 @@ impl ParquetDataset {
                 }
                 Ok::<_, DiscoParquetError>(())
             })?;
-        } else {
-            for path in paths.iter() {
-                append(path, read_local_file(path, None, &options)?)?;
-            }
         }
         let schema = schema
             .unwrap_or_else(|| Arc::new(options.schema.clone().unwrap_or_else(Schema::empty)));
