@@ -77,9 +77,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # The default listen backlog of 5 overflows when a client opens several connections at once
+    # (through the latency proxy, all of them arrive together): the kernel drops the excess
+    # connection attempts, which the client retries only after a second. That made concurrent
+    # range requests look a second slow.
+    request_queue_size = 128
+
+
 def main() -> None:
     Handler.root = Path(sys.argv[1]).resolve()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     sys.stdout.write(f"PORT {server.server_port}\n")
     sys.stdout.flush()
