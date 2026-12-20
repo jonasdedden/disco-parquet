@@ -9,40 +9,46 @@
 //! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
+use crate::utils::metadata::FOOTER_PREFETCH;
 use crate::utils::read_at::SharedReadAt;
 use arrow::array::RecordBatch;
 use bytes::Bytes;
-use object_store::ObjectStore;
+use bytes::BytesMut;
 use object_store::path::Path as ObjectStorePath;
+use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
 use parquet::DecodeResult;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
+use parquet::errors::ParquetError;
+use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
 use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::ops::Range;
 use std::sync::Arc;
-use tokio::task::JoinHandle;
+use tokio_util::task::AbortOnDropHandle;
 
 /// Ranges at most this far apart are read in one go, the gap included.
 ///
 /// The same as object_store's default for coalescing ranged requests: reading a little more is
 /// cheaper than another call, whose cost (a round trip into Python, possibly over a network) is
 /// fixed.
-pub const MAX_COALESCE_GAP: u64 = 1024 * 1024;
+pub const MAX_COALESCE_GAP: u64 = object_store::OBJECT_STORE_COALESCE_DEFAULT;
 
 /// `ranges`, sorted and merged where they overlap or are at most `max_gap` apart.
 pub fn coalesce_ranges(ranges: &[Range<u64>], max_gap: u64) -> Vec<Range<u64>> {
-    let mut sorted: Vec<Range<u64>> = ranges.iter().filter(|r| !r.is_empty()).cloned().collect();
+    merge_ranges(ranges.to_vec(), max_gap)
+}
+
+fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64) -> Vec<Range<u64>> {
+    sorted.retain(|r| !r.is_empty());
     sorted.sort_unstable_by_key(|r| r.start);
-    let mut merged: Vec<Range<u64>> = Vec::with_capacity(sorted.len());
-    for range in sorted {
-        match merged.last_mut() {
-            Some(last) if range.start <= last.end.saturating_add(max_gap) => {
-                last.end = last.end.max(range.end);
-            }
-            _ => merged.push(range),
+    sorted.dedup_by(|range, last| {
+        if range.start <= last.end.saturating_add(max_gap) {
+            last.end = last.end.max(range.end);
+            return true;
         }
-    }
-    merged
+        false
+    });
+    sorted
 }
 
 /// Read `ranges` from `source`, one read per run of nearby ranges, and return each range's bytes
@@ -69,10 +75,8 @@ pub fn read_ranges(
             }
             // Every non-empty range lies within exactly one run: the runs cover all ranges and are
             // separated by gaps.
-            let (start, data) = fetched
-                .iter()
-                .rfind(|(start, _)| *start <= range.start)
-                .expect("the runs cover every range");
+            let index = fetched.partition_point(|(start, _)| *start <= range.start);
+            let (start, data) = &fetched[index - 1];
             let offset = usize::try_from(range.start - start).expect("within a run");
             let length = usize::try_from(range.end - range.start).expect("within a run");
             data.slice(offset..offset + length)
@@ -128,7 +132,7 @@ impl Iterator for PushReader {
 }
 
 /// How many bytes of upcoming row groups [`ReadAhead`] fetches before the decoder asks for them, at
-/// most. It always fetches the next row group, however large.
+/// most. The group currently needed by the decoder is additional, however large.
 pub const READ_AHEAD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How many row groups [`ReadAhead`] fetches at once, at most, the one being decoded included.
@@ -136,25 +140,28 @@ pub const READ_AHEAD_ROW_GROUPS: usize = 8;
 
 /// The data of one row group, fetched from the store in the background.
 struct Fetch {
-    /// Sorted and non-overlapping: the planned ranges of the row group, merged where adjacent.
+    /// Sorted and non-overlapping, including the gaps the store would fetch anyway.
     ranges: Vec<Range<u64>>,
     bytes: u64,
     data: FetchState,
 }
 
 enum FetchState {
-    Pending(JoinHandle<object_store::Result<Vec<Bytes>>>),
+    Pending(AbortOnDropHandle<object_store::Result<Vec<Bytes>>>),
     Ready(Vec<Bytes>),
+}
+
+/// Find the containing run in a sorted, disjoint list.
+fn containing(ranges: &[Range<u64>], range: &Range<u64>) -> Option<usize> {
+    let index = ranges.partition_point(|r| r.end <= range.start);
+    let run = ranges.get(index)?;
+    (run.start <= range.start && range.end <= run.end).then_some(index)
 }
 
 impl Fetch {
     /// The bytes of `range`, if it lies within one of the fetched ranges, once fetched.
     async fn slice(&mut self, range: &Range<u64>) -> Result<Option<Bytes>, DiscoParquetError> {
-        let Some(index) = self
-            .ranges
-            .iter()
-            .position(|fetched| fetched.start <= range.start && range.end <= fetched.end)
-        else {
+        let Some(index) = containing(&self.ranges, range) else {
             return Ok(None);
         };
         if let FetchState::Pending(handle) = &mut self.data {
@@ -169,28 +176,87 @@ impl Fetch {
     }
 }
 
-impl Drop for Fetch {
-    fn drop(&mut self) {
-        if let FetchState::Pending(handle) = &self.data {
-            handle.abort();
-        }
-    }
-}
-
 /// Fetches what a push decoder of a remote file will ask for before it asks, so that the next row
 /// groups arrive while the current one is decoded.
 ///
 /// Without it, every row group costs a round trip to the store on top of its transfer: a file of
 /// 16 row groups at 20 ms of latency waits a third of a second for nothing. `ReadAhead` follows the
 /// decoder's [`ScanPlan`] and keeps up to [`READ_AHEAD_ROW_GROUPS`] row groups and
-/// [`READ_AHEAD_BYTES`] in flight, each row group with one `get_ranges` call, which coalesces
-/// nearby ranges and fetches the rest concurrently.
+/// [`READ_AHEAD_BYTES`] beyond the current group, each with one `get_ranges` call.
 pub struct ReadAhead {
     store: Arc<dyn ObjectStore>,
     path: ObjectStorePath,
     plan: Peekable<ScanPlan>,
     /// In the order the decoder reads them; the first is the one being decoded.
     fetches: VecDeque<Fetch>,
+    /// The next group that didn't fit. Keep its plan, not its data.
+    deferred: Vec<Range<u64>>,
+    budget: u64,
+    /// The end of the file, fetched with the footer: what lies within is not fetched again.
+    tail: Option<Tail>,
+}
+
+/// The end of a remote file, as [`read_remote_footer`] fetched it.
+#[derive(Clone, Debug)]
+pub struct Tail {
+    /// Where in the file `data` starts.
+    pub start: u64,
+    pub data: Bytes,
+}
+
+impl Tail {
+    /// The bytes of `range`, if it lies within the tail.
+    fn slice(&self, range: &Range<u64>) -> Option<Bytes> {
+        let end = self.start + self.data.len() as u64;
+        (self.start <= range.start && range.end <= end).then(|| {
+            let offset = usize::try_from(range.start - self.start).expect("within the tail");
+            let length = usize::try_from(range.end - range.start).expect("within the tail");
+            self.data.slice(offset..offset + length)
+        })
+    }
+}
+
+/// Read the footer of a remote file with one request for its last [`FOOTER_PREFETCH`] bytes, or a
+/// second if the footer is larger. Returns the bytes fetched too: for a file smaller than that,
+/// they are the whole file, and [`ReadAhead`] then fetches nothing more.
+///
+/// # Errors
+/// When the store fails, or the object holds no valid footer.
+pub async fn read_remote_footer(
+    store: &Arc<dyn ObjectStore>,
+    path: &ObjectStorePath,
+    content_length: Option<u64>,
+) -> Result<(ParquetMetaData, Tail), DiscoParquetError> {
+    let range = match content_length {
+        Some(size) => GetRange::Bounded(size.saturating_sub(FOOTER_PREFETCH)..size),
+        None => GetRange::Suffix(FOOTER_PREFETCH),
+    };
+    let options = GetOptions {
+        range: Some(range),
+        ..GetOptions::default()
+    };
+    let response = store.get_opts(path, options).await?;
+    let size = response.meta.size;
+    let mut start = response.range.start;
+    let mut data = response.bytes().await?;
+    loop {
+        let mut parser = ParquetMetaDataReader::new();
+        match parser.try_parse_sized(&data, size) {
+            Ok(()) => return Ok((parser.finish()?, Tail { start, data })),
+            Err(ParquetError::NeedMoreData(needed))
+                if (needed as u64) > data.len() as u64 && (needed as u64) <= size =>
+            {
+                let new_start = size - needed as u64;
+                let head = store.get_range(path, new_start..start).await?;
+                let mut joined = BytesMut::with_capacity(needed);
+                joined.extend_from_slice(&head);
+                joined.extend_from_slice(&data);
+                data = joined.freeze();
+                start = new_start;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 impl ReadAhead {
@@ -199,43 +265,77 @@ impl ReadAhead {
         store: Arc<dyn ObjectStore>,
         path: ObjectStorePath,
         decoder: &ParquetPushDecoder,
+        tail: Option<Tail>,
+    ) -> Self {
+        Self::with_budget(store, path, decoder, tail, READ_AHEAD_BYTES)
+    }
+
+    pub(crate) fn with_budget(
+        store: Arc<dyn ObjectStore>,
+        path: ObjectStorePath,
+        decoder: &ParquetPushDecoder,
+        tail: Option<Tail>,
+        budget: u64,
     ) -> Self {
         let mut read_ahead = Self {
             store,
             path,
             plan: decoder.scan_plan().peekable(),
             fetches: VecDeque::new(),
+            deferred: Vec::new(),
+            budget,
+            tail,
         };
         read_ahead.top_up();
         read_ahead
     }
 
-    /// Start fetching more row groups, as far as the limits allow.
-    fn top_up(&mut self) {
+    fn next_ranges(&mut self) -> Option<Vec<Range<u64>>> {
+        if !self.deferred.is_empty() {
+            return Some(std::mem::take(&mut self.deferred));
+        }
+        if self.tail.as_ref().is_some_and(|tail| tail.start == 0) {
+            return None;
+        }
         loop {
-            let in_flight: u64 = self.fetches.iter().map(|fetch| fetch.bytes).sum();
-            let room = self.fetches.len() < 2
-                || (self.fetches.len() < READ_AHEAD_ROW_GROUPS && in_flight < READ_AHEAD_BYTES);
-            if !room {
-                return;
-            }
-            let Some(first) = self.plan.next() else {
-                return;
-            };
+            let first = self.plan.next()?;
             let row_group = first.row_group;
             let mut planned = vec![first.range];
             while let Some(next) = self.plan.next_if(|next| next.row_group == row_group) {
                 planned.push(next.range);
             }
-            let ranges = coalesce_ranges(&planned, 0);
+            if let Some(tail) = &self.tail {
+                planned.retain(|range| range.start < tail.start);
+            }
+            if !planned.is_empty() {
+                return Some(merge_ranges(planned, MAX_COALESCE_GAP));
+            }
+        }
+    }
+
+    /// Charge the entire next request before starting it, including coalesced gaps.
+    fn top_up(&mut self) {
+        let mut ahead: u64 = self.fetches.iter().skip(1).map(|fetch| fetch.bytes).sum();
+        while self.fetches.len() < READ_AHEAD_ROW_GROUPS {
+            let Some(ranges) = self.next_ranges() else {
+                break;
+            };
+            let bytes = ranges.iter().map(|range| range.end - range.start).sum();
+            if !self.fetches.is_empty() {
+                if bytes > self.budget.saturating_sub(ahead) {
+                    self.deferred = ranges;
+                    break;
+                }
+                ahead += bytes;
+            }
             let store = Arc::clone(&self.store);
             let path = self.path.clone();
             let request = ranges.clone();
             let handle = tokio::spawn(async move { store.get_ranges(&path, &request).await });
             self.fetches.push_back(Fetch {
-                bytes: ranges.iter().map(|range| range.end - range.start).sum(),
+                bytes,
                 ranges,
-                data: FetchState::Pending(handle),
+                data: FetchState::Pending(AbortOnDropHandle::new(handle)),
             });
         }
     }
@@ -246,15 +346,17 @@ impl ReadAhead {
     /// When the store fails.
     pub async fn get(&mut self, requested: &[Range<u64>]) -> Result<Vec<Bytes>, DiscoParquetError> {
         // The fetch the request falls into; those before it are of row groups decoded already.
-        if let Some(first) = requested.iter().find(|range| !range.is_empty())
-            && let Some(index) = self.fetches.iter().position(|fetch| {
-                fetch
-                    .ranges
-                    .iter()
-                    .any(|fetched| fetched.start <= first.start && first.end <= fetched.end)
-            })
-        {
-            self.fetches.drain(..index);
+        if let Some(first) = requested.iter().find(|range| !range.is_empty()) {
+            if let Some(index) = self
+                .fetches
+                .iter()
+                .position(|fetch| containing(&fetch.ranges, first).is_some())
+            {
+                self.fetches.drain(..index);
+            } else if containing(&self.deferred, first).is_some() {
+                self.fetches.clear();
+            }
+            self.top_up();
         }
         let mut data = Vec::with_capacity(requested.len());
         let mut missing = Vec::new();
@@ -262,6 +364,8 @@ impl ReadAhead {
             let mut found = None;
             if range.is_empty() {
                 found = Some(Bytes::new());
+            } else if let Some(tail) = &self.tail {
+                found = tail.slice(range);
             }
             for fetch in &mut self.fetches {
                 if found.is_some() {
@@ -283,7 +387,6 @@ impl ReadAhead {
                 data[position] = bytes;
             }
         }
-        self.top_up();
         Ok(data)
     }
 }
@@ -447,5 +550,198 @@ mod tests {
             elapsed < Duration::from_millis(600),
             "the read took {elapsed:?}"
         );
+    }
+
+    /// A store that counts the GET requests made of it.
+    #[derive(Debug)]
+    struct CountingStore {
+        inner: object_store::memory::InMemory,
+        gets: std::sync::atomic::AtomicUsize,
+    }
+
+    impl std::fmt::Display for CountingStore {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "CountingStore")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ObjectStore for CountingStore {
+        async fn put_opts(
+            &self,
+            location: &ObjectStorePath,
+            payload: object_store::PutPayload,
+            opts: object_store::PutOptions,
+        ) -> object_store::Result<object_store::PutResult> {
+            self.inner.put_opts(location, payload, opts).await
+        }
+        async fn put_multipart_opts(
+            &self,
+            location: &ObjectStorePath,
+            opts: object_store::PutMultipartOptions,
+        ) -> object_store::Result<Box<dyn object_store::MultipartUpload>> {
+            self.inner.put_multipart_opts(location, opts).await
+        }
+        async fn get_opts(
+            &self,
+            location: &ObjectStorePath,
+            options: GetOptions,
+        ) -> object_store::Result<object_store::GetResult> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.get_opts(location, options).await
+        }
+        fn delete_stream(
+            &self,
+            locations: futures::stream::BoxStream<'static, object_store::Result<ObjectStorePath>>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<ObjectStorePath>> {
+            self.inner.delete_stream(locations)
+        }
+        fn list(
+            &self,
+            prefix: Option<&ObjectStorePath>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::ObjectMeta>>
+        {
+            self.inner.list(prefix)
+        }
+        async fn list_with_delimiter(
+            &self,
+            prefix: Option<&ObjectStorePath>,
+        ) -> object_store::Result<object_store::ListResult> {
+            self.inner.list_with_delimiter(prefix).await
+        }
+        async fn copy_opts(
+            &self,
+            from: &ObjectStorePath,
+            to: &ObjectStorePath,
+            options: object_store::CopyOptions,
+        ) -> object_store::Result<()> {
+            self.inner.copy_opts(from, to, options).await
+        }
+    }
+
+    /// Store `data` remotely, counting the requests made.
+    fn counting_file(
+        data: Bytes,
+    ) -> (
+        crate::parquet::parquet_file::ParquetFile,
+        Arc<CountingStore>,
+    ) {
+        use crate::parquet::parquet_file::ParquetFile;
+        use crate::storage::RemoteFile;
+        use crate::utils::runtime::block_on;
+
+        let store = Arc::new(CountingStore {
+            inner: object_store::memory::InMemory::new(),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let path = ObjectStorePath::from("f.parquet");
+        block_on(store.put(&path, object_store::PutPayload::from(data))).unwrap();
+        let store_dyn: Arc<dyn ObjectStore> = Arc::clone(&store) as Arc<dyn ObjectStore>;
+        let file = ParquetFile::from_remote(RemoteFile {
+            store: store_dyn,
+            path: String::from("f.parquet"),
+            content_length: None,
+        });
+        (file, store)
+    }
+
+    #[test]
+    fn small_remote_file_is_read_with_one_request() {
+        let data = parquet_file(2);
+        assert!((data.len() as u64) < FOOTER_PREFETCH);
+        let (mut file, store) = counting_file(data);
+        let table = file.read_all(ReadOptions::default()).unwrap();
+        assert_eq!(
+            table
+                .batches
+                .iter()
+                .map(RecordBatch::num_rows)
+                .sum::<usize>(),
+            2000
+        );
+        assert_eq!(store.gets.load(Ordering::SeqCst), 1);
+        file.clear_metadata_cache();
+        let rows: usize = file
+            .iter_row_batches(ReadOptions::default())
+            .unwrap()
+            .map(|batch| batch.unwrap().num_rows())
+            .sum();
+        assert_eq!(rows, 2000);
+        assert_eq!(file.metadata().unwrap().num_rows, 2000);
+        file.read_all(ReadOptions::default()).unwrap();
+        assert_eq!(store.gets.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_deferred_group_is_fetched_once_when_needed() {
+        use crate::utils::runtime::block_on;
+        use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
+
+        let (file, store) = counting_file(parquet_file(6));
+        let mut decoder =
+            ParquetPushDecoderBuilder::new_with_metadata(file.reader_metadata().unwrap())
+                .build()
+                .unwrap();
+        block_on(async {
+            // Deliberately omit the tail and allow no speculative bytes: each group must be
+            // fetched exactly once, even though no group fits in the read-ahead budget.
+            let mut reader = ReadAhead::with_budget(
+                Arc::<CountingStore>::clone(&store),
+                "f.parquet".into(),
+                &decoder,
+                None,
+                0,
+            );
+            let mut rows = 0;
+            loop {
+                match decoder.try_decode().unwrap() {
+                    DecodeResult::Finished => break,
+                    DecodeResult::Data(batch) => rows += batch.num_rows(),
+                    DecodeResult::NeedsData(ranges) => {
+                        assert_eq!(reader.fetches.len(), 1);
+                        let data = reader.get(&ranges).await.unwrap();
+                        decoder.push_ranges(ranges, data).unwrap();
+                    }
+                }
+            }
+            assert_eq!(rows, 6000);
+        });
+        assert_eq!(store.gets.load(Ordering::SeqCst), 1 + 6);
+    }
+
+    #[test]
+    fn a_failed_file_stops_scheduling_the_rest_of_the_dataset() {
+        use crate::parquet::parquet_dataset::ParquetDataset;
+        use crate::utils::runtime::block_on;
+        let (_, store) = counting_file(parquet_file(1));
+        for i in 0..10 {
+            let key = ObjectStorePath::from(format!("broken/{i}.parquet"));
+            block_on(store.put(&key, "not parquet".into())).unwrap();
+        }
+        let dataset = ParquetDataset::from_remote(
+            Arc::<CountingStore>::clone(&store),
+            "broken/".into(),
+            2,
+            None,
+            None,
+            0,
+            1,
+        )
+        .unwrap();
+        assert!(dataset.read_all(&ReadOptions::default()).is_err());
+        assert!((1..=2).contains(&store.gets.load(Ordering::SeqCst)));
+    }
+
+    #[test]
+    fn remote_footer_beyond_the_first_request_is_read() {
+        // A footer of several hundred KiB: the footer takes a second request.
+        let (file, store) = counting_file(parquet_file(2000));
+        let rows: usize = file
+            .iter_row_batches(ReadOptions::default())
+            .unwrap()
+            .map(|batch| batch.unwrap().num_rows())
+            .sum();
+        assert_eq!(rows, 2_000_000);
+        assert_eq!(store.gets.load(Ordering::SeqCst), 2 + 2000);
     }
 }

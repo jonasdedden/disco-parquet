@@ -107,8 +107,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
   `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
-  the other (#29). Files are decoded in parallel too. With 20 ms of added latency, reading 100
+  the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
+  speculative reads. Files are decoded in parallel too. With 20 ms of added latency, reading 100
   small files from S3 went from 13.9 s to 166 ms, and 8 files of 11 MiB from 1.67 s to 246 ms.
+- When the 64 KiB footer read returns a whole remote file or Python file-like object, both
+  `read()` and iteration use those bytes instead of fetching them again.
 - Remote files are read with fewer round trips (#28):
   - The next row groups are fetched while the current one is decoded: up to 8 row groups and
     64 MiB ahead, each row group with one `get_ranges` call, by following the scan plan of
