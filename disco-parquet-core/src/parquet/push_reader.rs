@@ -9,13 +9,17 @@
 //! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
+use crate::utils::metadata::FOOTER_PREFETCH;
 use crate::utils::read_at::SharedReadAt;
 use arrow::array::RecordBatch;
 use bytes::Bytes;
-use object_store::ObjectStore;
+use bytes::BytesMut;
 use object_store::path::Path as ObjectStorePath;
+use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
 use parquet::DecodeResult;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
+use parquet::errors::ParquetError;
+use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
 use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::ops::Range;
@@ -191,6 +195,70 @@ pub struct ReadAhead {
     plan: Peekable<ScanPlan>,
     /// In the order the decoder reads them; the first is the one being decoded.
     fetches: VecDeque<Fetch>,
+    /// The end of the file, fetched with the footer: what lies within is not fetched again.
+    tail: Option<Tail>,
+}
+
+/// The end of a remote file, as [`read_remote_footer`] fetched it.
+pub struct Tail {
+    /// Where in the file `data` starts.
+    pub start: u64,
+    pub data: Bytes,
+}
+
+impl Tail {
+    /// The bytes of `range`, if it lies within the tail.
+    fn slice(&self, range: &Range<u64>) -> Option<Bytes> {
+        let end = self.start + self.data.len() as u64;
+        (self.start <= range.start && range.end <= end).then(|| {
+            let offset = usize::try_from(range.start - self.start).expect("within the tail");
+            let length = usize::try_from(range.end - range.start).expect("within the tail");
+            self.data.slice(offset..offset + length)
+        })
+    }
+}
+
+/// Read the footer of a remote file with one request for its last [`FOOTER_PREFETCH`] bytes, or a
+/// second if the footer is larger. Returns the bytes fetched too: for a file smaller than that,
+/// they are the whole file, and [`ReadAhead`] then fetches nothing more.
+///
+/// # Errors
+/// When the store fails, or the object holds no valid footer.
+pub async fn read_remote_footer(
+    store: &Arc<dyn ObjectStore>,
+    path: &ObjectStorePath,
+    content_length: Option<u64>,
+) -> Result<(ParquetMetaData, Tail), DiscoParquetError> {
+    let range = match content_length {
+        Some(size) => GetRange::Bounded(size.saturating_sub(FOOTER_PREFETCH)..size),
+        None => GetRange::Suffix(FOOTER_PREFETCH),
+    };
+    let options = GetOptions {
+        range: Some(range),
+        ..GetOptions::default()
+    };
+    let response = store.get_opts(path, options).await?;
+    let size = response.meta.size;
+    let mut start = response.range.start;
+    let mut data = response.bytes().await?;
+    loop {
+        let mut parser = ParquetMetaDataReader::new();
+        match parser.try_parse_sized(&data, size) {
+            Ok(()) => return Ok((parser.finish()?, Tail { start, data })),
+            Err(ParquetError::NeedMoreData(needed))
+                if (needed as u64) > data.len() as u64 && (needed as u64) <= size =>
+            {
+                let new_start = size - needed as u64;
+                let head = store.get_range(path, new_start..start).await?;
+                let mut joined = BytesMut::with_capacity(needed);
+                joined.extend_from_slice(&head);
+                joined.extend_from_slice(&data);
+                data = joined.freeze();
+                start = new_start;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 impl ReadAhead {
@@ -199,12 +267,14 @@ impl ReadAhead {
         store: Arc<dyn ObjectStore>,
         path: ObjectStorePath,
         decoder: &ParquetPushDecoder,
+        tail: Option<Tail>,
     ) -> Self {
         let mut read_ahead = Self {
             store,
             path,
             plan: decoder.scan_plan().peekable(),
             fetches: VecDeque::new(),
+            tail,
         };
         read_ahead.top_up();
         read_ahead
@@ -226,6 +296,12 @@ impl ReadAhead {
             let mut planned = vec![first.range];
             while let Some(next) = self.plan.next_if(|next| next.row_group == row_group) {
                 planned.push(next.range);
+            }
+            if let Some(tail) = &self.tail {
+                planned.retain(|range| tail.slice(range).is_none());
+                if planned.is_empty() {
+                    continue;
+                }
             }
             let ranges = coalesce_ranges(&planned, 0);
             let store = Arc::clone(&self.store);
@@ -262,6 +338,8 @@ impl ReadAhead {
             let mut found = None;
             if range.is_empty() {
                 found = Some(Bytes::new());
+            } else if let Some(tail) = &self.tail {
+                found = tail.slice(range);
             }
             for fetch in &mut self.fetches {
                 if found.is_some() {
@@ -447,5 +525,113 @@ mod tests {
             elapsed < Duration::from_millis(600),
             "the read took {elapsed:?}"
         );
+    }
+
+    /// A store that counts the GET requests made of it.
+    #[derive(Debug)]
+    struct CountingStore {
+        inner: object_store::memory::InMemory,
+        gets: std::sync::atomic::AtomicUsize,
+    }
+
+    impl std::fmt::Display for CountingStore {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "CountingStore")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ObjectStore for CountingStore {
+        async fn put_opts(
+            &self,
+            location: &ObjectStorePath,
+            payload: object_store::PutPayload,
+            opts: object_store::PutOptions,
+        ) -> object_store::Result<object_store::PutResult> {
+            self.inner.put_opts(location, payload, opts).await
+        }
+        async fn put_multipart_opts(
+            &self,
+            location: &ObjectStorePath,
+            opts: object_store::PutMultipartOptions,
+        ) -> object_store::Result<Box<dyn object_store::MultipartUpload>> {
+            self.inner.put_multipart_opts(location, opts).await
+        }
+        async fn get_opts(
+            &self,
+            location: &ObjectStorePath,
+            options: GetOptions,
+        ) -> object_store::Result<object_store::GetResult> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.get_opts(location, options).await
+        }
+        fn delete_stream(
+            &self,
+            locations: futures::stream::BoxStream<'static, object_store::Result<ObjectStorePath>>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<ObjectStorePath>> {
+            self.inner.delete_stream(locations)
+        }
+        fn list(
+            &self,
+            prefix: Option<&ObjectStorePath>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::ObjectMeta>>
+        {
+            self.inner.list(prefix)
+        }
+        async fn list_with_delimiter(
+            &self,
+            prefix: Option<&ObjectStorePath>,
+        ) -> object_store::Result<object_store::ListResult> {
+            self.inner.list_with_delimiter(prefix).await
+        }
+        async fn copy_opts(
+            &self,
+            from: &ObjectStorePath,
+            to: &ObjectStorePath,
+            options: object_store::CopyOptions,
+        ) -> object_store::Result<()> {
+            self.inner.copy_opts(from, to, options).await
+        }
+    }
+
+    /// Read all of `data`, stored remotely, counting the requests made.
+    fn read_counting(data: Bytes) -> (usize, usize) {
+        use crate::parquet::parquet_file::ParquetFile;
+        use crate::storage::RemoteFile;
+        use crate::utils::runtime::block_on;
+
+        let store = Arc::new(CountingStore {
+            inner: object_store::memory::InMemory::new(),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let path = ObjectStorePath::from("f.parquet");
+        block_on(store.put(&path, object_store::PutPayload::from(data))).unwrap();
+        let store_dyn: Arc<dyn ObjectStore> = Arc::clone(&store) as Arc<dyn ObjectStore>;
+        let file = ParquetFile::from_remote(RemoteFile {
+            store: store_dyn,
+            path: String::from("f.parquet"),
+            content_length: None,
+        });
+        let rows = file
+            .iter_row_batches(ReadOptions::default())
+            .unwrap()
+            .map(|batch| batch.unwrap().num_rows())
+            .sum();
+        (rows, store.gets.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[test]
+    fn small_remote_file_is_read_with_one_request() {
+        let data = parquet_file(2);
+        assert!((data.len() as u64) < FOOTER_PREFETCH);
+        assert_eq!(read_counting(data), (2000, 1));
+    }
+
+    #[test]
+    fn remote_footer_beyond_the_first_request_is_read() {
+        // A footer of several hundred KiB: the footer takes a second request.
+        let (rows, gets) = read_counting(parquet_file(2000));
+        assert_eq!(rows, 2_000_000);
+        assert!(gets >= 3, "{gets} requests");
     }
 }

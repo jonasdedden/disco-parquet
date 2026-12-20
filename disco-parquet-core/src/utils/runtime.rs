@@ -1,8 +1,16 @@
 use std::sync::OnceLock;
 use tokio::runtime::Runtime;
 
-/// Minimum number of worker threads for the shared tokio runtime.
+/// The fewest worker threads the shared tokio runtime gets, however few CPUs there are.
 const MIN_WORKER_THREADS: usize = 2;
+
+/// How many worker threads the shared runtime gets by default: one per CPU, as tokio's own
+/// default. Remote files are decoded on the runtime, so this is how many decode in parallel.
+fn default_worker_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(MIN_WORKER_THREADS, std::num::NonZeroUsize::get)
+        .max(MIN_WORKER_THREADS)
+}
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
@@ -14,25 +22,8 @@ fn build_runtime(num_threads: usize) -> Runtime {
         .expect("failed to build tokio runtime")
 }
 
-/// Initialize the shared runtime with at least `min_worker_threads` worker threads.
-///
-/// Must be called before any other runtime use. The runtime is sized once and never
-/// resized — if it was already initialized (e.g. by a prior `block_on` call) with fewer
-/// threads than requested, this is logged but the original runtime will be returned.
-pub fn init_runtime(min_worker_threads: usize) {
-    let required = min_worker_threads.max(MIN_WORKER_THREADS);
-    let rt = RUNTIME.get_or_init(|| build_runtime(required));
-    let actual = rt.metrics().num_workers();
-    if actual < required {
-        log::debug!(
-            "Shared tokio runtime already initialized with {actual} worker threads, \
-             but {required} were requested now."
-        );
-    }
-}
-
 fn runtime() -> &'static Runtime {
-    RUNTIME.get_or_init(|| build_runtime(MIN_WORKER_THREADS))
+    RUNTIME.get_or_init(|| build_runtime(default_worker_threads()))
 }
 
 pub fn runtime_handle() -> tokio::runtime::Handle {

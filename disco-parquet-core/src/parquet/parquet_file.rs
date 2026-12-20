@@ -329,8 +329,8 @@ mod tests {
         assert!(result.is_err());
     }
 
-    /// A dataset of 20 files on a store that delays every request by 100 ms: one file after
-    /// another, the footers and data alone would take 4 s.
+    /// A dataset of 20 small files on a store that delays every request by 100 ms. Each file takes
+    /// one request, its footer request returning all of it: one file after another, 2 s.
     fn read_slow_dataset(max_concurrent_io_ops: usize) -> (usize, std::time::Duration) {
         use object_store::memory::InMemory;
         use object_store::throttle::{ThrottleConfig, ThrottledStore};
@@ -389,17 +389,17 @@ mod tests {
     fn remote_dataset_files_are_read_concurrently() {
         let (_, elapsed) = read_slow_dataset(100);
         assert!(
-            elapsed < std::time::Duration::from_millis(1500),
+            elapsed < std::time::Duration::from_millis(1000),
             "the read took {elapsed:?}"
         );
     }
 
     #[test]
     fn remote_dataset_reads_are_bounded_by_max_concurrent_io_ops() {
-        // Two files at a time: 10 rounds of 2 requests.
+        // Two files at a time: 10 rounds of one request.
         let (_, elapsed) = read_slow_dataset(2);
         assert!(
-            elapsed >= std::time::Duration::from_millis(2000),
+            elapsed >= std::time::Duration::from_millis(1000),
             "the read took {elapsed:?}"
         );
     }

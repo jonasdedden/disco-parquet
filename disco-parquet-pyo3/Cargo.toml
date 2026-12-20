@@ -24,6 +24,7 @@ pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 pyo3-io = { git = "https://github.com/jonasdedden/pyo3-io", rev = "c1978ab310fceb02c7a65f2c834a08475ff6ed7d" }
 pyo3-log = "0.13.5"
 fs-err = { workspace = true }
+mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
 
 [lints]
 workspace = true

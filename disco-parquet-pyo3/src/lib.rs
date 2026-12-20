@@ -1,6 +1,9 @@
 // The PyO3 boundary layer doesn't allow receiving references/slices from Python,
 // but everything has to be moved instead
 #![allow(clippy::needless_pass_by_value)]
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod errors;
 mod parquet;
 mod utils;

@@ -347,8 +347,11 @@ class ParquetDataset:
         max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads,
             and for a URL `source` the files `read()` reads at once. Lower it for storage that is
             easily overloaded, such as network filesystems.
-        prefetch_files: For a URL `source`: how many files to open and start fetching ahead of the
-            one being read, hiding the latency of opening each. Defaults to 0.
+        prefetch_files: For a URL `source`: how many files iterating opens and starts fetching
+            ahead of the one being read, hiding the latency of opening each. Each holds at most
+            `read_ahead_batches` decoded batches and 64 MiB of fetched data. Defaults to 4; 0 reads
+            one file after another. `read()` reads up to `max_concurrent_io_ops` files at once
+            instead.
         read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
             ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
             Defaults to 1.

@@ -1,7 +1,6 @@
-use crate::parquet::push_reader::{PushReader, ReadAhead};
+use crate::parquet::push_reader::{PushReader, ReadAhead, Tail, read_remote_footer};
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::metadata::read_footer;
-use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
@@ -22,7 +21,6 @@ use parquet::arrow::arrow_reader::{
     ArrowReaderBuilder, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
-use parquet::arrow::async_reader::AsyncFileReader;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ParquetPushDecoderBuilder};
 use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
 use parquet::schema::types::SchemaDescriptor;
@@ -437,9 +435,11 @@ impl RemoteFileRecordBatchReader {
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
                 let object_path = ObjectStorePath::from(path.as_str());
-                let metadata = match cached_metadata {
-                    Some(meta) => meta,
-                    None => remote_footer(&store, &object_path, content_length).await?,
+                let (metadata, tail) = if let Some(meta) = cached_metadata {
+                    (meta, None)
+                } else {
+                    let (meta, tail) = remote_footer(&store, &object_path, content_length).await?;
+                    (meta, Some(tail))
                 };
                 let schema = read_output_schema(
                     &metadata,
@@ -449,7 +449,7 @@ impl RemoteFileRecordBatchReader {
                     },
                 )?;
                 // Fetching starts here, while the consumer is still being told the schema.
-                let mut decoder = RemoteDecoder::new(store, object_path, metadata, options)?;
+                let mut decoder = RemoteDecoder::new(store, object_path, metadata, tail, options)?;
                 if sender.send(RemoteMessage::Schema(schema)).await.is_err() {
                     return Ok(());
                 }
@@ -474,16 +474,15 @@ impl RemoteFileRecordBatchReader {
     }
 }
 
-/// Read the footer of a remote file, with one request.
+/// Read the footer of a remote file, with one request, keeping the bytes fetched for the data.
 async fn remote_footer(
     store: &Arc<dyn ObjectStore>,
     path: &ObjectStorePath,
     content_length: Option<u64>,
-) -> Result<ArrowReaderMetadata, DiscoParquetError> {
-    let mut reader = ObjectStoreReader::new(Arc::clone(store), path.clone(), content_length);
-    let options = ArrowReaderOptions::default();
-    let footer = reader.get_metadata(Some(&options)).await?;
-    Ok(ArrowReaderMetadata::try_new(footer, options)?)
+) -> Result<(ArrowReaderMetadata, Tail), DiscoParquetError> {
+    let (footer, tail) = read_remote_footer(store, path, content_length).await?;
+    let metadata = ArrowReaderMetadata::try_new(Arc::new(footer), ArrowReaderOptions::default())?;
+    Ok((metadata, tail))
 }
 
 /// Decodes a remote file with a push decoder, fetching ahead with [`ReadAhead`].
@@ -499,6 +498,7 @@ impl RemoteDecoder {
         store: Arc<dyn ObjectStore>,
         path: ObjectStorePath,
         metadata: ArrowReaderMetadata,
+        tail: Option<Tail>,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
         let decoder = apply_read_options(
@@ -506,7 +506,7 @@ impl RemoteDecoder {
             &options,
         )?
         .build()?;
-        let read_ahead = ReadAhead::new(store, path, &decoder);
+        let read_ahead = ReadAhead::new(store, path, &decoder, tail);
         Ok(Self {
             decoder,
             read_ahead,
@@ -537,7 +537,7 @@ async fn read_remote_file(
     path: ObjectStorePath,
     mut options: ReadOptions,
 ) -> Result<ReadBatches, DiscoParquetError> {
-    let metadata = remote_footer(&store, &path, None).await?;
+    let (metadata, tail) = remote_footer(&store, &path, None).await?;
     let schema = read_output_schema(&metadata, &options)?;
     if options.batch_size.is_none() {
         options.batch_size = Some(table_batch_size(
@@ -545,7 +545,7 @@ async fn read_remote_file(
             options.row_group_ids.as_deref(),
         ));
     }
-    let mut decoder = RemoteDecoder::new(store, path, metadata, Arc::new(options))?;
+    let mut decoder = RemoteDecoder::new(store, path, metadata, Some(tail), Arc::new(options))?;
     let mut batches = Vec::new();
     while let Some(batch) = decoder.next_batch().await? {
         batches.push(batch);
