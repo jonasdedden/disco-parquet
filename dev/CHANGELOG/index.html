@@ -2201,6 +2201,19 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   release. It replaces the local-only <code>just pdoc</code> and its theme.</li>
 <li>README badges for CI status, documentation, supported Python versions, MSRV, <code>mypy --strict</code>,
   Ruff and uv.</li>
+<li>Per-column-chunk metadata and the statistics stored in the footer, modelled on pyarrow's
+  <code>ColumnChunkMetaData</code> and <code>Statistics</code>: <code>RowGroupMetadata.columns</code>, <code>.column(i)</code>,
+  <code>.num_columns</code> and <code>.total_compressed_size</code>, and the new <code>ColumnChunkMetadata</code> (path, physical
+  type, compression, encodings, sizes, page offsets, column/offset index and bloom filter
+  locations, <code>file_path</code> for a <code>_metadata</code> sidecar) and <code>Statistics</code> (<code>min</code>/<code>max</code> decoded to the
+  Python value of the column's logical type exactly as pyarrow decodes them, <code>min_raw</code>/<code>max_raw</code>
+  as the stored bytes, <code>null_count</code>, <code>distinct_count</code>). Works for <code>ParquetFile.metadata()</code> and
+  <code>ParquetDataset.metadata()</code>, from file footers and from a <code>_metadata</code> sidecar. Nothing is
+  scanned: statistics the writer did not store are <code>None</code>. Differences from pyarrow:
+  <code>compression</code> calls the deprecated Hadoop-framed LZ4 codec <code>"LZ4_LEGACY"</code> (pyarrow:
+  <code>"UNKNOWN"</code>), <code>encodings</code> come in encoding-id order, <code>min_raw</code>/<code>max_raw</code> are always <code>bytes</code>, and
+  float min/max written under the <code>IEEE_754_TOTAL_ORDER</code> column order (as arrow-rs, and so our
+  writers, do) are reported, where pyarrow 26 reports none.</li>
 <li><code>data_page_size_limit</code> and <code>dictionary_page_size_limit</code> on both writers, defaulting to <code>None</code>
   (the arrow-rs default of 1 MiB each). Raise one of them for columns whose individual values are
   larger than 1 MiB: since parquet 59 each such value lands in its own data page, and both the
