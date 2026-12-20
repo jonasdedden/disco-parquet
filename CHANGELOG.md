@@ -113,7 +113,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   groups from a file object that takes 1 ms per call went from 1966 calls and 2.5 s to 18 calls and
   0.14 s. An error raised by the file object itself is now raised as is, rather than wrapped in an
   `OSError` or a Parquet `ValueError`. The `bytes` each `read()` returns are kept as they are,
-  not copied into a Rust buffer.
+  not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
+  subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
+  `read()`.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,
