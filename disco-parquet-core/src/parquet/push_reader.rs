@@ -21,22 +21,24 @@ use std::ops::Range;
 /// The same as object_store's default for coalescing ranged requests: reading a little more is
 /// cheaper than another call, whose cost (a round trip into Python, possibly over a network) is
 /// fixed.
-pub const MAX_COALESCE_GAP: u64 = 1024 * 1024;
+pub const MAX_COALESCE_GAP: u64 = object_store::OBJECT_STORE_COALESCE_DEFAULT;
 
 /// `ranges`, sorted and merged where they overlap or are at most `max_gap` apart.
 pub fn coalesce_ranges(ranges: &[Range<u64>], max_gap: u64) -> Vec<Range<u64>> {
-    let mut sorted: Vec<Range<u64>> = ranges.iter().filter(|r| !r.is_empty()).cloned().collect();
+    merge_ranges(ranges.to_vec(), max_gap)
+}
+
+fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64) -> Vec<Range<u64>> {
+    sorted.retain(|r| !r.is_empty());
     sorted.sort_unstable_by_key(|r| r.start);
-    let mut merged: Vec<Range<u64>> = Vec::with_capacity(sorted.len());
-    for range in sorted {
-        match merged.last_mut() {
-            Some(last) if range.start <= last.end.saturating_add(max_gap) => {
-                last.end = last.end.max(range.end);
-            }
-            _ => merged.push(range),
+    sorted.dedup_by(|range, last| {
+        if range.start <= last.end.saturating_add(max_gap) {
+            last.end = last.end.max(range.end);
+            return true;
         }
-    }
-    merged
+        false
+    });
+    sorted
 }
 
 /// Read `ranges` from `source`, one read per run of nearby ranges, and return each range's bytes
@@ -63,10 +65,8 @@ pub fn read_ranges(
             }
             // Every non-empty range lies within exactly one run: the runs cover all ranges and are
             // separated by gaps.
-            let (start, data) = fetched
-                .iter()
-                .rfind(|(start, _)| *start <= range.start)
-                .expect("the runs cover every range");
+            let index = fetched.partition_point(|(start, _)| *start <= range.start);
+            let (start, data) = &fetched[index - 1];
             let offset = usize::try_from(range.start - start).expect("within a run");
             let length = usize::try_from(range.end - range.start).expect("within a run");
             data.slice(offset..offset + length)

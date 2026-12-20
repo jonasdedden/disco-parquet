@@ -19,14 +19,13 @@ use arrow::datatypes::{Schema, SchemaRef};
 use futures::StreamExt;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
+use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowReaderBuilder, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
 use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
-use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
-use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,25 +69,23 @@ fn coerce_batch(
     }
 }
 
-/// Build a `ProjectionMask` selecting exactly `col_names`.
+/// Resolve `col_names` to root indices for both the decoder and the stream schema.
 ///
 /// Errors on a name the file does not have, rather than quietly returning a projection without it:
 /// a typo would otherwise produce batches silently missing a column. This matches what the
 /// statistics path already does for the same mistake.
-fn column_projection_mask(
-    parquet_schema: &SchemaDescriptor,
-    arrow_schema: &arrow::datatypes::Schema,
+fn column_indices(
+    arrow_schema: &Schema,
     col_names: &[String],
-) -> Result<ProjectionMask, DiscoParquetError> {
-    let column_idx: Vec<usize> = col_names
+) -> Result<Vec<usize>, DiscoParquetError> {
+    col_names
         .iter()
         .map(|name| {
             arrow_schema
                 .index_of(name)
                 .map_err(|_| DiscoParquetError::ColumnNotFound(name.clone()))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(ProjectionMask::roots(parquet_schema, column_idx))
+        .collect()
 }
 
 /// Apply a read request to a reader builder.
@@ -119,13 +116,11 @@ fn apply_read_options<T>(
         builder = builder.with_row_groups(ids.clone());
     }
     if let Some(col_names) = &options.column_names {
-        let parquet_schema = builder.parquet_schema().clone();
-        let arrow_schema = Arc::clone(builder.schema());
-        builder = builder.with_projection(column_projection_mask(
-            &parquet_schema,
-            &arrow_schema,
-            col_names,
-        )?);
+        let mask = ProjectionMask::roots(
+            builder.parquet_schema(),
+            column_indices(builder.schema(), col_names)?,
+        );
+        builder = builder.with_projection(mask);
     }
     if let Some(selection) = &options.row_selection {
         builder = builder.with_row_selection(selection.clone());
@@ -323,13 +318,7 @@ impl LocalFileRecordBatchReader {
                 ArrowReaderOptions::default(),
             )?,
         };
-        let schema = read_output_schema(
-            &metadata,
-            &ReadOptions {
-                schema: None,
-                ..(*options).clone()
-            },
-        )?;
+        let schema = projected_schema(&metadata, &options)?;
         let builder = apply_read_options(
             ParquetPushDecoderBuilder::new_with_metadata(metadata),
             &options,
@@ -652,31 +641,43 @@ pub struct ReadBatches {
     pub batches: Vec<RecordBatch>,
 }
 
-/// The schema a read with `options` produces from a file with `metadata`, without reading data.
-///
-/// This is the projection of the file schema the reader itself would decode (file order, with the
-/// file's embedded Arrow schema as the hint, and like the reader without schema-level metadata),
-/// then pushed through the same coercion as every batch, so that it matches the batches exactly.
-fn read_output_schema(
+/// The schema before coercion, in file order and without schema-level metadata.
+fn projected_schema(
     metadata: &ArrowReaderMetadata,
     options: &ReadOptions,
 ) -> Result<SchemaRef, DiscoParquetError> {
-    let parquet_schema = metadata.parquet_schema();
-    let mask = match &options.column_names {
-        Some(names) => column_projection_mask(parquet_schema, metadata.schema(), names)?,
-        None => ProjectionMask::all(),
-    };
-    let projected = parquet_to_arrow_schema_by_columns(
-        parquet_schema,
-        mask,
-        metadata.metadata().file_metadata().key_value_metadata(),
-    )?;
-    let projected = Schema::new(projected.fields().clone());
-    let empty = coerce_batch(
-        RecordBatch::new_empty(Arc::new(projected)),
-        options.schema.as_ref(),
-    )?;
-    Ok(empty.schema())
+    let schema = Schema::new(metadata.schema().fields().clone());
+    if let Some(names) = &options.column_names {
+        // ProjectionMask::roots selects whole fields, in file order, without duplicates.
+        let mut indices = column_indices(&schema, names)?;
+        indices.sort_unstable();
+        indices.dedup();
+        return Ok(Arc::new(schema.project(&indices)?));
+    }
+    Ok(Arc::new(schema))
+}
+
+impl ReadBatches {
+    /// Only an empty table needs a fallback schema. In particular don't construct empty
+    /// arrays and coerce them on every non-empty read.
+    fn from_batches(
+        batches: Vec<RecordBatch>,
+        metadata: &ArrowReaderMetadata,
+        options: &ReadOptions,
+    ) -> Result<Self, DiscoParquetError> {
+        let schema = if let Some(first) = batches.first() {
+            first.schema()
+        } else {
+            let projected = projected_schema(metadata, options)?;
+            match &options.schema {
+                None => projected,
+                Some(target) => {
+                    coerce_batch(RecordBatch::new_empty(projected), Some(target))?.schema()
+                }
+            }
+        };
+        Ok(Self { schema, batches })
+    }
 }
 
 /// Rows per batch when reading a whole file into one table: the row count of the largest row group
@@ -735,7 +736,6 @@ impl ParquetFile {
         mut options: ReadOptions,
     ) -> Result<ReadBatches, DiscoParquetError> {
         let metadata = self.reader_metadata()?;
-        let schema = read_output_schema(&metadata, &options)?;
         if options.batch_size.is_none() {
             options.batch_size = Some(table_batch_size(
                 &metadata,
@@ -744,14 +744,18 @@ impl ParquetFile {
         }
         let options = Arc::new(options);
         let reader = match &self.source {
-            FileSource::Local(path) => FileRecordBatchIterator::Local(
-                LocalFileRecordBatchReader::try_new(path, Some(metadata), options)?,
-            ),
+            FileSource::Local(path) => {
+                FileRecordBatchIterator::Local(LocalFileRecordBatchReader::try_new(
+                    path,
+                    Some(metadata.clone()),
+                    Arc::clone(&options),
+                )?)
+            }
             FileSource::Reader { reader, .. } => {
                 FileRecordBatchIterator::Local(LocalFileRecordBatchReader::try_from_reader(
                     reader.clone(),
-                    Some(metadata),
-                    options,
+                    Some(metadata.clone()),
+                    Arc::clone(&options),
                 )?)
             }
             FileSource::Remote {
@@ -762,16 +766,13 @@ impl ParquetFile {
                 store,
                 path,
                 *content_length,
-                Some(metadata),
+                Some(metadata.clone()),
                 read_ahead_batches,
-                options,
+                Arc::clone(&options),
             )),
         };
         let batches = reader.collect::<Result<Vec<_>, _>>()?;
-        // The batches are what the table is made of, so their schema is authoritative; the one
-        // derived from the footer stands in only when there are none.
-        let schema = batches.first().map_or(schema, RecordBatch::schema);
-        Ok(ReadBatches { schema, batches })
+        ReadBatches::from_batches(batches, &metadata, &options)
     }
 }
 

@@ -124,6 +124,38 @@ def test_file_like_is_read_in_few_large_reads() -> None:
     assert stream.reads == 1 + 10
 
 
+def test_projected_stream_schema_follows_file_order() -> None:
+    file = ParquetFile(_parquet_bytes())
+    names = ["value", "idx", "value"]
+    batches = file.read_row_batches(column_names=names)
+    assert batches.schema.names == ["idx", "value"]
+    assert pyarrow.table(batches).to_pylist() == DATA
+    assert file.read(row_group_ids=[], column_names=names).schema.names == ["idx", "value"]
+
+
+def test_file_like_invalid_read_sizes() -> None:
+    class Broken(io.BytesIO):
+        def read(self, size: int | None = -1, /) -> bytes:
+            assert size is not None
+            return bytes(size + 1)
+
+    with pytest.raises(OSError, match="asked for at most"):
+        ParquetFile(Broken(_parquet_bytes())).read()
+
+
+def test_file_like_interrupted_read_is_retried() -> None:
+    class Interrupted(io.BytesIO):
+        first = True
+
+        def read(self, size: int | None = -1, /) -> bytes:
+            if self.first:
+                self.first = False
+                raise InterruptedError
+            return super().read(size)
+
+    assert ParquetFile(Interrupted(_parquet_bytes())).read().to_pylist() == DATA
+
+
 def test_file_like_is_read_on_demand() -> None:
     """Only the footer and the column chunks a read needs come from the stream, not the whole file."""
     data = _parquet_bytes_large()
