@@ -2192,7 +2192,6 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   long-shared-prefix values stop being compressed and the column degenerates to <code>PLAIN</code>. Sizing the
   dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
   restores the previous output size.</li>
-<li><code>file_buffer_size</code> on <code>ParquetFile</code>, which <code>ParquetDataset</code> already accepted.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2215,9 +2214,9 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   unbalanced) or silently failed to find an existing sidecar (<code>[...]</code>, <code>*</code>).</li>
 <li>Reading a local Parquet file no longer transfers the same bytes twice. Byte ranges are served by
   positioned reads (<code>pread</code>) from a single descriptor instead of a duplicated descriptor wrapped in a
-  buffer, removing the read amplification a large <code>file_buffer_size</code> used to cause: on an 80 MiB
-  dataset with a 16 MiB buffer, 160 MiB was read and 960 MiB requested from the kernel; now 81 MiB
-  and 82 MiB. Non-read syscalls drop by 84% — no descriptor duplication, no <code>lseek</code>, and one <code>statx</code>
+  buffer, removing the read amplification a large read buffer used to cause: on an 80 MiB dataset
+  with a 16 MiB <code>file_buffer_size</code>, 160 MiB was read and 960 MiB requested from the kernel; now
+  81 MiB and 82 MiB. Non-read syscalls drop by 84% — no descriptor duplication, no <code>lseek</code>, and one <code>statx</code>
   per file instead of two.</li>
 <li>Requesting a column a file does not have now raises <code>KeyError</code> instead of silently returning
   batches without that column. The statistics path already raised for the same mistake.</li>
@@ -2324,10 +2323,13 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   which has no filesystem-path semantics.</li>
 <li><strong>Breaking change</strong>: <code>ParquetFile.read_row_group</code>'s <code>table_batch_size</code>, <code>row_selection</code> and
   <code>row_selection_policy</code> are now keyword-only.</li>
-<li><code>file_buffer_size</code> on the readers is now read-ahead for small structural reads only, and is
-  clamped to 64 KiB: column data is fetched exactly, so larger values bought no syscalls and only
-  transferred bytes that were then discarded. The writers still use the full value, where buffering
-  is a pure win.</li>
+<li><strong>Breaking change</strong>: <code>file_buffer_size</code> is removed from <code>ParquetDataset</code> and both writers; drop
+  the argument. It no longer tuned anything:</li>
+<li>Reading: column data is fetched exactly, so read-ahead only serves the small structural reads
+    (footer length, page headers). Any read-ahead of 32 bytes or more already reached the minimum
+    number of reads, and above that it only over-read. Local files now always get a fixed 8 KiB.</li>
+<li>Writing: arrow-rs already buffers every output itself, and since arrow-rs 60 an extra buffer of
+    any size up to 1 MiB left the number of writes unchanged. Files are now written without one.</li>
 <li><code>max_concurrent_io_ops=0</code> is rejected at construction. It previously became a semaphore with no
   permits, so any metadata read hung forever.</li>
 <li>Read-only <code>ParquetDataset</code> and <code>ParquetFile</code> methods no longer take a mutable borrow, so several
