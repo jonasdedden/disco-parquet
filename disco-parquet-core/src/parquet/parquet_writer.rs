@@ -1,4 +1,6 @@
 use crate::errors::DiscoParquetError;
+use crate::parquet::constants::DEFAULT_PARQUET_FILE_EXTENSION;
+use crate::parquet::metadata_sidecar::{PartFileMetadata, encode_metadata_sidecar};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Metadata, Schema, SchemaRef};
 use fs_err::File;
@@ -11,7 +13,7 @@ use parquet::schema::types::ColumnPath;
 use std::collections::HashMap;
 use std::io::Write;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Copies Arrow schema metadata into Parquet footer key-value pairs.
@@ -269,6 +271,12 @@ pub struct ParquetDatasetWriter {
     state: Mutex<DatasetWriterState>,
     schema: SchemaRef,
     props: DatasetWriterProperties,
+    /// File name, inside `output_directory`, of the `_metadata` sidecar written on `close`. `None`
+    /// writes no sidecar.
+    metadata_sidecar_file: Option<String>,
+    /// The footer of every part file finalised so far, in order. Only collected when a sidecar is
+    /// going to be written.
+    part_metadata: Mutex<Vec<PartFileMetadata>>,
 }
 
 impl ParquetDatasetWriter {
@@ -305,7 +313,48 @@ impl ParquetDatasetWriter {
             state: Mutex::new(DatasetWriterState::Unopened),
             schema,
             props,
+            metadata_sidecar_file: None,
+            part_metadata: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Also write a `_metadata` sidecar named `file_name` into the dataset directory on `close`.
+    ///
+    /// The sidecar lists the row groups of every part file (see
+    /// [`encode_metadata_sidecar`]), so readers can plan the dataset from a single footer. It is
+    /// written only once every part file has been finalised successfully. `file_name` must be a
+    /// plain file name: the column chunks' `file_path`s are relative to the directory the sidecar
+    /// sits in, which therefore has to be the dataset directory itself.
+    pub fn with_metadata_sidecar_file(
+        mut self,
+        file_name: Option<String>,
+    ) -> Result<Self, DiscoParquetError> {
+        if let Some(name) = &file_name {
+            let mut components = Path::new(name).components();
+            if !matches!(
+                (components.next(), components.next()),
+                (Some(Component::Normal(_)), None)
+            ) {
+                return Err(DiscoParquetError::InvalidParameters(format!(
+                    "'metadata_sidecar_file' must be a plain file name inside the dataset \
+                    directory, got '{name}'"
+                )));
+            }
+            // Readers that are not told the sidecar's name list every `.parquet` file as data, so
+            // such a name would make the sidecar look like a (row-less, footer-only) data file.
+            // This also rules out clashing with a part file, which are all `.parquet` files.
+            if Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(DEFAULT_PARQUET_FILE_EXTENSION))
+            {
+                return Err(DiscoParquetError::InvalidParameters(format!(
+                    "'metadata_sidecar_file' must not end in '.parquet', or readers that are not \
+                    given its name take it for a data file, got '{name}'"
+                )));
+            }
+        }
+        self.metadata_sidecar_file = file_name;
+        Ok(self)
     }
 
     fn get_parquet_path(
@@ -419,11 +468,56 @@ impl ParquetDatasetWriter {
     /// Finalise `writer`'s file and open the next part file.
     fn roll_over(&self, writer: IndexedWriter) -> Result<IndexedWriter, DiscoParquetError> {
         let next_index = writer.index + 1;
-        writer.writer.close()?;
+        self.finish_part(writer)?;
         self.try_get_indexed_writer(next_index)
     }
 
-    /// Finalise the dataset, writing the footer of the currently open file.
+    /// Finalise `writer`'s file, keeping its footer if a metadata sidecar is to be written.
+    fn finish_part(&self, writer: IndexedWriter) -> Result<(), DiscoParquetError> {
+        let metadata = writer.writer.close()?;
+        if self.metadata_sidecar_file.is_some() {
+            // Relative to the dataset directory, which is what `file_path` in the sidecar means.
+            let relative_path = Self::get_parquet_path(
+                Path::new(""),
+                writer.index,
+                self.props.filename_index_digits,
+                self.props.num_expected_files,
+            )
+            .to_string_lossy()
+            .into_owned();
+            self.part_metadata.lock()?.push(PartFileMetadata {
+                relative_path,
+                metadata,
+            });
+        }
+        Ok(())
+    }
+
+    /// Encode and write the metadata sidecar, if one was requested, from the footers of all part
+    /// files. Called once every part file has been finalised.
+    fn write_metadata_sidecar(&mut self) -> Result<(), DiscoParquetError> {
+        let Some(file_name) = &self.metadata_sidecar_file else {
+            return Ok(());
+        };
+        let parts = std::mem::take(self.part_metadata.get_mut()?);
+        let bytes = encode_metadata_sidecar(&parts)?;
+        self.put_metadata_sidecar(file_name, &bytes)
+    }
+
+    /// Store the encoded sidecar as `file_name` in the dataset directory.
+    ///
+    /// The only place the sidecar touches storage, kept separate so the sink can be swapped.
+    fn put_metadata_sidecar(&self, file_name: &str, bytes: &[u8]) -> Result<(), DiscoParquetError> {
+        let path = self.output_directory.join(file_name);
+        fs_err::write(&path, bytes).map_err(|err| {
+            // Don't leave a truncated sidecar behind for readers to trip over.
+            let _ = fs_err::remove_file(&path);
+            err.into()
+        })
+    }
+
+    /// Finalise the dataset, writing the footer of the currently open file and then, if requested,
+    /// the metadata sidecar.
     ///
     /// Idempotent. Closing twice is not an error because `__exit__` on the Python side calls this
     /// unconditionally, so raising here would mask whatever error caused the block to exit early.
@@ -433,16 +527,18 @@ impl ParquetDatasetWriter {
         let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
         match previous {
             DatasetWriterState::Open(writer) => {
-                writer.writer.close()?;
+                self.finish_part(*writer)?;
             }
             // Not a single row was written, but still emit one empty output file: downstream
             // workflows generally expect a dataset directory to exist and to be readable.
             DatasetWriterState::Unopened => {
-                self.try_get_indexed_writer(0)?.writer.close()?;
+                self.finish_part(self.try_get_indexed_writer(0)?)?;
             }
-            DatasetWriterState::Closed => {}
+            // Already closed, or abandoned after a failed write: either way there is no complete
+            // dataset to describe, so no sidecar is written.
+            DatasetWriterState::Closed => return Ok(()),
         }
-        Ok(())
+        self.write_metadata_sidecar()
     }
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {

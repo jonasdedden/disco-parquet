@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   single batch (`__arrow_c_array__`), preferring the stream when an object offers both. If the
   stream itself fails part-way, a `ValueError` carrying its message is raised and the writer is
   left as after a failed `write_batch`: closed, with the partial output not finalised.
+- `ParquetDatasetWriter(..., metadata_sidecar_file=True | "name")` writes a `_metadata` sidecar
+  on `close()`: a footer-only Parquet file listing the row groups of every part file, with each
+  column chunk's `file_path` set to its part file, plus the `ARROW:schema` key-value metadata. It
+  is the convention of pyarrow's `write_metadata` with `metadata_collector`, so
+  `pyarrow.dataset.parquet_dataset`, Dask and Spark read it, and so does
+  `ParquetDataset(..., metadata_sidecar_file=...)` with the same value. It is written only after
+  every part file has been finalised successfully; a failed write leaves none. An empty dataset
+  gets a sidecar with the schema and no row groups, matching its one empty part file.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
   are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs

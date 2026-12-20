@@ -1,4 +1,5 @@
 use crate::errors::{DiscoParquetError, IntoPyResult};
+use crate::parquet::parquet_dataset::PyUseMetadataFileParam;
 use crate::parquet::write_options::{
     PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
 };
@@ -8,8 +9,9 @@ use arrow::datatypes::{Schema, SchemaRef};
 use arrow::ffi_stream::RecordBatchStreamReader;
 use arrow::pyarrow::FromPyArrow;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_NUM_ROWS_PER_FILE,
-    DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
+    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_METADATA_FILE_NAME,
+    DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
+    DEFAULT_WRITER_VERSION,
 };
 use disco_parquet_core::parquet::parquet_writer::{
     DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
@@ -476,6 +478,16 @@ impl PyParquetFileWriter {
 ///         For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
 ///         in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
 ///         `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
+///     metadata_sidecar_file: Also write a metadata sidecar file into `directory` on `close()`: a
+///         Parquet file without data whose footer lists the row groups of every part file, with
+///         each column chunk's `file_path` pointing at its part file. This is the `_metadata`
+///         convention of `pyarrow.parquet.write_metadata`, also understood by Dask, Spark and
+///         `pyarrow.dataset.parquet_dataset`. `True` writes it as `_metadata`, a string writes it
+///         under that file name, which must not end in `.parquet` (readers not given the name would
+///         take it for a data file), `False` (the default) writes none. Use the same value for
+///         `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
+///         sidecar is only written once every part file has been finalised successfully, so a
+///         failed write leaves none behind.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
@@ -501,6 +513,7 @@ impl PyParquetDatasetWriter {
         coerce_types = None,
         filename_index_digits = None,
         num_expected_files = None,
+        metadata_sidecar_file = PyUseMetadataFileParam::Bool(false),
     ))]
     fn try_new(
         directory: PathBuf,
@@ -518,7 +531,13 @@ impl PyParquetDatasetWriter {
         coerce_types: Option<bool>,
         filename_index_digits: Option<usize>,
         num_expected_files: Option<usize>,
+        metadata_sidecar_file: PyUseMetadataFileParam,
     ) -> PyResult<Self> {
+        let metadata_sidecar_file = match metadata_sidecar_file {
+            PyUseMetadataFileParam::PathLike(name) => Some(name),
+            PyUseMetadataFileParam::Bool(true) => Some(DEFAULT_METADATA_FILE_NAME.to_owned()),
+            PyUseMetadataFileParam::Bool(false) => None,
+        };
         Ok(Self(
             ParquetDatasetWriter::try_new(
                 directory,
@@ -541,12 +560,14 @@ impl PyParquetDatasetWriter {
                     num_expected_files,
                 },
             )
+            .and_then(|writer| writer.with_metadata_sidecar_file(metadata_sidecar_file))
             .into_py()?,
         ))
     }
 
     /// Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
-    /// (all others should already be finalized).
+    /// (all others should already be finalized), then write the metadata sidecar file if
+    /// `metadata_sidecar_file` was set.
     ///
     /// The recommended use of this class is as a context manager, which will close the file
     /// automatically.
