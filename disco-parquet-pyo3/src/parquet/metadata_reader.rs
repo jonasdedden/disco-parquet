@@ -2,10 +2,10 @@ use crate::parquet::write_options::PyCompression;
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
-use disco_parquet_core::parquet::metadata_reader::{ParquetFileInfo, RowGroupMetadata};
+use disco_parquet_core::parquet::metadata_reader::RowGroupMetadata;
 use pyo3::{pyclass, pymethods};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::{collections::HashMap, path::PathBuf};
 
 /// RowGroupMetadata class for metadata about a row group.
 ///
@@ -93,17 +93,13 @@ impl PyParquetMetadata {
         self.0.created_by.clone()
     }
 
-    /// Number of rows in the file (if computed for a file) or dataset. If dataset, the value may be
-    /// approximated. Check whether `approximated_with_num_files` is equal to `total_num_files` to
-    /// determine if it is precise or not.
+    /// Number of rows in the file or dataset.
     #[getter]
     fn num_rows(&self) -> i64 {
         self.0.num_rows
     }
 
-    /// Number of rows groups in the file (if computed for a file) or dataset. If
-    /// dataset, the value may be approximated. Check whether `approximated_with_num_files`
-    /// is equal to `total_num_files` to determine if it is precise or not.
+    /// Number of row groups in the file or dataset.
     #[getter]
     fn num_row_groups(&self) -> usize {
         self.0.num_row_groups
@@ -126,12 +122,6 @@ impl PyParquetMetadata {
             .collect()
     }
 
-    /// Estimate of the bytes allocated to store the file or dataset metadata.
-    #[getter]
-    fn memory_size(&self) -> usize {
-        self.0.memory_size
-    }
-
     /// Details about which column used which compression.
     #[getter]
     fn column_compression(&self) -> Option<HashMap<String, String>> {
@@ -146,91 +136,12 @@ impl PyParquetMetadata {
         })
     }
 
-    /// How many files were used to approximate the values `num_rows`, `num_row_groups`, and
-    /// `memory_size`. If the value for `approximated_with_num_files` is equal to the value for
-    /// `total_num_files`, the metadata can be considered precise.
-    #[getter]
-    pub fn approximated_with_num_files(&self) -> usize {
-        self.0.approximated_with_files.len()
-    }
-
-    /// Exact value for how many files are in the dataset. If metadata is only computed for a single
-    /// file, the value will be 1.
-    #[getter]
-    fn total_num_files(&self) -> usize {
-        self.0.total_num_files
-    }
-
-    /// Additional schemas in dataset, if any exist which are not exactly equivalent
-    /// to the primary schema stored in `schema`. This field is only relevant for datasets.
-    #[getter]
-    fn additional_schemas(&self) -> Vec<PyArrow<Schema>> {
-        self.0
-            .additional_schemas
-            .iter()
-            .map(|schema| PyArrow(schema.clone()))
-            .collect()
-    }
-
     fn __str__(&self) -> String {
         format!(
-            "ParquetMetadata(created_by={}, num_rows={}, num_row_groups={}, memory_size={}, total_num_files={})",
+            "ParquetMetadata(created_by={}, num_rows={}, num_row_groups={})",
             self.0.created_by.clone().unwrap_or(String::from("None")),
             self.0.num_rows,
             self.0.num_row_groups,
-            self.0.memory_size,
-            self.0.total_num_files,
-        )
-    }
-
-    fn __repr__(&self) -> String {
-        self.__str__()
-    }
-}
-
-/// A class containing information about how many row groups and how many rows per row group a
-/// Parquet files contains.
-#[pyclass(eq, hash, frozen, module = "disco.parquet")]
-#[pyo3(name = "ParquetFileInfo")]
-#[derive(Clone, PartialEq, Hash)]
-pub struct PyParquetFileInfo(pub ParquetFileInfo);
-
-#[pymethods]
-impl PyParquetFileInfo {
-    #[new]
-    fn new(path: PathBuf, num_row_groups: usize, num_rows_per_row_group: Vec<i64>) -> Self {
-        let file_info = ParquetFileInfo {
-            path,
-            num_row_groups,
-            num_rows_per_row_group,
-        };
-        Self(file_info)
-    }
-
-    /// The `Path` of the Parquet file.
-    #[getter]
-    fn path(&self) -> PathBuf {
-        self.0.path.clone()
-    }
-
-    /// How many row groups the Parquet file has.
-    #[getter]
-    fn num_row_groups(&self) -> usize {
-        self.0.num_row_groups
-    }
-
-    /// Ordered vector of `num_rows` for each row group of the Parquet file.
-    #[getter]
-    fn num_rows_per_row_group(&self) -> Vec<i64> {
-        self.0.num_rows_per_row_group.clone()
-    }
-
-    fn __str__(&self) -> String {
-        format!(
-            "ParquetFileInfo(path={}, num_row_groups={}, num_rows_per_row_group={:?})",
-            self.0.path.display(),
-            self.0.num_row_groups,
-            self.0.num_rows_per_row_group,
         )
     }
 

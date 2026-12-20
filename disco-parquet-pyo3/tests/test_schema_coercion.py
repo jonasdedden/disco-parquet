@@ -1,18 +1,16 @@
 import itertools
 import os
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile, cast_array, cast_record_batch, repartition_dataset
+from disco.parquet import ParquetDataset, ParquetFile
 from tests.conftest import (
     ParquetColumnRequestParams,
     ParquetDataRequest,
     ParquetDataRequestParams,
-    PyCapsuleArrowArrayAdapter,
     PyCapsuleArrowSchemaAdapter,
 )
 
@@ -570,38 +568,6 @@ def assert_input_fields_unchanged(input: Any, output: Any, path: str = "") -> No
     indirect=["parquet_data_request"],
 )
 @pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
-def test_repartition_with_explicit_schema(
-    parquet_data_request: ParquetDataRequest, target_schema: pa.Schema, tmp_path: Path, use_pycapsule_adapter: bool
-) -> None:
-    path, data, params = parquet_data_request
-    target_directory = tmp_path / "output"
-    target_directory.mkdir(parents=True, exist_ok=False)
-    repartition_dataset(
-        dataset=ParquetDataset(path),
-        output_dir=target_directory,
-        schema=PyCapsuleArrowSchemaAdapter(target_schema) if use_pycapsule_adapter else target_schema,
-        target_rows_per_file=params.num_rows,  # Repartition to single file
-        target_rows_per_row_group=params.num_rows,  # Repartition to a single row group
-    )
-
-    repartitioned_dataset = ParquetDataset(source=target_directory)
-    final_schema = repartitioned_dataset.metadata().schema
-    assert final_schema == target_schema
-    # Assert that the input data matches the written data
-    for input_row, output_row in zip(
-        data,
-        next(repartitioned_dataset.read_row_batches(batch_size=params.num_rows)).to_pylist(maps_as_pydicts="strict"),
-        strict=True,
-    ):
-        assert_input_fields_unchanged(input_row, output_row)
-
-
-@pytest.mark.parametrize(
-    "parquet_data_request,target_schema",
-    TEST_CASES,
-    indirect=["parquet_data_request"],
-)
-@pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
 def test_parquet_dataset_read_row_batches_with_explicit_schema(
     parquet_data_request: ParquetDataRequest, target_schema: pa.Schema, use_pycapsule_adapter: bool
 ) -> None:
@@ -666,62 +632,3 @@ def test_parquet_file_read_row_group_with_explicit_schema(
         strict=False,  # only iterate til end of first row group
     ):
         assert_input_fields_unchanged(input_row, output_row)
-
-
-@pytest.mark.parametrize(
-    "parquet_data_request,target_schema",
-    TEST_CASES,
-    indirect=["parquet_data_request"],
-)
-@pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
-def test_parquet_dataset_cast_row_group_to_explicit_schema(
-    parquet_data_request: ParquetDataRequest, target_schema: pa.Schema, use_pycapsule_adapter: bool
-) -> None:
-    path, data, params = parquet_data_request
-
-    record_batch = next(ParquetDataset(source=path).read_row_batches(batch_size=params.num_rows))
-    assert record_batch.schema != target_schema
-    coerced_batch = cast_record_batch(
-        PyCapsuleArrowArrayAdapter(record_batch) if use_pycapsule_adapter else record_batch,
-        PyCapsuleArrowSchemaAdapter(target_schema) if use_pycapsule_adapter else target_schema,
-    )
-    assert coerced_batch.schema == target_schema
-
-    coerced_data = coerced_batch.to_pylist(maps_as_pydicts="strict")
-    for input_row, output_row in zip(
-        data,
-        coerced_data,
-        strict=False,
-    ):
-        assert_input_fields_unchanged(input_row, output_row)
-
-
-@pytest.mark.parametrize(
-    "parquet_data_request,target_schema",
-    TEST_CASES,
-    indirect=["parquet_data_request"],
-)
-@pytest.mark.parametrize("use_pycapsule_adapter", [True, False])
-def test_parquet_dataset_cast_array_to_explicit_schema(
-    parquet_data_request: ParquetDataRequest, target_schema: pa.Schema, use_pycapsule_adapter: bool
-) -> None:
-    path, data, params = parquet_data_request
-
-    record_batch = next(ParquetDataset(source=path).read_row_batches(batch_size=params.num_rows))
-    assert record_batch.schema != target_schema
-    for column_name in record_batch.column_names:
-        column = record_batch.column(column_name)
-        target_field = target_schema.field(column_name)
-        coerced_array = cast_array(
-            PyCapsuleArrowArrayAdapter(column) if use_pycapsule_adapter else column,
-            PyCapsuleArrowSchemaAdapter(target_field) if use_pycapsule_adapter else target_field,
-        )
-        assert coerced_array.type == target_schema.field(column_name).type
-
-        coerced_data = coerced_array.to_pylist(maps_as_pydicts="strict")
-        for input_row, output_row in zip(
-            [row[column_name] for row in data],
-            coerced_data,
-            strict=False,
-        ):
-            assert_input_fields_unchanged(input_row, output_row)

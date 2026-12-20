@@ -17,9 +17,7 @@ use walkdir::WalkDir;
 use crate::errors::DiscoParquetError;
 use crate::parquet::{
     constants::{DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION},
-    metadata_reader::{
-        ParquetFileInfo, ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam,
-    },
+    metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
 use crate::utils::fileutils::key_from_path;
@@ -55,20 +53,10 @@ pub enum DatasetSource {
     Remote(RemoteDatasetState),
 }
 
-/// Cached dataset metadata together with the query it answers.
-///
-/// `computed_with_max_files` is not filesystem revalidation: it records how many footers the cached
-/// value was computed from, so that a later call asking for a different sample recomputes rather
-/// than returning an answer to the wrong question.
-pub(crate) struct CachedMetadata {
-    pub(crate) metadata: Arc<ParquetMetadata>,
-    pub(crate) computed_with_max_files: Option<usize>,
-}
-
 pub struct ParquetDataset {
     pub source: DatasetSource,
     pub max_concurrent_io_ops: usize,
-    pub(crate) cached_metadata: ArcSwapOption<CachedMetadata>,
+    pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
     /// Optional sidecar metadata file/key.
     ///
     /// - Local datasets: filename (relative to the dataset directory), e.g. `"_metadata"`.
@@ -346,33 +334,23 @@ impl ParquetDataset {
 
     pub async fn gather_metadata_from_file_footers(
         &self,
-        max_files: Option<usize>,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
         match &self.source {
             DatasetSource::Local(state) => {
                 let source = state.source.clone();
                 let semaphore = Arc::new(Semaphore::new(self.max_concurrent_io_ops));
                 let all_files = self.traverse()?;
-                let files_used_for_approximation = match max_files {
-                    Some(n) => &all_files[..n.min(all_files.len())],
-                    None => all_files.as_slice(),
-                };
                 // A `JoinSet` rather than `FuturesUnordered<JoinHandle>`: dropping it on an early
                 // return aborts the outstanding fetches, whereas dropping join handles merely
                 // detaches them, leaving them to finish IO nobody is waiting for.
                 let mut tasks = JoinSet::new();
-                for file in files_used_for_approximation {
+                for file in all_files.iter() {
                     tasks.spawn(get_metadata_for_file_async(
                         file.clone(),
                         Arc::clone(&semaphore),
                     ));
                 }
-                let approx_paths: Result<HashSet<PathBuf>, _> = files_used_for_approximation
-                    .iter()
-                    .map(|p| p.strip_prefix(&source).map(ToOwned::to_owned))
-                    .collect();
-                let mut builder =
-                    ParquetMetadataBuilder::new(source.clone(), all_files.len(), approx_paths?);
+                let mut builder = ParquetMetadataBuilder::new(source.clone());
                 while let Some(result) = tasks.join_next().await {
                     match result.map_err(DiscoParquetError::from)? {
                         Ok((file_path, file_metadata)) => {
@@ -392,20 +370,8 @@ impl ParquetDataset {
                 // Go through the cache rather than calling `fetch_keys` directly: this used to
                 // re-list the entire bucket prefix on every single `get_metadata` call.
                 let all_keys = self.traverse()?;
-                let total_files = all_keys.len();
-                let keys_for_approx = match max_files {
-                    Some(n) => &all_keys[..n.min(total_files)],
-                    None => all_keys.as_slice(),
-                };
-                let approx_paths: HashSet<PathBuf> = keys_for_approx
-                    .iter()
-                    .map(|path| {
-                        let key = key_from_path(path)?;
-                        Ok(PathBuf::from(key.strip_prefix(&prefix).unwrap_or(key)))
-                    })
-                    .collect::<Result<_, DiscoParquetError>>()?;
                 let mut tasks = JoinSet::new();
-                for path in keys_for_approx {
+                for path in all_keys.iter() {
                     let store = Arc::clone(&store);
                     let key = key_from_path(path)?.to_owned();
                     let semaphore = Arc::clone(&semaphore);
@@ -417,8 +383,7 @@ impl ParquetDataset {
                 }
                 // Use the prefix as a pseudo-source path for the builder
                 let source_path = PathBuf::from(&prefix);
-                let mut builder =
-                    ParquetMetadataBuilder::new(source_path, total_files, approx_paths);
+                let mut builder = ParquetMetadataBuilder::new(source_path);
                 while let Some(result) = tasks.join_next().await {
                     match result.map_err(DiscoParquetError::from)? {
                         Ok((key, file_metadata)) => {
@@ -556,18 +521,6 @@ impl ParquetDataset {
         self.invalidate_caches();
     }
 
-    /// Record freshly computed metadata along with the `max_files` it answers.
-    pub(crate) fn store_cached_metadata(
-        &self,
-        metadata: &Arc<ParquetMetadata>,
-        max_files: Option<usize>,
-    ) {
-        self.cached_metadata.store(Some(Arc::new(CachedMetadata {
-            metadata: Arc::clone(metadata),
-            computed_with_max_files: max_files,
-        })));
-    }
-
     /// Drop both the cached file listing and the cached metadata.
     ///
     /// Takes `&self` because both caches are interior-mutable; the setters that call it need
@@ -600,19 +553,6 @@ impl ParquetDataset {
             DatasetSource::Local(s) => s.source.to_string_lossy().into_owned(),
             DatasetSource::Remote(s) => s.prefix.clone(),
         }
-    }
-
-    /// Approximate the dataset's total row count by reading at most `num_footers` file footers.
-    ///
-    /// `get_metadata` already scales `num_rows` from the sampled footers up to the full file count,
-    /// using exactly the same ratio, so this simply reports that value. Recomputing it here also
-    /// cost a second traversal for `num_files` and a full `Vec<ParquetFileInfo>` just to sum it.
-    pub fn approx_num_rows(&self, num_footers: Option<usize>) -> Result<i64, DiscoParquetError> {
-        Ok(self.get_metadata(num_footers)?.num_rows)
-    }
-
-    pub fn gather_parquet_file_info(&self) -> Result<Vec<ParquetFileInfo>, DiscoParquetError> {
-        self.row_groups_by_file(None)
     }
 
     pub fn read_row_batches(

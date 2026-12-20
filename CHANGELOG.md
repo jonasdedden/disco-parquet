@@ -34,11 +34,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   The retry only fired for object store errors, but those always arrived wrapped in a Parquet
   error, so it never fired. For the same reason, a failing remote read now raises `OSError`
   (`Object store error: ...`) instead of `ValueError` (`Parquet error: External(...)`).
-- Dataset metadata is now deterministic. `schema`, `additional_schemas`, `version`, `created_by` and
-  `column_compression` were taken from whichever file footer a concurrent read happened to finish
-  first; they now always come from the dataset's alphanumerically first file. This was user-visible
-  through `repartition_dataset(preserve_compression=True)`, which could pick a different output
-  compression on different runs for a dataset whose files differ in compression.
+- Dataset metadata is now deterministic. `schema`, `version`, `created_by` and `column_compression`
+  were taken from whichever file footer a concurrent read happened to finish first; they now always
+  come from the dataset's alphanumerically first file.
 - `ParquetDatasetWriter.close()` no longer fails when the writer received no batches and the output
   directory does not yet exist.
 - `ParquetDatasetWriter.is_closed()` returned `True` for a writer that had never been written to.
@@ -49,10 +47,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   the sidecar could remain wrongly included in or excluded from the dataset.
 - Reading a sidecar under a dataset path containing glob metacharacters either panicked (`[`
   unbalanced) or silently failed to find an existing sidecar (`[...]`, `*`).
-- `repartition_dataset(logging_frequency=0)` panicked with a division by zero; it now means
-  "disabled", the same as `None`.
-- `disco.parquet.utils.concat` raised `ZeroDivisionError` on an empty input, and its progress log
-  reported a row count one batch behind.
 - Reading a local Parquet file no longer transfers the same bytes twice. Byte ranges are served by
   positioned reads (`pread`) from a single descriptor instead of a duplicated descriptor wrapped in a
   buffer, removing the read amplification a large `file_buffer_size` used to cause: on an 80 MiB
@@ -72,9 +66,31 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Changed
 
 - **Breaking change**: `disco.parquet` is one flat namespace, like `pyarrow.parquet`, and
-  `disco.parquet.utils` is gone. `concat` is now imported from `disco.parquet` directly; the
-  `div_ceil` helper is no longer public. The API reference groups the namespace into sections
-  (reading, row selection, writing, write options, metadata, ...) instead.
+  `disco.parquet.utils` is gone, along with its `div_ceil` helper and `concat` (see below). The API
+  reference groups the namespace into sections (reading, row selection, writing, write options,
+  metadata, ...) instead.
+- **Breaking change**: the public API is trimmed to what has a counterpart in `pyarrow.parquet` or
+  arro3, so that `disco.parquet` is about reading and writing Parquet and nothing around it.
+  Removed, with what to use instead:
+  - `repartition_dataset` and `concat`: read with `ParquetDataset`/`ParquetFile` and write the
+    batches with `ParquetDatasetWriter`/`ParquetFileWriter`.
+  - `cast_array` and `cast_record_batch`: pass `schema=` to `read_row_batches`/`read_row_group`, or
+    cast with `pyarrow` (`Array.cast`, `RecordBatch.cast`).
+  - `ParquetFileInfo`, `ParquetFile.file_info` and `gather_parquet_file_info` on both readers:
+    `metadata().row_groups`, whose entries carry `file_name` and `num_rows`.
+  - `ParquetFile.head` and `ParquetFile.tail`: `RowSelection.range(0, n)` and
+    `RowSelection.range(num_rows - n, num_rows)`. To combine one with `RowSelection.intersection`,
+    which keeps whatever the longer operand selects past the end of the shorter one, spell out the
+    trailing skip as `head` did: `RowSelection.from_selectors([RowSelector.select(n),
+    RowSelector.skip(num_rows - n)])`.
+  - Dataset size estimates: `ParquetDataset.approx_num_rows`, the `max_files` parameter of
+    `ParquetDataset.metadata` (which is now always exact), and `approximated_with_num_files`,
+    `total_num_files`, `memory_size` and `additional_schemas` on `ParquetMetadata`. Use
+    `ParquetDataset.num_files` for the file count.
+  - The `ColumnPath` class: `column_compression` keys are column names, or sequences of names for
+    nested columns, as before.
+  - The `DEFAULT_*` constants. The defaults are those shown in the writers' signatures and
+    docstrings.
 - Classes report `disco.parquet` as their module, so reprs, error messages and `help()` show
   `disco.parquet.ParquetFile` rather than `builtins.ParquetFile`.
 - **Breaking change**: column statistics are removed, so that `disco.parquet` is only about reading

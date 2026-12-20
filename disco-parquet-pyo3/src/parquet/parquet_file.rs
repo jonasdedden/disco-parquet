@@ -1,5 +1,5 @@
 use crate::errors::IntoPyResult;
-use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
+use crate::parquet::metadata_reader::PyParquetMetadata;
 use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
@@ -111,23 +111,6 @@ impl PyParquetFile {
         self.0.clear_metadata_cache()
     }
 
-    /// Given a parquet file, return a list of ParquetFileInfo objects,
-    /// containing the file name and the number of row groups in that file.
-    ///
-    /// This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
-    /// `.file_info` can be more canonical to use for a single file and is returning the same data.
-    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
-        // A single file has exactly one entry. The list only exists so that the signature matches
-        // `ParquetDataset`, so it is built here at the boundary rather than in the core crate.
-        py.detach(|| Ok(vec![PyParquetFileInfo(self.0.file_info().into_py()?)]))
-    }
-
-    /// Given a parquet file, return a ParquetFileInfo object,
-    /// containing the file name and the number of row groups in that file.
-    fn file_info(&self, py: Python<'_>) -> PyResult<PyParquetFileInfo> {
-        py.detach(|| self.0.file_info().into_py().map(PyParquetFileInfo))
-    }
-
     /// Given a parquet file, return an iterator over RecordBatches.
     ///
     /// The RecordBatches don't necessarily have to be as large as row groups, but almost arbitrary
@@ -146,8 +129,7 @@ impl PyParquetFile {
     ///         the actual file's data, this will result in a SchemaCoercionError.
     ///     row_selection: An optional RowSelection to specify which rows to read. This allows
     ///         efficient skipping of rows during reading (applied before fetching column data).
-    ///         Use `ParquetFile.head([N])`, `ParquetFile.tail([N])`,
-    ///         `RowSelection.range([start], [end])`,
+    ///         Use `RowSelection.range([start], [end])`,
     ///         `RowSelection.from_indices([list of indices])` or
     ///         `RowSelection.from_selectors([list of RowSelectors])` to create selections.
     ///         Note that when applying `row_selection` together with `row_group_ids`, the
@@ -182,22 +164,6 @@ impl PyParquetFile {
                 .into_py()
                 .map(PyFileRecordBatchIterator)
         })
-    }
-
-    /// Create a RowSelection that selects the first N rows.
-    ///
-    /// Args:
-    ///     n: Number of rows to select from the beginning
-    fn head(&self, n: usize) -> PyResult<PyRowSelection> {
-        self.0.head(n).into_py().map(PyRowSelection)
-    }
-
-    /// Create a RowSelection that selects the last N rows.
-    ///
-    /// Args:
-    ///     n: Number of rows to select from the end
-    fn tail(&self, n: usize) -> PyResult<PyRowSelection> {
-        self.0.tail(n).into_py().map(PyRowSelection)
     }
 
     /// Read all rows of a single row group as a `pyarrow.Table`, like

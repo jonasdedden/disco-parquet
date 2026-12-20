@@ -18,52 +18,11 @@ from collections.abc import Sequence
 from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
 from os import PathLike
 from pathlib import Path
-from pyarrow import Array, DataType, Field, RecordBatch, Scalar, Schema, Table
+from pyarrow import RecordBatch, Schema, Table
 from typing import Any, Final, SupportsIndex, final
 from typing_extensions import disjoint_base
 
-__all__ = ["DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH", "DEFAULT_COMPRESSION", "DEFAULT_FILE_BUFFER_SIZE", "DEFAULT_NUM_ROWS_PER_FILE", "DEFAULT_NUM_ROWS_PER_ROW_GROUP", "DEFAULT_STATISTICS_TRUNCATE_LENGTH", "DEFAULT_WRITER_VERSION", "ColumnPath", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileInfo", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "WriterVersion", "cast_array", "cast_record_batch", "repartition_dataset"]
-
-DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: Final[int]
-"""
-Maximum length that column index values are truncated to by default.
-"""
-
-DEFAULT_COMPRESSION: Final[str]
-"""
-Name of the compression codec used by default.
-"""
-
-DEFAULT_FILE_BUFFER_SIZE: Final[int]
-"""
-Size in bytes of the buffer used for the structural IO of a file.
-"""
-
-DEFAULT_NUM_ROWS_PER_FILE: Final[int]
-"""
-Number of rows a single file of a dataset is targeted to hold by default.
-"""
-
-DEFAULT_NUM_ROWS_PER_ROW_GROUP: Final[int]
-"""
-Number of rows a row group is targeted to hold by default.
-"""
-
-DEFAULT_STATISTICS_TRUNCATE_LENGTH: Final[int]
-"""
-Maximum length that statistics values are truncated to by default.
-"""
-
-DEFAULT_WRITER_VERSION: Final[WriterVersion]
-"""
-Parquet format version written by default.
-"""
-
-@final
-class ColumnPath:
-    def __new__(cls, /, path: str | Sequence[str]) -> ColumnPath: ...
-    def __repr__(self, /) -> str: ...
-    def __str__(self, /) -> str: ...
+__all__ = ["Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "S3Config", "WriterVersion"]
 
 @final
 class Compression:
@@ -220,16 +179,6 @@ class ParquetDataset:
     def __new__(cls, /, source: str | PathLike[str], metadata_sidecar_file: str | bool = ..., max_concurrent_io_ops: SupportsIndex = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
-    def approx_num_rows(self, /, num_footers: SupportsIndex | None = 10) -> int:
-        """
-        Calculate approximate number of rows in the dataset by reading `num_footers` file
-        footers and extrapolating from the number of parquet files found in the filesystem.
-
-        Args:
-            num_footers: If `int`, read at most `num_footers` file footers. If `None`, it will
-                read all file footers in the dataset and the result of this will no longer be an
-                approximation.
-        """
     @property
     def exclude_files(self, /) -> list[Path] | None:
         """
@@ -271,25 +220,15 @@ class ParquetDataset:
                 gives one batch of overlap between decoding and consumption. Increase this to
                 smooth out decoding stalls at the cost of higher peak RSS.
         """
-    def gather_parquet_file_info(self, /) -> list[ParquetFileInfo]:
-        """
-        Given a dataset, return a list of ParquetFileInfo objects,
-        containing the file name and the number of row groups for each file in the dataset.
-        """
     @property
     def max_concurrent_io_ops(self, /) -> int:
         """
         How many concurrent IO operations to do at maximum.
         """
-    def metadata(self, /, max_files: SupportsIndex | None = None) -> ParquetMetadata:
+    def metadata(self, /) -> ParquetMetadata:
         """
-        Get precise or approximated metadata for the dataset.
-
-        Args:
-            max_files: Optional maximum number of file footers to use to compute the metadata. If an
-                integer is supplied, the returned metadata will contain values extrapolated from a
-                subset of the files in the dataset. In order to get a precise metadata object, omit
-                the parameter or explicitly provide `None`.
+        Metadata for the dataset: read from the sidecar file if one is configured, otherwise
+        aggregated from every file footer. Computed once and then cached.
         """
     @property
     def metadata_sidecar_file(self, /) -> str | None:
@@ -377,22 +316,25 @@ class ParquetDatasetWriter:
         writer_version: Which parquet version will be written. Currently available are V1_0
             and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
             this can have significant benefits on both compression and performance metrics.
+            Defaults to `V2_0`.
         target_rows_per_row_group: How many rows each row group ideally shall have.
+            Defaults to 5120.
         target_rows_per_file: How many rows each file ideally shall have.
+            Defaults to 1310720 (256 row groups of the default size).
         column_compression: Which compression to use for which column. Has precedence over
             `compression` if that's also used. If `None` (and `compression` is also `None`), no
             compression will be used.
         compression: Which compression to use for all columns. Can be overridden for specific
             columns with `column_compression`. If `None` (and `column_compression` is also `None`),
-            no compression will be used.
+            no compression will be used. Defaults to `SNAPPY`.
         statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
         statistics_truncate_length: Sets the max length of min/max value fields for page or row
             group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
             `PAGE`).
-            `None` means that there will be no limit.
+            `None` means that there will be no limit. Defaults to 1024.
         column_index_truncate_length: Sets the max length of min/max value fields for column index,
             if enabled (when `statistics_enabled` is set to `PAGE`).
-            `None` means that there will be no limit.
+            `None` means that there will be no limit. Defaults to 1024.
         data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
             Raise this above your largest expected value if a column holds values bigger than the
             limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
@@ -424,7 +366,7 @@ class ParquetDatasetWriter:
         file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
             here coalesces many small writes into few large ones without ever transferring a byte
             twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-            `None` will disable buffering.
+            `None` will disable buffering. Defaults to 1 MiB.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
@@ -486,11 +428,6 @@ class ParquetFile:
         """
         Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
         """
-    def file_info(self, /) -> ParquetFileInfo:
-        """
-        Given a parquet file, return a ParquetFileInfo object,
-        containing the file name and the number of row groups in that file.
-        """
     @staticmethod
     def from_s3(config: S3Config, path: str) -> ParquetFile:
         """
@@ -499,21 +436,6 @@ class ParquetFile:
         Args:
             config: An `S3Config` describing the bucket and credentials.
             path: The object key within the bucket, e.g. `"prefix/part-0.parquet"`.
-        """
-    def gather_parquet_file_info(self, /) -> list[ParquetFileInfo]:
-        """
-        Given a parquet file, return a list of ParquetFileInfo objects,
-        containing the file name and the number of row groups in that file.
-
-        This call mainly exists for providing an exact match to the API of `ParquetDataset`, but
-        `.file_info` can be more canonical to use for a single file and is returning the same data.
-        """
-    def head(self, /, n: SupportsIndex) -> RowSelection:
-        """
-        Create a RowSelection that selects the first N rows.
-
-        Args:
-            n: Number of rows to select from the beginning
         """
     def metadata(self, /) -> ParquetMetadata:
         """
@@ -557,8 +479,7 @@ class ParquetFile:
                 the actual file's data, this will result in a SchemaCoercionError.
             row_selection: An optional RowSelection to specify which rows to read. This allows
                 efficient skipping of rows during reading (applied before fetching column data).
-                Use `ParquetFile.head([N])`, `ParquetFile.tail([N])`,
-                `RowSelection.range([start], [end])`,
+                Use `RowSelection.range([start], [end])`,
                 `RowSelection.from_indices([list of indices])` or
                 `RowSelection.from_selectors([list of RowSelectors])` to create selections.
                 Note that when applying `row_selection` together with `row_group_ids`, the
@@ -597,41 +518,6 @@ class ParquetFile:
         """
         The source location of the ParquetFile.
         For local files this is the filesystem path; for remote files it is the object store key.
-        """
-    def tail(self, /, n: SupportsIndex) -> RowSelection:
-        """
-        Create a RowSelection that selects the last N rows.
-
-        Args:
-            n: Number of rows to select from the end
-        """
-
-@final
-class ParquetFileInfo:
-    """
-    A class containing information about how many row groups and how many rows per row group a
-    Parquet files contains.
-    """
-    def __eq__(self, value: object, /) -> bool: ...
-    def __hash__(self, /) -> int: ...
-    def __ne__(self, value: object, /) -> bool: ...
-    def __new__(cls, /, path: str | PathLike[str], num_row_groups: SupportsIndex, num_rows_per_row_group: SupportsGetItem[int, SupportsIndex]) -> ParquetFileInfo: ...
-    def __repr__(self, /) -> str: ...
-    def __str__(self, /) -> str: ...
-    @property
-    def num_row_groups(self, /) -> int:
-        """
-        How many row groups the Parquet file has.
-        """
-    @property
-    def num_rows_per_row_group(self, /) -> list[int]:
-        """
-        Ordered vector of `num_rows` for each row group of the Parquet file.
-        """
-    @property
-    def path(self, /) -> Path:
-        """
-        The `Path` of the Parquet file.
         """
 
 @final
@@ -678,20 +564,23 @@ class ParquetFileWriter:
         writer_version: Which parquet version will be written. Currently available are V1_0
             and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
             this can have significant benefits on both compression and performance metrics.
+            Defaults to `V2_0`.
         target_rows_per_row_group: How many rows each row group ideally shall have.
+            Defaults to 5120.
         column_compression: Which compression to use for which column. Has precedence over
             `compression` if that's also used. If `None` (and `compression` is also `None`), no
             compression will be used.
         compression: Which compression to use for all columns. Can be overridden for specific
             columns with `column_compression`. If `None`, no compression will be used.
+            Defaults to `SNAPPY`.
         statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
         statistics_truncate_length: Sets the max length of min/max value fields for page or row
             group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
             `PAGE`).
-            `None` means that there will be no limit.
+            `None` means that there will be no limit. Defaults to 1024.
         column_index_truncate_length: Sets the max length of min/max value fields for column index,
             if enabled (when `statistics_enabled` is set to `PAGE`).
-            `None` means that there will be no limit.
+            `None` means that there will be no limit. Defaults to 1024.
         data_page_size_limit: Size at which a data page is flushed, defaulting to arrow-rs's 1 MiB.
             Raise this above your largest expected value if a column holds values bigger than the
             limit: each such value then occupies its own page, which stops `DELTA_BYTE_ARRAY` from
@@ -711,6 +600,7 @@ class ParquetFileWriter:
             twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
             `None` will disable buffering. If `file` is a Python file descriptor, buffering is
             skipped because it's assumed the underlying Python object already uses buffering.
+            Defaults to 1 MiB.
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
@@ -745,19 +635,6 @@ class ParquetMetadata:
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
-    def additional_schemas(self, /) -> list[Schema]:
-        """
-        Additional schemas in dataset, if any exist which are not exactly equivalent
-        to the primary schema stored in `schema`. This field is only relevant for datasets.
-        """
-    @property
-    def approximated_with_num_files(self, /) -> int:
-        """
-        How many files were used to approximate the values `num_rows`, `num_row_groups`, and
-        `memory_size`. If the value for `approximated_with_num_files` is equal to the value for
-        `total_num_files`, the metadata can be considered precise.
-        """
-    @property
     def column_compression(self, /) -> dict[str, str] | None:
         """
         Details about which column used which compression.
@@ -768,23 +645,14 @@ class ParquetMetadata:
         Information about the library which wrote the parquet file or dataset.
         """
     @property
-    def memory_size(self, /) -> int:
-        """
-        Estimate of the bytes allocated to store the file or dataset metadata.
-        """
-    @property
     def num_row_groups(self, /) -> int:
         """
-        Number of rows groups in the file (if computed for a file) or dataset. If
-        dataset, the value may be approximated. Check whether `approximated_with_num_files`
-        is equal to `total_num_files` to determine if it is precise or not.
+        Number of row groups in the file or dataset.
         """
     @property
     def num_rows(self, /) -> int:
         """
-        Number of rows in the file (if computed for a file) or dataset. If dataset, the value may be
-        approximated. Check whether `approximated_with_num_files` is equal to `total_num_files` to
-        determine if it is precise or not.
+        Number of rows in the file or dataset.
         """
     @property
     def row_groups(self, /) -> list[RowGroupMetadata]:
@@ -795,12 +663,6 @@ class ParquetMetadata:
     def schema(self, /) -> Schema:
         """
         Schema for the file or dataset.
-        """
-    @property
-    def total_num_files(self, /) -> int:
-        """
-        Exact value for how many files are in the dataset. If metadata is only computed for a single
-        file, the value will be 1.
         """
     @property
     def version(self, /) -> int:
@@ -1044,86 +906,3 @@ class WriterVersion:
     def __repr__(self, /) -> str: ...
     @staticmethod
     def default() -> WriterVersion: ...
-
-def cast_array(array: Array[Scalar[DataType]] | ArrowArrayExportable, field: Field | ArrowSchemaExportable) -> Array[Scalar[DataType]]:
-    """
-    Cast a single Array to conform to the given target field.
-
-    This requires the data in the Array to contain only data which can be upcast to the target
-    field. Structs and list or map types will also recursively be coerced.
-
-    This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
-    """
-
-def cast_record_batch(record_batch: RecordBatch | ArrowArrayExportable, schema: Schema | ArrowSchemaExportable) -> RecordBatch:
-    """
-    Cast a single RecordBatch to conform to the given target schema.
-
-    This requires the data in the RecordBatch to contain only columns which exist as, or can be
-    upcast to, columns in the target schema. Structs and list or map types will also recursively be
-    coerced.
-
-    This function should support a bit more casts than `pyarrow.RecordBatch.cast`.
-    """
-
-def repartition_dataset(dataset: ParquetDataset, output_dir: str | PathLike[str], *, target_rows_per_row_group: SupportsIndex, target_rows_per_file: SupportsIndex, writer_version: WriterVersion = ..., preserve_compression: bool = True, column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = None, statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., coerce_types: bool | None = None, schema: Schema | ArrowSchemaExportable | None = None, batch_size: SupportsIndex | None = None, logging_frequency: SupportsIndex | None = 10) -> None:
-    """
-    Repartition a given `ParquetDataset` into a new `output_dir`.
-
-    This will try to ensure that every row group has `target_rows_per_row_group` rows and that every
-    file has `target_rows_per_file` rows. Note that the last row group of each file can have less
-    than expected rows if `target_rows_per_row_group` does not divide nicely into
-    `target_rows_per_file`. Also, depending on the total size of the dataset, the last file in the
-    output dataset can have less than expected rows if the total number of input rows does not
-    divide nicely into `target_rows_per_file`.
-
-    This function will traverse the input dataset first to find out how many rows it has. Given this
-    information and `target_rows_per_file`, it will infer the expected number of part files in the
-    output dataset to determine how their filenames shall be formatted.
-
-    Example: A 10_000 row input dataset repartitioned with `target_rows_per_file` == 1_000 will lead
-    to 10 output files, named `part-01-of-10.parquet`, `part-02-of-10.parquet`, ...,
-    `part-10-of-10.parquet`.
-
-    Args:
-        dataset: A `ParquetDataset` object referring to the input dataset which shall be
-            repartitioned
-        output_dir: A `Path` pointing to where this function shall write the repartitioned dataset
-            output to
-        target_rows_per_row_group: How many rows each row group ideally shall have.
-        target_rows_per_file: How many rows each file ideally shall have.
-        preserve_compression: Whether to use the same compression on the output dataset as the input
-            dataset uses, on a column-by-column level (infers the used compression from the first
-            row group of the input dataset). Can't be `True` at the same time as `column_compression`
-            or `compression` is explicitly set.
-        column_compression: Which compression to use for which column. Has precedence over
-            `compression` if that's also used. If `None` and `preserve_compression` == `False` (and
-            `compression` is also `None`), no compression will be used.
-        compression: Which compression to use for all columns. Can be overridden for specific
-            columns with `column_compression`. If `None` and `preserve_compression` == `False` (and
-            `column_compression` is also `None`), no compression will be used.
-        statistics_enabled: Sets default statistics level for all columns (defaults to `PAGE`).
-        statistics_truncate_length: Sets the max length of min/max value fields for page or row
-            group level statistics, if enabled (when `statistics_enabled` is set to `CHUNK` or
-            `PAGE`).
-            `None` means that there will be no limit.
-        column_index_truncate_length: Sets the max length of min/max value fields for column index,
-            if enabled (when `statistics_enabled` is set to `PAGE`).
-            `None` means that there will be no limit.
-        coerce_types: Should the writer coerce types to parquet native types.
-            - Leaving this option the default `false` will ensure the exact same data
-              written to parquet using this library will be read.
-            - Setting this option to `true` will result in parquet files that can be
-              read by more readers, but potentially lose information in the process, for example by
-              renaming the internal field names of `List` and `Map` types if necessary to match what
-              is required by the newest Parquet specification.
-        schema: Optional schema to use for target dataset. Data types should be compatible with
-            source data. Missing columns from source data will be injected as nulls, assuming
-            column type is nullable.
-        batch_size: Optional integer describing with which batch size data shall be read from the
-            input dataset. If not set, it will be set on the same value as `target_rows_per_file`
-        logging_frequency: How often the status of the repartitioning shall be logged. The default
-            is 10, which will mean that on every 10th record batch written, a status message will be
-            logged. Setting this to `None` will disable logging *during* repartitioning, although a
-            status message on start and end of the repartitioning will be logged regardless.
-    """

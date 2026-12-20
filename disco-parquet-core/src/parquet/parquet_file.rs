@@ -1,18 +1,13 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
-use crate::parquet::{
-    metadata_reader::ParquetFileInfo,
-    record_data_reader::{FileRecordBatchIterator, ReadOptions},
-};
+use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::RemoteFile;
 use crate::utils::metadata::get_metadata_for_path_async;
 use crate::utils::runtime::block_on;
 use arrow::array::RecordBatch;
 use fs_err;
 use object_store::ObjectStore;
-use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, RowSelection, RowSelector,
-};
+use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -112,40 +107,6 @@ impl ParquetFile {
 
     pub fn clear_metadata_cache(&mut self) {
         self.cached_metadata = None;
-    }
-
-    pub fn head(&self, n: usize) -> Result<RowSelection, DiscoParquetError> {
-        let total_rows = self.num_rows_as_usize()?;
-        if n >= total_rows {
-            Ok(vec![RowSelector::select(total_rows)].into())
-        } else {
-            Ok(vec![RowSelector::select(n), RowSelector::skip(total_rows - n)].into())
-        }
-    }
-
-    /// The file's row count as a `usize`, for the row-selection API.
-    ///
-    /// Parquet stores row counts as `i64`; a negative one means the footer is corrupt.
-    fn num_rows_as_usize(&self) -> Result<usize, DiscoParquetError> {
-        let num_rows = self.metadata()?.num_rows;
-        usize::try_from(num_rows).map_err(|_| {
-            DiscoParquetError::InvalidMetadata(format!(
-                "File reports an invalid row count of {num_rows}"
-            ))
-        })
-    }
-
-    pub fn tail(&self, n: usize) -> Result<RowSelection, DiscoParquetError> {
-        let total_rows = self.num_rows_as_usize()?;
-        if n >= total_rows {
-            Ok(vec![RowSelector::select(total_rows)].into())
-        } else {
-            Ok(vec![RowSelector::skip(total_rows - n), RowSelector::select(n)].into())
-        }
-    }
-
-    pub fn file_info(&self) -> Result<ParquetFileInfo, DiscoParquetError> {
-        self.row_group_info()
     }
 
     pub fn iter_row_batches(

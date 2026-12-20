@@ -7,7 +7,7 @@ use pyo3::{PyResult, Python, pyclass, pymethods};
 use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
-use crate::parquet::metadata_reader::{PyParquetFileInfo, PyParquetMetadata};
+use crate::parquet::metadata_reader::PyParquetMetadata;
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
@@ -228,46 +228,10 @@ impl PyParquetDataset {
         })
     }
 
-    /// Given a dataset, return a list of ParquetFileInfo objects,
-    /// containing the file name and the number of row groups for each file in the dataset.
-    fn gather_parquet_file_info(&self, py: Python<'_>) -> PyResult<Vec<PyParquetFileInfo>> {
-        py.detach(|| {
-            Ok(self
-                .0
-                .gather_parquet_file_info()
-                .into_py()?
-                .into_iter()
-                .map(PyParquetFileInfo)
-                .collect())
-        })
-    }
-
-    /// Calculate approximate number of rows in the dataset by reading `num_footers` file
-    /// footers and extrapolating from the number of parquet files found in the filesystem.
-    ///
-    /// Args:
-    ///     num_footers: If `int`, read at most `num_footers` file footers. If `None`, it will
-    ///         read all file footers in the dataset and the result of this will no longer be an
-    ///         approximation.
-    #[pyo3(signature = (num_footers=10))]
-    pub fn approx_num_rows(&self, py: Python<'_>, num_footers: Option<usize>) -> PyResult<i64> {
-        py.detach(|| self.0.approx_num_rows(num_footers).into_py())
-    }
-
-    /// Get precise or approximated metadata for the dataset.
-    ///
-    /// Args:
-    ///     max_files: Optional maximum number of file footers to use to compute the metadata. If an
-    ///         integer is supplied, the returned metadata will contain values extrapolated from a
-    ///         subset of the files in the dataset. In order to get a precise metadata object, omit
-    ///         the parameter or explicitly provide `None`.
-    #[pyo3(signature = (max_files=None))]
-    pub fn metadata(
-        &self,
-        py: Python<'_>,
-        max_files: Option<usize>,
-    ) -> PyResult<PyParquetMetadata> {
-        py.detach(|| Ok(PyParquetMetadata(self.0.get_metadata(max_files).into_py()?)))
+    /// Metadata for the dataset: read from the sidecar file if one is configured, otherwise
+    /// aggregated from every file footer. Computed once and then cached.
+    pub fn metadata(&self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
+        py.detach(|| Ok(PyParquetMetadata(self.0.get_metadata().into_py()?)))
     }
 
     /// Determine how many files the dataset consists of. Its underlying implementation is cached.

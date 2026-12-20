@@ -39,17 +39,6 @@ use std::str::FromStr;
 #[pyo3(name = "Compression")]
 pub struct PyCompression(pub Compression);
 
-/// Python-visible name of `DEFAULT_COMPRESSION`.
-///
-/// Spelled out as a `const` because `Compression::to_string()` is not a `const fn`, and a
-/// `#[pymodule_export] const` is the only way to get a module attribute into the generated type
-/// stubs.
-///
-/// Drift from [`DEFAULT_COMPRESSION`](disco_parquet_core::parquet::constants::DEFAULT_COMPRESSION)
-/// is caught by `tests/test_utils.py::test_concat`, which asserts that the codec recorded in a
-/// file written with the default settings is the one this name resolves to.
-pub const DEFAULT_COMPRESSION_NAME: &str = "SNAPPY";
-
 // LZ4 is deprecated in the parquet standard in favour of LZ4_RAW.
 // To make this clearer, the Python interface exposes "lz4" under the name "lz4_raw" and "lz4_raw"
 // under the name "lz4". This is consistent with the PyArrow interface for compression, which even
@@ -221,8 +210,8 @@ impl TryFrom<&str> for PyCompression {
     }
 }
 
-#[pyclass(module = "disco.parquet")]
-#[pyo3(name = "ColumnPath")]
+/// A `column_compression` key: a column name, or the path to a nested column as a sequence of
+/// names. Only ever extracted from Python, never handed back to it, so it is not a Python class.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct PyColumnPath(pub ColumnPath);
 
@@ -248,31 +237,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyColumnPath {
                 "Expected string or list of string input for column path.",
             ))
         }
-    }
-}
-
-#[pymethods]
-impl PyColumnPath {
-    // Taking `Self` rather than `&Bound<PyAny>` so the constructor picks up the `INPUT_TYPE`
-    // declared on the `FromPyObject` impl above; a `&Bound<PyAny>` argument is `Any` in the stubs.
-    #[new]
-    fn try_new(path: Self) -> Self {
-        path
-    }
-
-    pub fn __str__(&self) -> String {
-        self.0.string()
-    }
-
-    fn __repr__(&self) -> String {
-        let path_str = self
-            .0
-            .parts()
-            .iter()
-            .map(|part| format!("'{part}'"))
-            .collect::<Vec<String>>()
-            .join(",");
-        format!("ColumnPath([{path_str}])")
     }
 }
 
@@ -326,21 +290,6 @@ impl PyWriterVersion {
     #[staticmethod]
     fn default() -> Self {
         DEFAULT_WRITER_VERSION.into()
-    }
-}
-
-impl PyWriterVersion {
-    /// `const` equivalent of `Self::from(DEFAULT_WRITER_VERSION)`.
-    ///
-    /// `From` cannot be `const`, and the module-level `DEFAULT_WRITER_VERSION` has to be a
-    /// `#[pymodule_export] const` for PyO3's introspection to describe it in the generated type
-    /// stubs. Going through here rather than naming a variant directly keeps the exported value
-    /// tied to the core constant.
-    pub const fn from_core_default() -> Self {
-        match DEFAULT_WRITER_VERSION {
-            WriterVersion::PARQUET_1_0 => Self::V1_0,
-            WriterVersion::PARQUET_2_0 => Self::V2_0,
-        }
     }
 }
 

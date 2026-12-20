@@ -4,7 +4,5 @@ pub mod parquet_file;
 pub mod parquet_writer;
 pub mod read_options;
 pub mod record_data_reader;
-pub mod repartition;
 pub mod row_selection;
-pub mod schemas;
 pub mod write_options;

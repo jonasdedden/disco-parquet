@@ -10,7 +10,6 @@ import pytest
 
 from disco.parquet import (
     ParquetFile,
-    ParquetFileInfo,
     ParquetFileWriter,
     ParquetMetadata,
     RowGroupMetadata,
@@ -24,7 +23,7 @@ from tests.conftest import (
     S3DatasetFixture,
     s3_config,
 )
-from tests.testutils import IOEvent, requires_strace, trace_io_syscalls
+from tests.testutils import IOEvent, requires_strace, row_group_sizes, trace_io_syscalls
 
 
 def test_init_with_invalid_path_raises() -> None:
@@ -142,14 +141,13 @@ def test_read_row_group(parquet_data_request: ParquetDataRequest) -> None:
     ],
     indirect=["parquet_data_request"],
 )
-def test_gather_parquet_file_info(parquet_data_request: ParquetDataRequest) -> None:
+def test_row_groups(parquet_data_request: ParquetDataRequest) -> None:
     path, data, params = parquet_data_request
-    parquet_file_info = list(ParquetFile(source=path).gather_parquet_file_info())
+    metadata = ParquetFile(source=path).metadata()
 
     num_max_size_rowgroups, remainder_rowgroup_size = divmod(params.num_rows, params.num_rows_per_row_group)
-    assert 1 == len(parquet_file_info)
-    assert num_max_size_rowgroups + bool(remainder_rowgroup_size) == parquet_file_info[0].num_row_groups
-    assert path == parquet_file_info[0].path
+    assert num_max_size_rowgroups + bool(remainder_rowgroup_size) == metadata.num_row_groups
+    assert [row_group.num_rows for row_group in metadata.row_groups] == row_group_sizes(path)
 
 
 @pytest.mark.parametrize(
@@ -220,8 +218,6 @@ def test_metadata(parquet_data_request: ParquetDataRequest) -> None:
         assert compression == pyarrow_to_rust_compression.get(
             params.columns[col_path].compression, params.columns[col_path].compression.lower()
         )
-    assert metadata.approximated_with_num_files == 1
-    assert metadata.total_num_files == 1
 
 
 @pytest.mark.parametrize(
@@ -248,7 +244,7 @@ def test_read_single_column(parquet_data_request: ParquetDataRequest) -> None:
         assert list(row_batches) == [{column_name: datapoint[column_name]} for datapoint in data]
 
 
-def test_empty_file_info(tmp_path: Path) -> None:
+def test_empty_file_metadata(tmp_path: Path) -> None:
     path = tmp_path / "test.parquet"
     schema = pyarrow.schema([])
 
@@ -256,9 +252,10 @@ def test_empty_file_info(tmp_path: Path) -> None:
         pass
 
     parquet_file = ParquetFile(source=path)
-    assert parquet_file.gather_parquet_file_info()[0] == ParquetFileInfo(
-        path=path, num_row_groups=0, num_rows_per_row_group=[]
-    )
+    metadata = parquet_file.metadata()
+    assert metadata.num_rows == 0
+    assert metadata.num_row_groups == 0
+    assert metadata.row_groups == []
 
 
 def consume(reader: Iterable[pyarrow.RecordBatch]) -> list[int]:
@@ -294,11 +291,15 @@ def test_row_selector(parquet_data_request: ParquetDataRequest) -> None:
             )
         )
     ) == list(range(5)) + list(range(15, 20))
-    assert consume(file.read_row_batches(row_selection=file.head(5))) == list(range(5))
-    assert consume(file.read_row_batches(row_selection=file.tail(5))) == list(range(95, 100))
-    assert consume(file.read_row_batches(row_selection=RowSelection.union(file.head(5), file.tail(5)))) == list(
-        range(5)
-    ) + list(range(95, 100))
+    assert consume(file.read_row_batches(row_selection=RowSelection.range(0, 5))) == list(range(5))
+    assert consume(file.read_row_batches(row_selection=RowSelection.range(num_rows - 5, num_rows))) == list(
+        range(95, 100)
+    )
+    assert consume(
+        file.read_row_batches(
+            row_selection=RowSelection.union(RowSelection.range(0, 5), RowSelection.range(num_rows - 5, num_rows))
+        )
+    ) == list(range(5)) + list(range(95, 100))
     assert consume(file.read_row_batches(row_selection=RowSelection.range(0, 10))) == list(range(0, 10))
     assert consume(file.read_row_batches(row_selection=RowSelection.range(0, 10, 3))) == list(range(0, 10, 3))
     assert consume(file.read_row_batches(row_selection=RowSelection.range(40, 60))) == list(range(40, 60))
@@ -307,7 +308,9 @@ def test_row_selector(parquet_data_request: ParquetDataRequest) -> None:
     ) == list(range(0, 30)) + list(range(40, 60))
     assert consume(file.read_row_batches(row_selection=RowSelection.from_indices([1, 4, 59, 98]))) == [1, 4, 59, 98]
     assert consume(
-        file.read_row_batches(row_selection=RowSelection.union(file.head(2), RowSelection.from_indices([78, 80])))
+        file.read_row_batches(
+            row_selection=RowSelection.union(RowSelection.range(0, 2), RowSelection.from_indices([78, 80]))
+        )
     ) == [0, 1, 78, 80]
     assert consume(
         file.read_row_batches(
@@ -316,8 +319,10 @@ def test_row_selector(parquet_data_request: ParquetDataRequest) -> None:
                 # ---10---20---30---40xxx50xxx60xxx70xxx80xxx90xxx100
                 # =>
                 # ---10---20---30---40xxx50xxx60---70---80---90---100
-                file.head(60),
-                file.tail(60),
+                # Both span the whole file: `intersection` keeps whatever the longer operand selects
+                # past the end of the shorter one, so `RowSelection.range(0, 60)` would not do here.
+                RowSelection.from_selectors([RowSelector.select(60), RowSelector.skip(num_rows - 60)]),
+                RowSelection.from_selectors([RowSelector.skip(num_rows - 60), RowSelector.select(60)]),
             )
         )
     ) == list(range(40, 60))
@@ -521,15 +526,14 @@ def test_parquet_file_from_s3_read_row_group(
     assert table.to_pylist() == expected_data
 
 
-def test_parquet_file_from_s3_gather_file_info(
+def test_parquet_file_from_s3_row_groups(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
     pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
-    infos = pf.gather_parquet_file_info()
-    assert len(infos) == 1
-    assert infos[0].num_row_groups == 1
-    assert infos[0].num_rows_per_row_group == [len(expected_data)]
+    metadata = pf.metadata()
+    assert metadata.num_row_groups == 1
+    assert [row_group.num_rows for row_group in metadata.row_groups] == [len(expected_data)]
 
 
 @requires_strace

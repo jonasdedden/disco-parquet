@@ -628,7 +628,6 @@ dependencies = [
  "arrow",
  "disco-parquet-core",
  "either",
- "fs-err",
  "log",
  "object_store",
  "parquet",
