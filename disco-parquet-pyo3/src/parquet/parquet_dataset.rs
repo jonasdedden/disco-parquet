@@ -204,7 +204,7 @@ impl PyParquetDataset {
             self.0
                 .read_row_batches(options)
                 .into_py()
-                .map(PyDatasetRecordBatchIterator)
+                .map(PyDatasetRecordBatchIterator::new)
         })
     }
 
