@@ -634,7 +634,7 @@ dependencies = [
  "object_store",
  "parquet",
  "pyo3",
- "pyo3-file",
+ "pyo3-io",
  "pyo3-log",
 ]
 
@@ -1625,12 +1625,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "pyo3-file"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d309eda2fb4cc230bfc2819b00bf85cd5977ca16280ec6684d3b1ea0ba9f5a"
+name = "pyo3-io"
+version = "0.1.0"
+source = "git+https://github.com/jonasdedden/pyo3-io?rev=c1978ab310fceb02c7a65f2c834a08475ff6ed7d#c1978ab310fceb02c7a65f2c834a08475ff6ed7d"
 dependencies = [
+ "libc",
  "pyo3",
+ "thiserror",
 ]
 
 [[package]]

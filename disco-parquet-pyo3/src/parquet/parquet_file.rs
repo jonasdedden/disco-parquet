@@ -20,9 +20,9 @@ use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyStringMethods
 use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
-use pyo3_file::PyFileLikeObject;
+use pyo3_io::{BoundPyBinaryReadSeek, PyBinaryRead, PyBinaryReadSeek};
 use std::collections::HashMap;
-use std::io::{self, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -64,33 +64,35 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
             return Ok(Self::Reader(data.into(), "<bytes>"));
         }
         if obj.hasattr(intern!(py, "read"))? {
-            let text_io = py
-                .import(intern!(py, "io"))?
-                .getattr(intern!(py, "TextIOBase"))?;
-            if obj.is_instance(&text_io)? {
-                return Err(binary_mode_error());
-            }
-            if let Some(file) = PyFileLikeReadAt::try_new(obj)? {
-                return Ok(Self::Reader(SharedReadAt::new(file), "<file-like>"));
-            }
-            // A stream without random access (a pipe, a socket, a decompressing reader): Parquet
-            // is read from the end first, so the only way is to read all of it, from wherever
-            // the stream is.
-            let content = obj.call_method0(intern!(py, "read"))?;
-            let data = buffer_to_bytes(content.as_borrowed()).map_err(|_| binary_mode_error())?;
-            return Ok(Self::Reader(data.into(), "<file-like>"));
+            return match PyBinaryReadSeek::py_new(obj.to_owned()) {
+                Ok(file) => Ok(Self::Reader(
+                    SharedReadAt::new(PyFileLikeReadAt::new(py, file)?),
+                    "<file-like>",
+                )),
+                // A stream without random access (a pipe, a socket, a decompressing reader):
+                // Parquet is read from the end first, so the only way is to read all of it, from
+                // wherever the stream is. Bound to this thread, which holds the GIL anyway, the
+                // whole read runs without attaching to Python per chunk.
+                Err(
+                    pyo3_io::Error::RefusesCapability {
+                        query: "seekable", ..
+                    }
+                    | pyo3_io::Error::MissingMethod { method: "seek", .. },
+                ) => {
+                    let mut data = Vec::new();
+                    PyBinaryRead::py_new(obj.to_owned())?
+                        .into_bound(py)
+                        .read_to_end(&mut data)?;
+                    Ok(Self::Reader(Bytes::from(data).into(), "<file-like>"))
+                }
+                Err(err) => Err(err.into()),
+            };
         }
         Err(PyTypeError::new_err(format!(
             "Expected a path, a bytes-like object or a binary file-like object, got {}",
             obj.get_type().name()?
         )))
     }
-}
-
-fn binary_mode_error() -> PyErr {
-    PyTypeError::new_err(
-        "The file-like object's `read()` must return bytes: open it in binary mode",
-    )
 }
 
 /// The contents of any object supporting the buffer protocol. `bytes` are immutable, so they are
@@ -108,40 +110,40 @@ fn buffer_to_bytes(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Bytes> {
 /// A seekable binary Python file-like object, read on demand at whatever offset the Parquet
 /// reader asks for, as `pyarrow` reads one.
 ///
-/// Reads come from threads that run without the GIL, so each one attaches to Python for its
-/// `seek()` and `read()`. The pair runs under a lock, as the object has only the one position.
-/// Waiting for that lock detaches from Python again: a file's `read()` may let other threads run
-/// in the middle, and one of them waiting for the lock while attached would deadlock with it.
+/// Reads come from threads that run without the GIL, so each one attaches to Python once, then
+/// seeks and reads on the bound object until it has every byte it asked for: a raw stream's short
+/// reads cost no further attaching. The seek and the reads run under a lock, as the object has
+/// only the one position. Waiting for that lock detaches from Python again: a file's `read()` may
+/// let other threads run in the middle, and one of them waiting for the lock while attached would
+/// deadlock with it.
 struct PyFileLikeReadAt {
-    file: Mutex<PyFileLikeObject>,
+    file: Mutex<PyBinaryReadSeek>,
     size: u64,
 }
 
 impl PyFileLikeReadAt {
-    /// `None` if `obj` cannot seek, so it cannot be read at an offset.
-    fn try_new(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Self>> {
-        let py = obj.py();
-        let seekable = match obj.getattr(intern!(py, "seekable")) {
-            Ok(seekable) => seekable.call0()?.is_truthy()?,
-            Err(_) => obj.hasattr(intern!(py, "seek"))?,
-        };
-        if !seekable {
-            return Ok(None);
-        }
-        let file = PyFileLikeObject::py_new(obj.to_owned())?;
-        // Neither `read()` returning `str` nor `seek()` failing on use should only surface
-        // halfway through reading the file.
-        if !obj
-            .call_method1(intern!(py, "read"), (0,))?
-            .is_instance_of::<PyBytes>()
-        {
-            return Err(binary_mode_error());
-        }
-        let size = file.py_seek(py, SeekFrom::End(0))?;
-        Ok(Some(Self {
+    fn new(py: Python<'_>, file: PyBinaryReadSeek) -> PyResult<Self> {
+        let size = file.bind(py).seek(SeekFrom::End(0))?;
+        Ok(Self {
             file: Mutex::new(file),
             size,
-        }))
+        })
+    }
+
+    /// Runs `read` on the file, positioned at `offset`, with Python attached and the lock held.
+    fn read_from<T>(
+        &self,
+        offset: u64,
+        read: impl FnOnce(&mut BoundPyBinaryReadSeek<'_>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        Python::attach(|py| {
+            let file = self.file.lock_py_attached(py).map_err(|_| {
+                io::Error::other("a previous read of the file-like object panicked")
+            })?;
+            let mut file = file.bind(py);
+            file.seek(SeekFrom::Start(offset))?;
+            read(&mut file)
+        })
     }
 }
 
@@ -151,13 +153,20 @@ impl ReadAt for PyFileLikeReadAt {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        Python::attach(|py| {
-            let file = self.file.lock_py_attached(py).map_err(|_| {
-                io::Error::other("a previous read of the file-like object panicked")
+        self.read_from(offset, |file| file.read(buf))
+    }
+
+    fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
+        let mut data = vec![0; length];
+        self.read_from(offset, |file| file.read_exact(&mut data))
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::UnexpectedEof => io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!("expected {length} bytes at offset {offset}, the file ended before"),
+                ),
+                _ => err,
             })?;
-            file.py_seek(py, SeekFrom::Start(offset))?;
-            file.py_read(py, buf)
-        })
+        Ok(data.into())
     }
 }
 
@@ -191,7 +200,8 @@ impl ReadAt for PyFileLikeReadAt {
 ///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
 ///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
 ///         used, and its position is moved by every read. A file-like object that cannot seek
-///         is read completely, here, from its start.
+///         is read completely, here, from its start. A text-mode stream or one that cannot be
+///         read raises `TypeError`, a closed file `ValueError`.
 ///     storage_options: Options for the object store of a URL `source`, passed to
 ///         `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
 ///         "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,

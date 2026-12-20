@@ -41,6 +41,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
+  `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
+  anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,
+  failing part-way through. Python file-like objects are now handled by
+  [`pyo3-io`](https://github.com/jonasdedden/pyo3-io) instead of `pyo3-file`, which also gives
+  `ParquetFile` the same up-front checks (a write-only file raises `TypeError`).
+- Reading a Parquet file from a Python file-like object makes far fewer calls into Python. Page
+  headers were decoded through an unbuffered reader, one `seek()` and `read(1)` per byte, and every
+  short read took a separate trip into Python: a 15 MiB file took 1573 `read()` calls, now 102. Each
+  read now attaches to Python once and completes there, and a non-seekable stream is read whole
+  under a single attach. For a file-like object with 100 µs of latency per call, as a
+  network-backed one has, reading that file drops from 261 ms to 22 ms.
 - Reading a remote file's footer is retried on transient object store failures, as intended.
   The retry only fired for object store errors, but those always arrived wrapped in a Parquet
   error, so it never fired. For the same reason, a failing remote read now raises `OSError`
