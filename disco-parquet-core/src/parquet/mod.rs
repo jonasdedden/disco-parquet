@@ -10,3 +10,4 @@ pub mod push_reader;
 pub mod record_data_reader;
 pub mod row_selection;
 pub mod schemas;
+pub mod table_reader;
