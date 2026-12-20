@@ -7,6 +7,7 @@ implementing the Arrow PyCapsule interface (see `disco.parquet.protocols`).
 """
 
 from ._lib import (
+    ColumnChunkMetadata,
     Compression,
     DatasetRecordBatchIterator,
     EnabledStatistics,
@@ -21,6 +22,7 @@ from ._lib import (
     RowSelection,
     RowSelectionPolicy,
     RowSelector,
+    Statistics,
     WriterVersion,
 )
 from ._types import ParquetCompression
@@ -46,6 +48,8 @@ __all__ = [
     "WriterVersion",
     "ParquetMetadata",
     "RowGroupMetadata",
+    "ColumnChunkMetadata",
+    "Statistics",
     "ArrowArrayExportable",
     "ArrowSchemaExportable",
     "ArrowStreamExportable",

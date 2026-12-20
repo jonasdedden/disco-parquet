@@ -1,3 +1,4 @@
+pub mod column_statistics;
 pub mod constants;
 pub mod metadata_reader;
 pub mod metadata_sidecar;

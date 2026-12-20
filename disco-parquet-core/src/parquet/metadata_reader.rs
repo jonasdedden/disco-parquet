@@ -95,6 +95,11 @@ pub struct RowGroupMetadata {
     pub total_byte_size: i64,
     pub file_offset: Option<i64>,
     pub ordinal: Option<i32>,
+    /// The row group's footer entry, with one [`ColumnChunkMetaData`] per leaf column. Shared, so
+    /// that cloning this struct (as every Python accessor does) never copies per-chunk data.
+    ///
+    /// [`ColumnChunkMetaData`]: parquet::file::metadata::ColumnChunkMetaData
+    pub row_group: Arc<UpstreamRowGroupMetaData>,
 }
 
 #[derive(Default)]
@@ -223,6 +228,7 @@ impl ParquetMetadataBuilder {
                     total_byte_size: rg.total_byte_size(),
                     file_offset: rg.file_offset(),
                     ordinal: rg.ordinal(),
+                    row_group: Arc::new(rg.clone()),
                 })
             })
             .collect::<Result<_, DiscoParquetError>>()?;
