@@ -62,6 +62,11 @@ def versitygw(access_key: str, secret_key: str) -> Iterator[str]:
                 f"ROOT_ACCESS_KEY={access_key}",
                 "-e",
                 f"ROOT_SECRET_KEY={secret_key}",
+                # Off by default: every response would close its connection, so that every request
+                # paid for a new one, two round trips through the latency proxy instead of one.
+                # S3 itself keeps connections alive.
+                "-e",
+                "VGW_KEEP_ALIVE=true",
                 "--tmpfs",
                 "/data:size=16g",
                 VERSITYGW_IMAGE,
