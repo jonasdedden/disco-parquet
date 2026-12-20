@@ -21,7 +21,7 @@ log = { workspace = true }
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 # Typed Python file objects: rejects text streams and closed or incapable files up front, and
 # can be bound to an attached thread so that a whole read runs under one GIL acquisition.
-pyo3-io = { git = "https://github.com/jonasdedden/pyo3-io", rev = "c1978ab310fceb02c7a65f2c834a08475ff6ed7d" }
+pyo3-io = { git = "https://github.com/jonasdedden/pyo3-io", rev = "e33b0d263af194b5179dec352213f55a8a583970" }
 pyo3-log = "0.13.5"
 fs-err = { workspace = true }
 
