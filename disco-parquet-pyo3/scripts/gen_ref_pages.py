@@ -31,7 +31,7 @@ SECTIONS: dict[str, list[str]] = {
     "Row selection": ["RowSelection", "RowSelector", "RowSelectionPolicy", "PageIndexPolicy"],
     "Writing": ["ParquetFileWriter", "ParquetDatasetWriter"],
     "Write options": ["Compression", "ParquetCompression", "EnabledStatistics", "WriterVersion"],
-    "Metadata": ["ParquetMetadata", "RowGroupMetadata"],
+    "Metadata": ["ParquetMetadata", "RowGroupMetadata", "ColumnChunkMetadata", "Statistics"],
     "Arrow PyCapsule protocols": ["ArrowArrayExportable", "ArrowSchemaExportable", "ArrowStreamExportable"],
 }
 

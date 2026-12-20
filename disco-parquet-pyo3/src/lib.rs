@@ -27,7 +27,9 @@ mod _lib {
     use pyo3::PyResult;
 
     #[pymodule_export]
-    use crate::parquet::metadata_reader::{PyParquetMetadata, PyRowGroupMetadata};
+    use crate::parquet::metadata_reader::{
+        PyColumnChunkMetadata, PyParquetMetadata, PyRowGroupMetadata, PyStatistics,
+    };
     #[pymodule_export]
     use crate::parquet::parquet_dataset::PyParquetDataset;
     #[pymodule_export]

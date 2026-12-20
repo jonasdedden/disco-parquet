@@ -21,7 +21,110 @@ from pyarrow import RecordBatch, Schema, Table
 from typing import Any, Final, SupportsIndex, final
 from typing_extensions import disjoint_base
 
-__all__ = ["Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "WriterVersion"]
+__all__ = ["ColumnChunkMetadata", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "Statistics", "WriterVersion"]
+
+@final
+class ColumnChunkMetadata:
+    """
+    Metadata about one column chunk: one leaf column within one row group.
+
+    Tries to be similar to `pyarrow.parquet.ColumnChunkMetaData`.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def bloom_filter_length(self, /) -> int | None:
+        """
+        Length in bytes of the column chunk's bloom filter, `None` if unknown or there is none.
+        """
+    @property
+    def bloom_filter_offset(self, /) -> int | None:
+        """
+        Offset in bytes of the column chunk's bloom filter in the file, `None` if there is none.
+        """
+    @property
+    def compression(self, /) -> str:
+        """
+        Compression codec of the column chunk, spelled as pyarrow spells it: `"UNCOMPRESSED"`,
+        `"SNAPPY"`, `"GZIP"`, `"LZO"`, `"BROTLI"`, `"LZ4"` (the `LZ4_RAW` codec), `"ZSTD"`, or
+        `"LZ4_LEGACY"` for the deprecated Hadoop-framed `LZ4` codec, which pyarrow calls
+        `"UNKNOWN"`.
+
+        Unlike `ParquetMetadata.column_compression`, which names codecs as `Compression` does
+        (lowercase, `"uncompressed"`, `"lz4"`, `"lz4_legacy"`, ...).
+        """
+    @property
+    def data_page_offset(self, /) -> int:
+        """
+        Offset in bytes of the first data page in the file.
+        """
+    @property
+    def dictionary_page_offset(self, /) -> int | None:
+        """
+        Offset in bytes of the dictionary page in the file, `None` if there is none.
+        """
+    @property
+    def encodings(self, /) -> tuple[str, ...]:
+        """
+        Encodings used in the column chunk, e.g. `("PLAIN", "RLE", "RLE_DICTIONARY")`.
+
+        The footer stores them as a set, so they come in the order of the Parquet specification's
+        encoding ids, which may differ from the order pyarrow reports.
+        """
+    @property
+    def file_path(self, /) -> str | None:
+        """
+        File holding the column chunk's data, relative to the file holding the footer. Only set in
+        a `_metadata` sidecar file, otherwise `None` (where pyarrow gives `""`).
+        """
+    @property
+    def has_column_index(self, /) -> bool:
+        """
+        Whether the file holds a column index (page-level min/max) for the column chunk.
+        """
+    @property
+    def has_dictionary_page(self, /) -> bool:
+        """
+        Whether the column chunk has a dictionary page.
+        """
+    @property
+    def has_offset_index(self, /) -> bool:
+        """
+        Whether the file holds an offset index (page locations) for the column chunk.
+        """
+    @property
+    def num_values(self, /) -> int:
+        """
+        Number of values in the column chunk, nulls included.
+        """
+    @property
+    def path_in_schema(self, /) -> str:
+        """
+        Path of the column in the schema, its nested field names joined by periods, e.g.
+        `"a.list.element"`.
+        """
+    @property
+    def physical_type(self, /) -> str:
+        """
+        Physical type of the column, e.g. `"INT64"` or `"BYTE_ARRAY"`.
+        """
+    @property
+    def statistics(self, /) -> Statistics | None:
+        """
+        Statistics stored in the footer for the column chunk.
+
+        `None` if none were written, or, as in pyarrow, if the column's sort order is undefined
+        (e.g. `INT96`), which makes its min and max meaningless.
+        """
+    @property
+    def total_compressed_size(self, /) -> int:
+        """
+        Size of the column chunk in bytes, compressed, as stored in the file.
+        """
+    @property
+    def total_uncompressed_size(self, /) -> int:
+        """
+        Size of the column chunk in bytes, uncompressed.
+        """
 
 @final
 class Compression:
@@ -797,6 +900,24 @@ class RowGroupMetadata:
     """
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
+    def column(self, /, i: SupportsIndex) -> ColumnChunkMetadata:
+        """
+        Metadata of one column chunk in the row group.
+
+        Args:
+            i: Index of the column chunk, i.e. of the leaf column in the schema.
+
+        Returns:
+            The column chunk's metadata.
+
+        Raises:
+            IndexError: If `i` is not in `range(num_columns)`.
+        """
+    @property
+    def columns(self, /) -> list[ColumnChunkMetadata]:
+        """
+        Metadata of every column chunk in the row group, in schema order.
+        """
     @property
     def file_name(self, /) -> str:
         """
@@ -809,6 +930,11 @@ class RowGroupMetadata:
     def file_offset(self, /) -> int | None:
         """
         Offset in bytes where the row group begins in the file.
+        """
+    @property
+    def num_columns(self, /) -> int:
+        """
+        Number of column chunks in the row group, one per leaf column of the schema.
         """
     @property
     def num_rows(self, /) -> int:
@@ -824,6 +950,12 @@ class RowGroupMetadata:
     def total_byte_size(self, /) -> int:
         """
         Size of the row group's data in bytes.
+        """
+    @property
+    def total_compressed_size(self, /) -> int:
+        """
+        Size of the row group's data in bytes, compressed, as stored in the file: the sum of its
+        column chunks' `total_compressed_size`.
         """
 
 @final
@@ -991,6 +1123,71 @@ class RowSelector:
 
         Args:
             row_count: Number of rows to skip
+        """
+
+@final
+class Statistics:
+    """
+    Statistics about one column chunk, as stored in the Parquet footer.
+
+    Tries to be similar to `pyarrow.parquet.Statistics`. These are the statistics the writer stored
+    in the footer, so reading them costs no IO beyond the footer; the data is never scanned. Any
+    statistic the writer did not store is `None`, never a made-up `0`.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def distinct_count(self, /) -> int | None:
+        """
+        Number of distinct values in the column chunk, if stored. Few writers store it.
+        """
+    @property
+    def has_min_max(self, /) -> bool:
+        """
+        Whether both a min and a max are stored.
+        """
+    @property
+    def logical_type(self, /) -> str | None:
+        """
+        Name of the column's logical type, e.g. `"STRING"`, `"TIMESTAMP"` or `"DECIMAL"`, spelled as
+        `pyarrow.parquet.ParquetLogicalType.type` spells it, or `None` if the column has none.
+        """
+    @property
+    def max(self, /) -> object | None:
+        """
+        Largest value of the column chunk, decoded like `min`.
+        """
+    @property
+    def max_raw(self, /) -> bytes | None:
+        """
+        `max` as the bytes stored in the footer, see `min_raw`.
+        """
+    @property
+    def min(self, /) -> object | None:
+        """
+        Smallest value of the column chunk, as the Python equivalent of the column's logical type.
+
+        For example `int`, `float`, `bool`, `str` for strings, `bytes` for other binary data,
+        `datetime.date`, `datetime.time`, `datetime.datetime` and `decimal.Decimal`; the same value
+        `pyarrow.parquet.Statistics.min` returns. A writer may store a truncated min for long string
+        or binary values, which is returned as stored. `None` unless both min and max are stored.
+        """
+    @property
+    def min_raw(self, /) -> bytes | None:
+        """
+        `min` as the bytes stored in the footer, the value's plain encoding.
+
+        Unlike `pyarrow.parquet.Statistics.min_raw`, which decodes to the physical type, this is
+        always the undecoded `bytes`. `None` unless both min and max are stored.
+        """
+    @property
+    def null_count(self, /) -> int | None:
+        """
+        Number of null values in the column chunk, if stored.
+        """
+    @property
+    def physical_type(self, /) -> str:
+        """
+        Physical type of the column, e.g. `"INT64"` or `"BYTE_ARRAY"`.
         """
 
 @final

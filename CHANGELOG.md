@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   release. It replaces the local-only `just pdoc` and its theme.
 - README badges for CI status, documentation, supported Python versions, MSRV, `mypy --strict`,
   Ruff and uv.
+- Per-column-chunk metadata and the statistics stored in the footer, modelled on pyarrow's
+  `ColumnChunkMetaData` and `Statistics`: `RowGroupMetadata.columns`, `.column(i)`,
+  `.num_columns` and `.total_compressed_size`, and the new `ColumnChunkMetadata` (path, physical
+  type, compression, encodings, sizes, page offsets, column/offset index and bloom filter
+  locations, `file_path` for a `_metadata` sidecar) and `Statistics` (`min`/`max` decoded to the
+  Python value of the column's logical type exactly as pyarrow decodes them, `min_raw`/`max_raw`
+  as the stored bytes, `null_count`, `distinct_count`). Works for `ParquetFile.metadata()` and
+  `ParquetDataset.metadata()`, from file footers and from a `_metadata` sidecar. Nothing is
+  scanned: statistics the writer did not store are `None`. Differences from pyarrow:
+  `compression` calls the deprecated Hadoop-framed LZ4 codec `"LZ4_LEGACY"` (pyarrow:
+  `"UNKNOWN"`), `encodings` come in encoding-id order, `min_raw`/`max_raw` are always `bytes`, and
+  float min/max written under the `IEEE_754_TOTAL_ORDER` column order (as arrow-rs, and so our
+  writers, do) are reported, where pyarrow 26 reports none.
 - `data_page_size_limit` and `dictionary_page_size_limit` on both writers, defaulting to `None`
   (the arrow-rs default of 1 MiB each). Raise one of them for columns whose individual values are
   larger than 1 MiB: since parquet 59 each such value lands in its own data page, and both the
