@@ -1,8 +1,7 @@
+use crate::parquet::push_reader::PushReader;
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
-use crate::utils::metadata::{
-    get_metadata_for_file, get_metadata_for_path_async, get_metadata_for_reader,
-};
+use crate::utils::metadata::{get_metadata_for_file, get_metadata_for_path_async, read_footer};
 use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
@@ -25,8 +24,8 @@ use parquet::arrow::arrow_reader::{
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
+use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
 use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
-use parquet::file::reader::ChunkReader;
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -278,8 +277,19 @@ impl Iterator for DatasetRecordBatchIterator {
 }
 
 pub struct LocalFileRecordBatchReader {
-    reader: ParquetRecordBatchReader,
+    reader: LocalReader,
     options: Arc<ReadOptions>,
+}
+
+/// How a [`LocalFileRecordBatchReader`] gets at the data.
+enum LocalReader {
+    /// A local file, read page by page: small reads are cheap there.
+    File(ParquetRecordBatchReader),
+    /// A buffer or a caller's file object, read with few large reads, see [`PushReader`].
+    Push {
+        reader: PushReader,
+        schema: SchemaRef,
+    },
 }
 
 impl LocalFileRecordBatchReader {
@@ -289,7 +299,15 @@ impl LocalFileRecordBatchReader {
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
         let file = FileReader::new(path.to_path_buf())?;
-        Self::try_from_chunk_reader(file, cached_metadata, options)
+        let builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
+            Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
+            None => ParquetRecordBatchReaderBuilder::try_new(file)?,
+        };
+        let builder = apply_read_options(builder, &options)?;
+        Ok(Self {
+            reader: LocalReader::File(builder.build()?),
+            options,
+        })
     }
 
     /// Read a Parquet file from a random-access source, such as a buffer or a caller's stream.
@@ -298,22 +316,29 @@ impl LocalFileRecordBatchReader {
         cached_metadata: Option<ArrowReaderMetadata>,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
-        Self::try_from_chunk_reader(reader, cached_metadata, options)
-    }
-
-    fn try_from_chunk_reader<T: ChunkReader + 'static>(
-        reader: T,
-        cached_metadata: Option<ArrowReaderMetadata>,
-        options: Arc<ReadOptions>,
-    ) -> Result<Self, DiscoParquetError> {
-        let builder: ParquetRecordBatchReaderBuilder<T> = match cached_metadata {
-            Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(reader, meta),
-            None => ParquetRecordBatchReaderBuilder::try_new(reader)?,
+        let metadata = match cached_metadata {
+            Some(meta) => meta,
+            None => ArrowReaderMetadata::try_new(
+                Arc::new(read_footer(&reader)?),
+                ArrowReaderOptions::default(),
+            )?,
         };
-        let builder = apply_read_options(builder, &options)?;
-
+        let schema = read_output_schema(
+            &metadata,
+            &ReadOptions {
+                schema: None,
+                ..(*options).clone()
+            },
+        )?;
+        let builder = apply_read_options(
+            ParquetPushDecoderBuilder::new_with_metadata(metadata),
+            &options,
+        )?;
         Ok(Self {
-            reader: builder.build()?,
+            reader: LocalReader::Push {
+                reader: PushReader::new(builder.build()?, reader),
+                schema,
+            },
             options,
         })
     }
@@ -323,9 +348,10 @@ impl LocalFileRecordBatchReader {
     /// The schema of the batches this reader yields: the target schema of the read request if
     /// there is one, otherwise the projected schema of the file.
     pub fn schema(&self) -> SchemaRef {
-        match &self.options.schema {
-            Some(target) => Arc::new(target.clone()),
-            None => self.reader.schema(),
+        match (&self.options.schema, &self.reader) {
+            (Some(target), _) => Arc::new(target.clone()),
+            (None, LocalReader::File(reader)) => reader.schema(),
+            (None, LocalReader::Push { schema, .. }) => Arc::clone(schema),
         }
     }
 }
@@ -334,10 +360,11 @@ impl Iterator for LocalFileRecordBatchReader {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.reader.next().map(|res| {
-            res.map_err(DiscoParquetError::from)
-                .and_then(|batch| coerce_batch(batch, self.options.schema.as_ref()))
-        })
+        let batch = match &mut self.reader {
+            LocalReader::File(reader) => reader.next()?.map_err(DiscoParquetError::from),
+            LocalReader::Push { reader, .. } => reader.next()?,
+        };
+        Some(batch.and_then(|batch| coerce_batch(batch, self.options.schema.as_ref())))
     }
 }
 
@@ -681,7 +708,7 @@ impl ParquetFile {
         }
         let raw_meta = match &self.source {
             FileSource::Local(path) => get_metadata_for_file(path.clone())?,
-            FileSource::Reader { reader, name } => get_metadata_for_reader(reader, name)?,
+            FileSource::Reader { reader, .. } => read_footer(reader)?,
             FileSource::Remote { store, path, .. } => {
                 block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
             }

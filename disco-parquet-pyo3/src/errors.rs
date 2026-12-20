@@ -38,6 +38,15 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
             DiscoParquetError::ParquetError(err) => {
                 PyValueError::new_err(format!("Parquet error: {err:?}"))
             }
+            // A failure of the caller's own file object: raise the exception it raised.
+            DiscoParquetError::IOError(e)
+                if e.get_ref()
+                    .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Self>) =>
+            {
+                e.into_inner()
+                    .and_then(|inner| inner.downcast::<Self>().ok())
+                    .map_or_else(|| PyIOError::new_err("I/O error"), |err| *err)
+            }
             DiscoParquetError::IOError(e) => match e.kind() {
                 ErrorKind::NotFound => {
                     PyFileNotFoundError::new_err(uppercase_first_letter(&format!("{e}")))

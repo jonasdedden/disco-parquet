@@ -76,11 +76,12 @@ def test_parquet_file_from_closed_file_raises(tmp_path: Path) -> None:
 
 
 class _CountingReader(io.RawIOBase):
-    """A seekable binary stream that counts the bytes read from it."""
+    """A seekable binary stream that counts the bytes read from it, and the reads."""
 
     def __init__(self, data: bytes) -> None:
         self._inner = io.BytesIO(data)
         self.bytes_read = 0
+        self.reads = 0
 
     def readable(self) -> bool:
         return True
@@ -94,7 +95,33 @@ class _CountingReader(io.RawIOBase):
     def readinto(self, buffer: Any) -> int:
         read = self._inner.readinto(buffer)
         self.bytes_read += read
+        self.reads += 1
         return read
+
+
+def test_file_like_is_read_in_few_large_reads() -> None:
+    """One read for the footer and one per row group, however many pages there are.
+
+    Each read is a call into Python, and for a file-like over a network a round trip: reading page
+    by page used to take hundreds of calls for this file.
+    """
+    sink = io.BytesIO()
+    table = pyarrow.table({"idx": range(10_000), "payload": [f"payload-{i:0>200}" for i in range(10_000)]})
+    pyarrow.parquet.write_table(table, sink, row_group_size=1_000, data_page_size=4096, compression="none")
+
+    stream = _CountingReader(sink.getvalue())
+    file = ParquetFile(stream)
+    assert file.metadata().num_row_groups == 10
+    assert stream.reads == 1
+
+    stream.reads = 0
+    assert ParquetFile(stream).read().equals(table)
+    assert stream.reads == 1 + 10
+
+    stream.reads = 0
+    batches = list(ParquetFile(stream).read_row_batches(batch_size=300, column_names=["idx"]))
+    assert sum(batch.num_rows for batch in batches) == 10_000
+    assert stream.reads == 1 + 10
 
 
 def test_file_like_is_read_on_demand() -> None:
