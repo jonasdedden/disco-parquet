@@ -4,7 +4,7 @@ use bytes::Bytes;
 use fs_err::File;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
-use parquet::arrow::async_reader::AsyncFileReader;
+use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use parquet::file::reader::Length;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use crate::errors::DiscoParquetError;
-use crate::utils::object_store_reader::ObjectStoreReader;
+use crate::parquet::push_reader::read_remote_footer;
 use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder, retry_store_error};
 
 /// Acquire a concurrency-limiting permit.
@@ -41,19 +41,13 @@ pub async fn get_metadata_for_path_async(
         Some(semaphore) => Some(acquire_permit(semaphore).await?),
         None => None,
     };
-    let object_path = ObjectStorePath::from(path);
-    let try_fetch = || async {
-        let mut reader = ObjectStoreReader::new(Arc::clone(&store), object_path.clone(), None);
-        let arc_meta = reader
-            .get_metadata(None)
-            .await
-            .map_err(DiscoParquetError::from)?;
-        Ok::<_, DiscoParquetError>(Arc::unwrap_or_clone(arc_meta))
-    };
-    try_fetch
+    let path = ObjectStorePath::from(path);
+    let options = ArrowReaderOptions::default();
+    (|| read_remote_footer(&store, &path, None, &options))
         .retry(retry_builder())
         .when(retry_store_error)
         .await
+        .map(|(metadata, _)| metadata)
 }
 
 /// One blocking dispatch for the complete footer instead of one each for open, stat,
@@ -107,13 +101,11 @@ pub const FOOTER_PREFETCH: u64 = 64 * 1024;
 ///
 /// # Errors
 /// When the source cannot be read, or holds no valid footer.
-pub fn read_footer(reader: &SharedReadAt) -> Result<ParquetMetaData, DiscoParquetError> {
-    Ok(read_footer_with_file(reader)?.0)
-}
-
-/// Keep the bytes only when the first read already covered the entire file.
-pub(crate) fn read_footer_with_file(
+///
+/// Also returns the bytes read if they cover the entire file.
+pub(crate) fn read_footer(
     reader: &SharedReadAt,
+    options: &ArrowReaderOptions,
 ) -> Result<(ParquetMetaData, Option<Bytes>), DiscoParquetError> {
     let size = reader.len();
     let mut fetch = FOOTER_PREFETCH.min(size);
@@ -122,7 +114,7 @@ pub(crate) fn read_footer_with_file(
             DiscoParquetError::InvalidParameters(format!("a footer of {fetch} bytes is too large"))
         })?;
         let tail = reader.bytes_at(size - fetch, length)?;
-        let mut parser = ParquetMetaDataReader::new();
+        let mut parser = footer_parser(options);
         match parser.try_parse_sized(&tail, size) {
             Ok(()) => return Ok((parser.finish()?, (size <= FOOTER_PREFETCH).then_some(tail))),
             Err(ParquetError::NeedMoreData(needed))
@@ -133,6 +125,13 @@ pub(crate) fn read_footer_with_file(
             Err(err) => return Err(err.into()),
         }
     }
+}
+
+/// A footer parser that also reads the page indexes `options` ask for.
+pub(crate) fn footer_parser(options: &ArrowReaderOptions) -> ParquetMetaDataReader {
+    ParquetMetaDataReader::new()
+        .with_column_index_policy(options.column_index_policy())
+        .with_offset_index_policy(options.offset_index_policy())
 }
 
 pub fn derive_file_path_from_rowgroup_meta(
