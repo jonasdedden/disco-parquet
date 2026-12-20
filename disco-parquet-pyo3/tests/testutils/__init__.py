@@ -127,7 +127,7 @@ def _join_interrupted_calls(lines: Iterable[str]) -> Iterator[str]:
         pid = match.group(1) if match else ""
         line = line[match.end() :] if match else line
         if line.endswith("<unfinished ...>"):
-            unfinished[pid] = line.removesuffix("<unfinished ...>")
+            unfinished[pid] = line.removesuffix("<unfinished ...>").rstrip()
         elif resumed := _RESUMED.match(line):
             yield unfinished.pop(pid, "") + line[resumed.end() :]
         else:

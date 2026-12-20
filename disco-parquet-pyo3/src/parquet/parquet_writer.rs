@@ -511,6 +511,10 @@ impl PyParquetFileWriter {
 /// the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
 /// multiple `.write_batch` calls.
 ///
+/// Part files are encoded on threads of their own, two at once, while you produce the next
+/// batches. A failure while encoding or writing a file, such as a full disk, is therefore raised by a
+/// later `.write_batch` or by `.close()`.
+///
 /// Finalizing the writer can lead to the last row group and/or file having less than expected rows,
 /// if you didn't write enough rows to allow for this.
 ///
