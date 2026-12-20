@@ -25,7 +25,7 @@ use parquet::arrow::arrow_reader::{
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ParquetPushDecoderBuilder};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc as std_mpsc};
 use tokio::sync::mpsc;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -136,8 +136,8 @@ pub struct DatasetRecordBatchIterator {
     /// Present only for remote datasets; `None` means local.
     store: Option<Arc<dyn ObjectStore>>,
     current_batch_reader: Option<FileRecordBatchIterator>,
-    /// Pre-constructed readers for upcoming files (remote only).  Each reader's background
-    /// fetch task is started eagerly when the reader is added to this buffer.
+    /// Pre-constructed readers for upcoming files. Each reader's background fetch or decode task
+    /// is started eagerly when the reader is added to this buffer.
     prefetched_readers: VecDeque<FileRecordBatchIterator>,
     /// The read request, shared by every file this iterator opens.
     options: Arc<ReadOptions>,
@@ -154,8 +154,19 @@ pub struct DatasetRecordBatchIterator {
 impl DatasetRecordBatchIterator {
     fn open_reader(&self, path: &Path) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.store {
-            None => LocalFileRecordBatchReader::try_new(path, None, Arc::clone(&self.options))
-                .map(FileRecordBatchIterator::Local),
+            None => {
+                let reader =
+                    LocalFileRecordBatchReader::try_new(path, None, Arc::clone(&self.options))?;
+                Ok(if self.read_ahead_batches == 0 {
+                    FileRecordBatchIterator::Local(reader)
+                } else {
+                    FileRecordBatchIterator::Background(BackgroundFileReader::new(
+                        path.to_path_buf(),
+                        reader,
+                        self.read_ahead_batches,
+                    ))
+                })
+            }
             Some(store) => Ok(FileRecordBatchIterator::Remote(
                 RemoteFileRecordBatchReader::with_footer(
                     store,
@@ -217,6 +228,9 @@ impl DatasetRecordBatchIterator {
         } else if let Some(reader) = self.prefetched_readers.front_mut() {
             reader.schema()?
         } else if let Some(err) = self.prefetch_error.take() {
+            // The file that failed to open is the last one taken. Iteration opens it again, to
+            // raise the error there too rather than skip the file.
+            self.next_path -= 1;
             return Err(err);
         } else if let Some(path) = self.parquet_paths.get(self.next_path) {
             let mut reader = self.open_reader(path)?;
@@ -622,16 +636,112 @@ impl Iterator for RemoteFileRecordBatchReader {
     }
 }
 
+/// A local file decoded on a blocking thread of the runtime, up to `read_ahead_batches` batches
+/// ahead of the consumer, so that decoding overlaps with whatever the consumer does with a batch.
+pub struct BackgroundFileReader {
+    path: PathBuf,
+    schema: SchemaRef,
+    state: BackgroundState,
+}
+
+enum BackgroundState {
+    Idle {
+        reader: LocalFileRecordBatchReader,
+        read_ahead_batches: usize,
+    },
+    /// `None` marks the end of the file, so that a decoder that panicked is not mistaken for one.
+    Running(std_mpsc::Receiver<Option<Result<RecordBatch, DiscoParquetError>>>),
+    Done,
+}
+
+impl BackgroundFileReader {
+    pub fn new(
+        path: PathBuf,
+        reader: LocalFileRecordBatchReader,
+        read_ahead_batches: usize,
+    ) -> Self {
+        Self {
+            path,
+            schema: reader.schema(),
+            state: BackgroundState::Idle {
+                reader,
+                read_ahead_batches,
+            },
+        }
+    }
+
+    pub fn start(&mut self) {
+        let (mut reader, read_ahead_batches) =
+            match std::mem::replace(&mut self.state, BackgroundState::Done) {
+                BackgroundState::Idle {
+                    reader,
+                    read_ahead_batches,
+                } => (reader, read_ahead_batches),
+                state => {
+                    self.state = state;
+                    return;
+                }
+            };
+        // A rendezvous channel for one batch: the decoder holds the batch it decoded until the
+        // consumer takes it, and only then decodes the next one.
+        let (sender, receiver) = std_mpsc::sync_channel(read_ahead_batches.max(1) - 1);
+        // The thread ends once the file is read, or at its next send after the consumer is gone.
+        drop(runtime_handle().spawn_blocking(move || {
+            for batch in reader.by_ref() {
+                let failed = batch.is_err();
+                if sender.send(Some(batch)).is_err() || failed {
+                    return;
+                }
+            }
+            let _ = sender.send(None);
+        }));
+        self.state = BackgroundState::Running(receiver);
+    }
+}
+
+impl Iterator for BackgroundFileReader {
+    type Item = Result<RecordBatch, DiscoParquetError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.start();
+        let BackgroundState::Running(receiver) = &self.state else {
+            return None;
+        };
+        match receiver.recv() {
+            Ok(Some(batch)) => {
+                if batch.is_err() {
+                    self.state = BackgroundState::Done;
+                }
+                Some(batch)
+            }
+            Ok(None) => {
+                self.state = BackgroundState::Done;
+                None
+            }
+            Err(_) => {
+                self.state = BackgroundState::Done;
+                Some(Err(DiscoParquetError::UnexpectedParquetDataState {
+                    path: self.path.clone(),
+                    message: String::from("the decoding thread ended unexpectedly"),
+                }))
+            }
+        }
+    }
+}
+
 pub enum FileRecordBatchIterator {
     Local(LocalFileRecordBatchReader),
+    Background(BackgroundFileReader),
     Remote(RemoteFileRecordBatchReader),
 }
 
 impl FileRecordBatchIterator {
-    /// Start the background fetch task for remote readers.  No-op for local readers.
+    /// Start the background fetch or decode task, if this reader has one.
     pub fn start(&mut self) {
-        if let Self::Remote(r) = self {
-            r.start();
+        match self {
+            Self::Local(_) => {}
+            Self::Background(r) => r.start(),
+            Self::Remote(r) => r.start(),
         }
     }
 
@@ -641,6 +751,7 @@ impl FileRecordBatchIterator {
     pub fn schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
         match self {
             Self::Local(r) => Ok(r.schema()),
+            Self::Background(r) => Ok(Arc::clone(&r.schema)),
             Self::Remote(r) => r.schema(),
         }
     }
@@ -652,6 +763,7 @@ impl Iterator for FileRecordBatchIterator {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Local(r) => r.next(),
+            Self::Background(r) => r.next(),
             Self::Remote(r) => r.next(),
         }
     }
@@ -666,12 +778,16 @@ impl ParquetFile {
             FileSource::Local(path) => {
                 let (file, metadata) = open_local(path, Some(&self.footer))?;
                 let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata);
-                Ok(FileRecordBatchIterator::Local(LocalFileRecordBatchReader {
+                let reader = LocalFileRecordBatchReader {
                     reader: LocalReader::File(
                         apply_read_options(builder, &options, DEFAULT_BATCH_SIZE)?.build()?,
                     ),
                     options,
-                }))
+                };
+                // Decode the next batch while the caller works on this one.
+                Ok(FileRecordBatchIterator::Background(
+                    BackgroundFileReader::new(path.clone(), reader, DEFAULT_READ_AHEAD_BATCHES),
+                ))
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
@@ -837,13 +953,9 @@ impl ParquetDataset {
         &self,
         options: ReadOptions,
     ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
-        let (store, prefetch_files, read_ahead_batches) = match &self.source {
-            DatasetSource::Local(_) => (None, 0, DEFAULT_READ_AHEAD_BATCHES),
-            DatasetSource::Remote(s) => (
-                Some(Arc::clone(&s.store)),
-                s.prefetch_files,
-                s.read_ahead_batches,
-            ),
+        let store = match &self.source {
+            DatasetSource::Local(_) => None,
+            DatasetSource::Remote(s) => Some(Arc::clone(&s.store)),
         };
         let mut iter = DatasetRecordBatchIterator {
             parquet_paths: self.traverse()?,
@@ -852,8 +964,8 @@ impl ParquetDataset {
             current_batch_reader: None,
             prefetched_readers: VecDeque::new(),
             options: Arc::new(options),
-            prefetch_files,
-            read_ahead_batches,
+            prefetch_files: self.prefetch_files,
+            read_ahead_batches: self.read_ahead_batches,
             prefetch_error: None,
             schema: None,
         };

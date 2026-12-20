@@ -347,15 +347,17 @@ class ParquetDataset:
         max_concurrent_io_ops: Maximum number of files to read concurrently for `metadata()`, and
             of row groups to read and decode concurrently for `read()`. Local `read()` uses at
             most four workers. Set to 1 to read serially.
-        prefetch_files: For a URL `source`: how many files iterating opens and starts fetching
-            ahead of the one being read. Defaults to 4; 0 reads one file after another. For both
-            iteration and `read()`, open files share 64 MiB of row-group read-ahead, in addition
-            to each file's current row group and decoded batches.
-        read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
-            ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
-            Defaults to 1.
+        prefetch_files: How many files iterating opens and starts reading and decoding ahead
+            of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
+            to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
+            its share of memory; 0 reads one file after another. For a URL `source`, open files
+            share 64 MiB of row-group read-ahead, in addition to each file's current row group and
+            decoded batches.
+        read_ahead_batches: How many decoded batches to buffer per open file ahead of the
+            consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+            0 decodes a local dataset's files on the consumer's thread.
     """
-    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property

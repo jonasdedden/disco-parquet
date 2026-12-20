@@ -10,6 +10,10 @@ pub const DEFAULT_READ_AHEAD_BATCHES: usize = 1;
 /// How many additional files a remote dataset iterator opens. Each needs its current row group;
 /// the files share the budget for speculative row groups.
 pub const DEFAULT_PREFETCH_FILES: usize = 4;
+/// How many additional files a local dataset iterator decodes ahead. Opening a local file is
+/// cheap, and every file decoded ahead keeps a thread busy, with its share of the allocator's
+/// memory: about 25 MiB each when reading 8 files of 1 M rows.
+pub const DEFAULT_LOCAL_PREFETCH_FILES: usize = 1;
 pub const MAX_BATCH_SIZE: usize = usize::MAX;
 
 pub const DEFAULT_NUM_ROWS_PER_ROW_GROUP: NonZeroUsize = NonZeroUsize::new(5120).unwrap();

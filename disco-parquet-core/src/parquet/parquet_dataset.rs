@@ -14,7 +14,10 @@ use walkdir::WalkDir;
 
 use crate::errors::DiscoParquetError;
 use crate::parquet::{
-    constants::{DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION},
+    constants::{
+        DEFAULT_LOCAL_PREFETCH_FILES, DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION,
+        DEFAULT_READ_AHEAD_BATCHES,
+    },
     metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
@@ -40,10 +43,6 @@ pub struct RemoteDatasetState {
     /// Full object keys to exclude (exact match), resolved by [`resolve_key`].
     pub exclude_keys: Option<Vec<String>>,
     cached_files: ArcSwapOption<Vec<PathBuf>>,
-    /// Number of additional files to open and start fetching ahead of the current file.
-    pub prefetch_files: usize,
-    /// Number of decoded batches to buffer per open file ahead of the consumer.
-    pub read_ahead_batches: usize,
     /// The URL the dataset was opened from, if it was, to show as its source.
     pub url: Option<String>,
 }
@@ -56,6 +55,11 @@ pub enum DatasetSource {
 pub struct ParquetDataset {
     pub source: DatasetSource,
     pub max_concurrent_io_ops: usize,
+    /// Number of additional files iteration opens and starts reading and decoding ahead of the
+    /// current file.
+    pub prefetch_files: usize,
+    /// Number of decoded batches to buffer per open file ahead of the consumer.
+    pub read_ahead_batches: usize,
     pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
     /// Optional sidecar metadata file, as given: relative to the dataset (e.g. `"_metadata"`), or
     /// from the root of the filesystem or store if it starts with `/`.
@@ -259,6 +263,8 @@ impl ParquetDataset {
                 cached_files: ArcSwapOption::empty(),
             }),
             max_concurrent_io_ops,
+            prefetch_files: DEFAULT_LOCAL_PREFETCH_FILES,
+            read_ahead_batches: DEFAULT_READ_AHEAD_BATCHES,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })
@@ -306,11 +312,11 @@ impl ParquetDataset {
                 prefix,
                 exclude_keys,
                 cached_files: ArcSwapOption::empty(),
-                prefetch_files,
-                read_ahead_batches,
                 url: None,
             }),
             max_concurrent_io_ops,
+            prefetch_files,
+            read_ahead_batches,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })
