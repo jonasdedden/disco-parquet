@@ -2204,6 +2204,13 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   demand, like <code>pyarrow</code> does: only the footer and the column chunks a read needs, so it has to
   stay open while the <code>ParquetFile</code> is used. One that cannot seek is read completely, at
   construction. <code>source</code> is then <code>"&lt;bytes&gt;"</code> or <code>"&lt;file-like&gt;"</code>.</li>
+<li><code>ParquetFile.read</code>, <code>ParquetFile.read_row_groups</code> and <code>ParquetDataset.read</code>, which read a whole
+  file or dataset (or the row groups, columns and rows selected by the same keyword arguments
+  <code>read_row_batches</code> takes, minus <code>batch_size</code>) into one <code>pyarrow.Table</code>, like their
+  <code>pyarrow.parquet</code> namesakes. The reading happens without the GIL. The table keeps its schema
+  even when no row is read, and its columns are chunked by row group: each chunk holds at most as
+  many rows as the largest row group read. Without <code>schema</code>, a dataset's files must all have the
+  same schema.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>

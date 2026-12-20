@@ -649,6 +649,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetFile.read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;read
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#disco.parquet.ParquetFile.read_row_batches" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -664,6 +675,17 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;read_row_group
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetFile.read_row_groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;read_row_groups
       
     </span>
   </a>
@@ -758,6 +780,17 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetDataset.read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;read
       
     </span>
   </a>
@@ -1696,6 +1729,8 @@ implementing the Arrow PyCapsule interface (see <code>disco.parquet.protocols</c
 <p><span class="doc-section-title">Examples:</span></p>
     <div class="highlight"><pre><span></span><code><span class="n">file</span> <span class="o">=</span> <span class="n">ParquetFile</span><span class="p">(</span><span class="s2">&quot;input.parquet&quot;</span><span class="p">)</span>
 
+<span class="n">table</span><span class="p">:</span> <span class="n">pyarrow</span><span class="o">.</span><span class="n">Table</span> <span class="o">=</span> <span class="n">file</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+
 <span class="n">row_group</span><span class="p">:</span> <span class="n">pyarrow</span><span class="o">.</span><span class="n">Table</span> <span class="o">=</span> <span class="n">file</span><span class="o">.</span><span class="n">read_row_group</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 
 <span class="n">record_batch</span><span class="p">:</span> <span class="n">pyarrow</span><span class="o">.</span><span class="n">RecordBatch</span>
@@ -1919,6 +1954,156 @@ efficient page-level skipping and random access within column chunks.</p>
             </td>
             <td>
                   <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="disco.parquet.ParquetFile.read" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">read</span>
+
+
+<a href="#disco.parquet.ParquetFile.read" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">read</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">row_group_ids</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">column_names</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">schema</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">row_selection</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">row_selection_policy</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelectionPolicy (disco.parquet._lib.RowSelectionPolicy)" href="#disco.parquet.RowSelectionPolicy">RowSelectionPolicy</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Read the whole file, or the parts of it that the arguments select, as one
+<code>pyarrow.Table</code>, like <code>pyarrow.parquet.ParquetFile.read</code>.</p>
+<p>The table has the schema of the selected columns (or <code>schema</code>) even if no row is read,
+e.g. for a file without rows, an empty <code>row_group_ids</code> list or a <code>row_selection</code> that
+selects nothing. Its columns are split into chunks of at most as many rows as the largest
+row group read has, so there is about one chunk per row group.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_group_ids</code>
+            </td>
+            <td>
+                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If given, only read the row groups with the specified ids.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>column_names</code>
+            </td>
+            <td>
+                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional list of column names to load. Defaults to None, which means
+every column is loaded.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>schema</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a> | <a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional schema to which to coerce the data, if possible. In the
+case that the explicit schema differs in unresolvable ways from the contents of
+the actual file's data, this will result in a SchemaCoercionError.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_selection</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional RowSelection to specify which rows to read. This allows
+efficient skipping of rows during reading (applied before fetching column data).
+As with <code>read_row_batches</code>, it applies to the concatenation of the row groups
+selected by <code>row_group_ids</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_selection_policy</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelectionPolicy (disco.parquet._lib.RowSelectionPolicy)" href="#disco.parquet.RowSelectionPolicy">RowSelectionPolicy</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>[Experimental] Configure how row selections should be materialised
+during execution.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>All selected rows as a <code>pyarrow.Table</code>.</p>
+              </div>
             </td>
           </tr>
       </tbody>
@@ -2220,6 +2405,150 @@ during execution.</p>
 
 </div>
 
+<div class="doc doc-object doc-function">
+
+
+<h4 id="disco.parquet.ParquetFile.read_row_groups" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">read_row_groups</span>
+
+
+<a href="#disco.parquet.ParquetFile.read_row_groups" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">read_row_groups</span><span class="p">(</span><span class="n">row_group_ids</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">column_names</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">schema</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">row_selection</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">row_selection_policy</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelectionPolicy (disco.parquet._lib.RowSelectionPolicy)" href="#disco.parquet.RowSelectionPolicy">RowSelectionPolicy</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Read the given row groups as one <code>pyarrow.Table</code>, like
+<code>pyarrow.parquet.ParquetFile.read_row_groups</code>. The same as <code>read(row_group_ids=...)</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_group_ids</code>
+            </td>
+            <td>
+                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The ids of the row groups to read, in the order to read them in.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>column_names</code>
+            </td>
+            <td>
+                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional list of column names to load. Defaults to None, which means
+every column is loaded.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>schema</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a> | <a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional schema to which to coerce the data, if possible. In the
+case that the explicit schema differs in unresolvable ways from the contents of
+the actual file's data, this will result in a SchemaCoercionError.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_selection</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional RowSelection to specify which rows to read, relative to the
+concatenation of the row groups in <code>row_group_ids</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_selection_policy</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelectionPolicy (disco.parquet._lib.RowSelectionPolicy)" href="#disco.parquet.RowSelectionPolicy">RowSelectionPolicy</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>[Experimental] Configure how row selections should be materialised
+during execution.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The rows of the given row groups as a <code>pyarrow.Table</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
 
 
   </div>
@@ -2250,6 +2579,8 @@ during execution.</p>
 
 <p><span class="doc-section-title">Examples:</span></p>
     <div class="highlight"><pre><span></span><code><span class="n">dataset</span> <span class="o">=</span> <span class="n">ParquetDataset</span><span class="p">(</span><span class="s2">&quot;dataset/&quot;</span><span class="p">)</span>
+
+<span class="n">table</span><span class="p">:</span> <span class="n">pyarrow</span><span class="o">.</span><span class="n">Table</span> <span class="o">=</span> <span class="n">dataset</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
 
 <span class="n">record_batch</span><span class="p">:</span> <span class="n">pyarrow</span><span class="o">.</span><span class="n">RecordBatch</span>
 <span class="k">for</span> <span class="n">record_batch</span> <span class="ow">in</span> <span class="n">dataset</span><span class="o">.</span><span class="n">read_row_batches</span><span class="p">():</span>
@@ -2587,6 +2918,123 @@ root, starting with <code>/</code>, if outside of it).</p>
 
         <p>Metadata for the dataset: read from the sidecar file if one is configured, otherwise
 aggregated from every file footer. Computed once and then cached.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="disco.parquet.ParquetDataset.read" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">read</span>
+
+
+<a href="#disco.parquet.ParquetDataset.read" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">read</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">column_names</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">schema</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">row_selection</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Read the whole dataset as one <code>pyarrow.Table</code>, like <code>pyarrow.parquet.ParquetDataset.read</code>.</p>
+<p>Files are read in the order <code>files</code> lists them, skipping <code>exclude_files</code>. The table has
+the schema of the selected columns (or <code>schema</code>) even if no row is read; a dataset without
+any file yields <code>schema</code>, or a table without columns if none is given. Without <code>schema</code>,
+all files have to have the same schema; pass one to read files whose schemas differ.
+Each file's columns are split into chunks of at most as many rows as its largest row group
+has.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>column_names</code>
+            </td>
+            <td>
+                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional list of column names to load. Defaults to None, which means
+every column is loaded.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>schema</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a> | <a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional schema to which to coerce the data, if possible. In the
+case that the explicit schema differs in unresolvable ways from the contents of
+the actual dataset's data, this will result in a SchemaCoercionError.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_selection</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An optional RowSelection to specify which rows to read. As with
+<code>read_row_batches</code>, the selection is applied <strong>per file</strong>, with row indices
+relative to the start of each file.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>All selected rows of the dataset as a <code>pyarrow.Table</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
