@@ -157,7 +157,8 @@ impl ReadAt for PyFileLikeReadAt {
     }
 
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
-        // Keep the `bytes` Python returns instead of copying it into a zeroed Vec.
+        // Keep the `bytes` Python returns (or that a readinto-only file-like filled) instead of
+        // copying it into a zeroed Vec.
         self.read_from(offset, |file| {
             let data = file.read_bytes_exact(length)?;
             Ok(Bytes::from_owner(PyBackedBytes::from(data)))
