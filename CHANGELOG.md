@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   is the convention of pyarrow's `write_metadata` with `metadata_collector`, so
   `pyarrow.dataset.parquet_dataset`, Dask and Spark read it, and so does
   `ParquetDataset(..., metadata_sidecar_file=...)` with the same value. It is written only after
-  every part file has been finalised successfully; a failed write leaves none. An empty dataset
+  every part file has been finalised successfully; a failed write or an exception inside the
+  `with` block leaves none. A name ending in `.parquet` is refused, since readers not given the
+  name would take it for a data file. An empty dataset
   gets a sidecar with the schema and no row groups, matching its one empty part file.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator` implement the Arrow PyCapsule stream
   interface (`__arrow_c_stream__`), so `pyarrow.RecordBatchReader.from_stream(...)`,
@@ -35,6 +37,21 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   differs from the iterator's schema is honoured by coercing every batch, as `schema=` does.
 - A `schema` property on both iterators: the `pyarrow.Schema` of the batches they yield, after
   column projection and `schema=` coercion, available before the first batch is pulled.
+- `ParquetFileWriter` and `ParquetDatasetWriter` write to object stores when given a URL as
+  `file` or `directory` (`s3://`, `gs://`, `az://`, `abfs[s]://`, `file://`, `memory://`;
+  `http[s]://` only for files up to 10 MiB, as HTTP stores cannot take multipart uploads),
+  configured through a new keyword-only `storage_options`, as the readers are. Files are uploaded while
+  they are written, as multipart uploads once they outgrow a 10 MiB buffer, so memory stays bounded.
+  An object only becomes visible once `close()` (or, for a dataset part, rolling over to the next
+  part) completes its upload. A failed write, an exception inside the `with` block, or a writer
+  garbage-collected unclosed aborts the upload instead, leaving neither a partial object nor
+  orphaned parts; dataset parts completed before stay. Locally, a file abandoned unfinished (a
+  failed write, a failed `write_table` stream, a writer garbage-collected unclosed) is now deleted
+  instead of being left behind without a footer, where it made the whole dataset directory
+  unreadable. An exception inside the `with` block still finalises a local file or the open part of
+  a local dataset, but a dataset then gets no `_metadata` sidecar (and no empty part), as it is
+  incomplete. A sidecar written under a URL goes through the same upload path, and is read back by
+  giving `ParquetDataset` the same URL and `metadata_sidecar_file`.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
   are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs

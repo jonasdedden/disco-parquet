@@ -485,8 +485,20 @@ class ParquetDatasetWriter:
     `__init__`: Initialize a new ParquetDatasetWriter.
 
     Args:
-        directory: Path to directory to write to.
+        directory: Where to write the dataset: a local directory, created if missing, or the URL
+            of a prefix, such as `"s3://bucket/path/dataset/"`. Supported URL schemes are `s3://`,
+            `gs://`, `az://`/`abfs://`/`abfss://`, `file://` and `memory://` (`http(s)://` is
+            accepted too, but HTTP stores cannot take the multipart upload a part file larger than
+            10 MiB needs). Under a URL, each part file is uploaded while it is written, with a
+            multipart upload once it outgrows a 10 MiB buffer, and only becomes visible once it is
+            complete: when the writer rolls over to the next part, or on `close()`. If writing
+            fails, or the `with` block exits with an exception, the open part's upload is aborted
+            instead; parts completed before stay.
         schema: The schema in which the RecordBatches are encoded in.
+        storage_options: Options for the object store of a URL `directory`, passed to its
+            `object_store` builder, e.g. `{"aws_region": "eu-west-1", "aws_endpoint":
+            "http://localhost:9000"}`. Credentials not given here are read from the environment.
+            Not allowed for a local `directory`.
         writer_version: Which parquet version will be written. Currently available are V1_0
             and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
             this can have significant benefits on both compression and performance metrics.
@@ -549,8 +561,12 @@ class ParquetDatasetWriter:
             failed write leaves none behind.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
-    def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ...) -> ParquetDatasetWriter: ...
+    def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
+        """
+        Closes the writer. When the block raised, an object store upload is aborted instead of
+        completed, so that no partial object becomes visible; a local file is finalised as usual.
+        """
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ...) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
@@ -820,11 +836,22 @@ class ParquetFileWriter:
     `__init__`: Initialize a new ParquetFileWriter.
 
     Args:
-        file: Path or binary file-like object to write to. A file-like object needs a `write()`
-            taking `bytes` (`flush()` is called if it has one); a text-mode stream or one that
-            cannot be written raises `TypeError`, a closed file `ValueError`, before anything is
-            written.
+        file: Where to write the file: a local path, a binary file-like object, or a URL such as
+            `"s3://bucket/path/file.parquet"`. Supported URL schemes are `s3://`, `gs://`,
+            `az://`/`abfs://`/`abfss://`, `file://` and `memory://` (`http(s)://` is accepted too,
+            but HTTP stores cannot take the multipart upload a file larger than 10 MiB needs). A
+            URL is uploaded while it is written, with a multipart upload once it outgrows a 10 MiB
+            buffer, so memory use stays bounded. The object only becomes visible when `close()`
+            completes the upload. If writing fails, or the `with` block exits with an exception,
+            the upload is aborted instead, so no partial object is left behind. A file-like object
+            needs a `write()` taking `bytes` (`flush()` is called if it has one); a text-mode
+            stream or one that cannot be written raises `TypeError`, a closed file `ValueError`,
+            before anything is written.
         schema: The schema in which the RecordBatches are encoded in.
+        storage_options: Options for the object store of a URL `file`, passed to its
+            `object_store` builder, e.g. `{"aws_region": "eu-west-1", "aws_endpoint":
+            "http://localhost:9000"}`. Credentials not given here are read from the environment.
+            Not allowed for any other `file`.
         writer_version: Which parquet version will be written. Currently available are V1_0
             and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
             this can have significant benefits on both compression and performance metrics.
@@ -861,8 +888,12 @@ class ParquetFileWriter:
               is required by the newest Parquet specification.
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
-    def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
+    def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
+        """
+        Closes the writer. When the block raised, an object store upload is aborted instead of
+        completed, so that no partial object becomes visible; a local file is finalised as usual.
+        """
+    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.

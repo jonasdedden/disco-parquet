@@ -1,5 +1,7 @@
 use crate::errors::{DiscoParquetError, IntoPyResult};
-use crate::parquet::parquet_dataset::PyUseMetadataFileParam;
+use crate::parquet::parquet_dataset::{
+    PyDatasetSource, PyUseMetadataFileParam, reject_storage_options,
+};
 use crate::parquet::write_options::{
     PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
 };
@@ -13,11 +15,11 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
 };
+use disco_parquet_core::parquet::output_sink::{FinishWrite, OutputSink};
 use disco_parquet_core::parquet::parquet_writer::{
-    DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
+    DatasetLocation, DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
 };
-use either::Either;
-use fs_err::File;
+use disco_parquet_core::storage::{is_url, store_from_url};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::inspect::PyStaticExpr;
 use pyo3::types::PyAnyMethods;
@@ -28,14 +30,58 @@ use pyo3::{
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::PyBinaryWrite;
 use std::collections::HashMap;
+use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-/// Where a `ParquetFileWriter` writes to: a local file, or a binary Python file-like object.
-/// Neither side is buffered here: arrow-rs wraps every sink in a `BufWriter` of its own
-/// (`TrackedWrite`), so each write to a file-like object is one buffer's worth, written under a
-/// single attach to Python however many `write()` calls it takes.
-type PyFileWriter = Either<File, PyBinaryWrite>;
+/// Where a `ParquetFileWriter` writes to: a local file or object store upload, or a binary Python
+/// file-like object. Neither is buffered here: arrow-rs wraps every sink in a `BufWriter` of its
+/// own (`TrackedWrite`), so each write to a file-like object is one buffer's worth, written under
+/// a single attach to Python however many `write()` calls it takes.
+enum PyFileWriter {
+    Sink(OutputSink),
+    FileLike(PyBinaryWrite),
+}
+
+impl Write for PyFileWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Sink(sink) => sink.write(buf),
+            Self::FileLike(file) => file.write(buf),
+        }
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Sink(sink) => sink.write_all(buf),
+            Self::FileLike(file) => file.write_all(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Sink(sink) => sink.flush(),
+            Self::FileLike(file) => file.flush(),
+        }
+    }
+}
+
+impl FinishWrite for PyFileWriter {
+    fn finish(self) -> Result<(), DiscoParquetError> {
+        match self {
+            Self::Sink(sink) => sink.finish(),
+            // Closing the file-like object is up to its owner, as before.
+            Self::FileLike(_) => Ok(()),
+        }
+    }
+
+    fn discards_on_error(&self) -> bool {
+        match self {
+            Self::Sink(sink) => sink.discards_on_error(),
+            Self::FileLike(_) => false,
+        }
+    }
+}
 
 /// Convert the Python-facing writer keyword arguments into core [`WriterOptions`].
 ///
@@ -74,8 +120,9 @@ pub(crate) fn build_writer_options(
     }
 }
 
-/// What `ParquetFileWriter(file)` accepts: a local path, or a binary file-like object.
+/// What `ParquetFileWriter(file)` accepts: a local path or URL, or a binary file-like object.
 pub enum PyFileWriterInput {
+    /// A path, or a URL: a `str` is extracted as a `PathBuf`, which keeps its text as given.
     Path(PathBuf),
     FileLike(PyBinaryWrite),
 }
@@ -219,11 +266,22 @@ fn write_stream(
 /// `__init__`: Initialize a new ParquetFileWriter.
 ///
 /// Args:
-///     file: Path or binary file-like object to write to. A file-like object needs a `write()`
-///         taking `bytes` (`flush()` is called if it has one); a text-mode stream or one that
-///         cannot be written raises `TypeError`, a closed file `ValueError`, before anything is
-///         written.
+///     file: Where to write the file: a local path, a binary file-like object, or a URL such as
+///         `"s3://bucket/path/file.parquet"`. Supported URL schemes are `s3://`, `gs://`,
+///         `az://`/`abfs://`/`abfss://`, `file://` and `memory://` (`http(s)://` is accepted too,
+///         but HTTP stores cannot take the multipart upload a file larger than 10 MiB needs). A
+///         URL is uploaded while it is written, with a multipart upload once it outgrows a 10 MiB
+///         buffer, so memory use stays bounded. The object only becomes visible when `close()`
+///         completes the upload. If writing fails, or the `with` block exits with an exception,
+///         the upload is aborted instead, so no partial object is left behind. A file-like object
+///         needs a `write()` taking `bytes` (`flush()` is called if it has one); a text-mode
+///         stream or one that cannot be written raises `TypeError`, a closed file `ValueError`,
+///         before anything is written.
 ///     schema: The schema in which the RecordBatches are encoded in.
+///     storage_options: Options for the object store of a URL `file`, passed to its
+///         `object_store` builder, e.g. `{"aws_region": "eu-west-1", "aws_endpoint":
+///         "http://localhost:9000"}`. Credentials not given here are read from the environment.
+///         Not allowed for any other `file`.
 ///     writer_version: Which parquet version will be written. Currently available are V1_0
 ///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
 ///         this can have significant benefits on both compression and performance metrics.
@@ -262,6 +320,26 @@ fn write_stream(
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
 
+/// A writer garbage-collected without `close()` drops its output unfinished, as it always has.
+/// For an object store that means aborting the upload over the network, which must not hold the
+/// GIL: the store may well be served from this very process (as in tests).
+impl Drop for PyParquetFileWriter {
+    fn drop(&mut self) {
+        if matches!(self.0.is_closed(), Ok(false)) {
+            Python::attach(|py| {
+                // A writer is often collected while an exception propagates (e.g. a failed call on
+                // a temporary). Abandoning can still call into Python, writing out what a
+                // file-like object's buffer holds, which must not run with that exception set.
+                let pending = PyErr::take(py);
+                py.detach(|| drop(self.0.abandon()));
+                if let Some(err) = pending {
+                    err.restore(py);
+                }
+            });
+        }
+    }
+}
+
 #[pymethods]
 impl PyParquetFileWriter {
     #[new]
@@ -269,6 +347,7 @@ impl PyParquetFileWriter {
         file,
         schema,
         *,
+        storage_options = None,
         writer_version = PyWriterVersion::from(DEFAULT_WRITER_VERSION),
         target_rows_per_row_group = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
         column_compression = None,
@@ -284,6 +363,7 @@ impl PyParquetFileWriter {
     fn try_new(
         file: PyFileWriterInput,
         schema: PyArrow<Schema>,
+        storage_options: Option<HashMap<String, String>>,
         writer_version: PyWriterVersion,
         target_rows_per_row_group: NonZeroUsize,
         column_compression: Option<HashMap<PyColumnPath, PyCompression>>,
@@ -295,12 +375,26 @@ impl PyParquetFileWriter {
         dictionary_page_size_limit: Option<NonZeroUsize>,
         coerce_types: Option<bool>,
     ) -> PyResult<Self> {
+        let url = match &file {
+            PyFileWriterInput::Path(path) => path.to_str().filter(|text| is_url(text)),
+            PyFileWriterInput::FileLike(_) => None,
+        };
+        let output = if let Some(url) = url {
+            let (store, path) =
+                store_from_url(url, storage_options.unwrap_or_default()).into_py()?;
+            PyFileWriter::Sink(OutputSink::remote(store, path))
+        } else {
+            reject_storage_options(storage_options.as_ref())?;
+            match file {
+                PyFileWriterInput::Path(path) => {
+                    PyFileWriter::Sink(OutputSink::create_local(path).into_py()?)
+                }
+                PyFileWriterInput::FileLike(file) => PyFileWriter::FileLike(file),
+            }
+        };
         Ok(Self(
             ParquetFileWriter::try_new(
-                match file {
-                    PyFileWriterInput::Path(path) => Either::Left(File::create(path)?),
-                    PyFileWriterInput::FileLike(file) => Either::Right(file),
-                },
+                output,
                 schema.0,
                 &build_writer_options(
                     writer_version,
@@ -323,8 +417,8 @@ impl PyParquetFileWriter {
     ///
     /// The recommended use of this class is as a context manager, which will close the file
     /// automatically.
-    fn close(&mut self) -> PyResult<()> {
-        self.0.close().into_py()
+    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.0.close().into_py())
     }
 
     /// Returns True if the file has already been closed.
@@ -336,13 +430,20 @@ impl PyParquetFileWriter {
         slf
     }
 
+    /// Closes the writer. When the block raised, an object store upload is aborted instead of
+    /// completed, so that no partial object becomes visible; a local file is finalised as usual.
     fn __exit__(
         &mut self,
-        _exc_type: Py<PyAny>,
+        py: Python<'_>,
+        exc_type: Py<PyAny>,
         _exc_val: Py<PyAny>,
         _exc_tb: Py<PyAny>,
     ) -> PyResult<()> {
-        self.close()
+        if exc_type.is_none(py) {
+            self.close(py)
+        } else {
+            py.detach(|| self.0.close_after_error().into_py())
+        }
     }
 
     /// Write a single RecordBatch to the Parquet file.
@@ -426,8 +527,20 @@ impl PyParquetFileWriter {
 /// `__init__`: Initialize a new ParquetDatasetWriter.
 ///
 /// Args:
-///     directory: Path to directory to write to.
+///     directory: Where to write the dataset: a local directory, created if missing, or the URL
+///         of a prefix, such as `"s3://bucket/path/dataset/"`. Supported URL schemes are `s3://`,
+///         `gs://`, `az://`/`abfs://`/`abfss://`, `file://` and `memory://` (`http(s)://` is
+///         accepted too, but HTTP stores cannot take the multipart upload a part file larger than
+///         10 MiB needs). Under a URL, each part file is uploaded while it is written, with a
+///         multipart upload once it outgrows a 10 MiB buffer, and only becomes visible once it is
+///         complete: when the writer rolls over to the next part, or on `close()`. If writing
+///         fails, or the `with` block exits with an exception, the open part's upload is aborted
+///         instead; parts completed before stay.
 ///     schema: The schema in which the RecordBatches are encoded in.
+///     storage_options: Options for the object store of a URL `directory`, passed to its
+///         `object_store` builder, e.g. `{"aws_region": "eu-west-1", "aws_endpoint":
+///         "http://localhost:9000"}`. Credentials not given here are read from the environment.
+///         Not allowed for a local `directory`.
 ///     writer_version: Which parquet version will be written. Currently available are V1_0
 ///         and V2_0, while libraries such as `pyarrow` & others seem to default to version 2, as
 ///         this can have significant benefits on both compression and performance metrics.
@@ -492,6 +605,33 @@ impl PyParquetFileWriter {
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
 
+/// See `Drop for PyParquetFileWriter`.
+impl Drop for PyParquetDatasetWriter {
+    fn drop(&mut self) {
+        if matches!(self.0.is_closed(), Ok(false)) {
+            Python::attach(|py| {
+                // A writer is often collected while an exception propagates (e.g. a failed call on
+                // a temporary). Abandoning can still call into Python, writing out what a
+                // file-like object's buffer holds, which must not run with that exception set.
+                let pending = PyErr::take(py);
+                py.detach(|| drop(self.0.abandon()));
+                if let Some(err) = pending {
+                    err.restore(py);
+                }
+            });
+        }
+    }
+}
+
+/// The sidecar file name `metadata_sidecar_file` asks for, if any.
+fn sidecar_name(metadata_sidecar_file: PyUseMetadataFileParam) -> Option<String> {
+    match metadata_sidecar_file {
+        PyUseMetadataFileParam::PathLike(name) => Some(name),
+        PyUseMetadataFileParam::Bool(true) => Some(DEFAULT_METADATA_FILE_NAME.to_owned()),
+        PyUseMetadataFileParam::Bool(false) => None,
+    }
+}
+
 #[pymethods]
 impl PyParquetDatasetWriter {
     #[allow(clippy::too_many_arguments)]
@@ -500,6 +640,7 @@ impl PyParquetDatasetWriter {
         directory,
         schema,
         *,
+        storage_options = None,
         writer_version = PyWriterVersion::from(DEFAULT_WRITER_VERSION),
         target_rows_per_row_group = DEFAULT_NUM_ROWS_PER_ROW_GROUP,
         target_rows_per_file = DEFAULT_NUM_ROWS_PER_FILE,
@@ -516,8 +657,9 @@ impl PyParquetDatasetWriter {
         metadata_sidecar_file = PyUseMetadataFileParam::Bool(false),
     ))]
     fn try_new(
-        directory: PathBuf,
+        directory: PyDatasetSource,
         schema: PyArrow<Schema>,
+        storage_options: Option<HashMap<String, String>>,
         writer_version: PyWriterVersion,
         target_rows_per_row_group: NonZeroUsize,
         target_rows_per_file: NonZeroUsize,
@@ -533,14 +675,20 @@ impl PyParquetDatasetWriter {
         num_expected_files: Option<usize>,
         metadata_sidecar_file: PyUseMetadataFileParam,
     ) -> PyResult<Self> {
-        let metadata_sidecar_file = match metadata_sidecar_file {
-            PyUseMetadataFileParam::PathLike(name) => Some(name),
-            PyUseMetadataFileParam::Bool(true) => Some(DEFAULT_METADATA_FILE_NAME.to_owned()),
-            PyUseMetadataFileParam::Bool(false) => None,
+        let location = match directory {
+            PyDatasetSource::Url(url) => {
+                let (store, prefix) =
+                    store_from_url(&url, storage_options.unwrap_or_default()).into_py()?;
+                DatasetLocation::Remote { store, prefix }
+            }
+            PyDatasetSource::Path(path) => {
+                reject_storage_options(storage_options.as_ref())?;
+                DatasetLocation::Local(path)
+            }
         };
         Ok(Self(
-            ParquetDatasetWriter::try_new(
-                directory,
+            ParquetDatasetWriter::try_new_at(
+                location,
                 SchemaRef::new(schema.0),
                 &build_writer_options(
                     writer_version,
@@ -560,7 +708,9 @@ impl PyParquetDatasetWriter {
                     num_expected_files,
                 },
             )
-            .and_then(|writer| writer.with_metadata_sidecar_file(metadata_sidecar_file))
+            .and_then(|writer| {
+                writer.with_metadata_sidecar_file(sidecar_name(metadata_sidecar_file))
+            })
             .into_py()?,
         ))
     }
@@ -571,8 +721,8 @@ impl PyParquetDatasetWriter {
     ///
     /// The recommended use of this class is as a context manager, which will close the file
     /// automatically.
-    pub fn close(&mut self) -> PyResult<()> {
-        self.0.close().into_py()
+    pub fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.0.close().into_py())
     }
 
     /// Returns True if the dataset writer has already been closed.
@@ -584,13 +734,20 @@ impl PyParquetDatasetWriter {
         slf
     }
 
+    /// Closes the writer. When the block raised, an object store upload is aborted instead of
+    /// completed, so that no partial object becomes visible; a local file is finalised as usual.
     fn __exit__(
         &mut self,
-        _exc_type: Py<PyAny>,
+        py: Python<'_>,
+        exc_type: Py<PyAny>,
         _exc_val: Py<PyAny>,
         _exc_tb: Py<PyAny>,
     ) -> PyResult<()> {
-        self.close()
+        if exc_type.is_none(py) {
+            self.close(py)
+        } else {
+            py.detach(|| self.0.close_after_error().into_py())
+        }
     }
 
     /// Write a single RecordBatch to the Parquet dataset.

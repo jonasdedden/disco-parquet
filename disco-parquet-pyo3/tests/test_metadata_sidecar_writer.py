@@ -205,3 +205,20 @@ def test_sidecar_name_must_not_be_a_parquet_file(tmp_path: Path, name: str) -> N
     with pytest.raises(ValueError, match="must not end in '.parquet'"):
         ParquetDatasetWriter(tmp_path, SCHEMA, metadata_sidecar_file=name)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("write_first", [True, False])
+def test_exception_in_with_block_writes_no_sidecar(tmp_path: Path, write_first: bool) -> None:
+    """The dataset is incomplete, so no sidecar may present it as complete. The rows written so
+    far are kept in a finalised part, and no empty part is made up."""
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        ParquetDatasetWriter(tmp_path, SCHEMA, metadata_sidecar_file=True) as writer,
+    ):
+        if write_first:
+            writer.write_batch(make_batch(0, 5))
+        raise RuntimeError("boom")
+    expected = ["part-1.parquet"] if write_first else []
+    assert sorted(p.name for p in tmp_path.iterdir()) == expected
+    if write_first:
+        assert pyarrow.parquet.read_table(tmp_path / "part-1.parquet").num_rows == 5
