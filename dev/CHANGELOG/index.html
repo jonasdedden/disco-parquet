@@ -2174,6 +2174,14 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>write_table(table)</code> and <code>write(data)</code> on <code>ParquetFileWriter</code> and <code>ParquetDatasetWriter</code>, as on
+  pyarrow's <code>ParquetWriter</code>. <code>write_table</code> takes a <code>pyarrow.Table</code> or any Arrow stream
+  (<code>__arrow_c_stream__</code>: a <code>RecordBatchReader</code>, a polars DataFrame, arro3 objects, ...) and writes
+  it batch by batch, without the GIL, through the same path as <code>write_batch</code>, so the dataset writer
+  still splits it into files and row groups by its targets. <code>write</code> takes either a stream or a
+  single batch (<code>__arrow_c_array__</code>), preferring the stream when an object offers both. If the
+  stream itself fails part-way, a <code>ValueError</code> carrying its message is raised and the writer is
+  left as after a failed <code>write_batch</code>: closed, with the partial output not finalised.</li>
 <li><code>FileRecordBatchIterator</code> and <code>DatasetRecordBatchIterator</code>, which <code>read_row_batches</code> returns,
   are exported from <code>disco.parquet</code>, so they can be used in annotations.</li>
 <li>A documentation site at <a href="https://jonasdedden.github.io/disco-parquet/">https://jonasdedden.github.io/disco-parquet/</a>, built with ProperDocs
@@ -2226,6 +2234,9 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
   network-backed one has, reading that file drops from 261 ms to 22 ms.</li>
+<li>The writers refuse a batch whose columns differ from the writer's schema by name or order with a
+  <code>ValueError</code>, as pyarrow does. arrow-rs only compares column types, so a batch with columns
+  <code>b, a</code> written to a schema <code>a, b</code> of the same types used to be written into the wrong columns.</li>
 <li>Reading a remote file's footer is retried on transient object store failures, as intended.
   The retry only fired for object store errors, but those always arrived wrapped in a Parquet
   error, so it never fired. For the same reason, a failing remote read now raises <code>OSError</code>

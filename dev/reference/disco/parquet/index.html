@@ -1159,10 +1159,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetFileWriter.write" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#disco.parquet.ParquetFileWriter.write_batch" class="md-nav__link">
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write_batch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetFileWriter.write_table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write_table
       
     </span>
   </a>
@@ -1209,10 +1231,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetDatasetWriter.write" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#disco.parquet.ParquetDatasetWriter.write_batch" class="md-nav__link">
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write_batch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.ParquetDatasetWriter.write_table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;write_table
       
     </span>
   </a>
@@ -4472,6 +4516,59 @@ automatically.</p>
 <div class="doc doc-object doc-function">
 
 
+<h4 id="disco.parquet.ParquetFileWriter.write" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write</span>
+
+
+<a href="#disco.parquet.ParquetFileWriter.write" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">write</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.RecordBatch" href="https://arrow.apache.org/docs/python/generated/pyarrow.RecordBatch.html#pyarrow.RecordBatch">RecordBatch</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowArrayExportable (disco.parquet.protocols.ArrowArrayExportable)" href="protocols/#disco.parquet.protocols.ArrowArrayExportable">ArrowArrayExportable</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Write a RecordBatch, a Table or any other Arrow data to the Parquet file.</p>
+<p>An object implementing <code>__arrow_c_stream__</code> is written as <code>write_table</code> does, otherwise one
+implementing <code>__arrow_c_array__</code> is written as <code>write_batch</code> does.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>data</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.RecordBatch" href="https://arrow.apache.org/docs/python/generated/pyarrow.RecordBatch.html#pyarrow.RecordBatch">RecordBatch</a> | <a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a> | <a class="autorefs autorefs-internal" title="            ArrowArrayExportable (disco.parquet.protocols.ArrowArrayExportable)" href="protocols/#disco.parquet.protocols.ArrowArrayExportable">ArrowArrayExportable</a> | <a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The data to write.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h4 id="disco.parquet.ParquetFileWriter.write_batch" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write_batch</span>
 
@@ -4506,6 +4603,66 @@ automatically.</p>
             <td>
               <div class="doc-md-description">
                 <p>The RecordBatch to write.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="disco.parquet.ParquetFileWriter.write_table" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write_table</span>
+
+
+<a href="#disco.parquet.ParquetFileWriter.write_table" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">write_table</span><span class="p">(</span><span class="n">table</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet file.</p>
+<p>The stream is consumed batch by batch, each written as <code>write_batch</code> would write it, so
+it never has to fit into memory as a whole. An empty stream writes nothing.</p>
+<p>The stream's columns have to be the writer's, by name and position, even when it is empty;
+otherwise a <code>ValueError</code> is raised before anything is written.</p>
+<p>If the stream itself raises part-way, a <code>ValueError</code> carrying its message is raised here
+(the original exception type does not survive the Arrow C stream interface), and the writer
+is left as after a failed <code>write_batch</code>: it refuses further writes, and the rows written so
+far are not finalised.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>table</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a> | <a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The Table, or any object implementing <code>__arrow_c_stream__</code> (e.g. a
+<code>pyarrow.RecordBatchReader</code> or a polars DataFrame), to write.</p>
               </div>
             </td>
             <td>
@@ -4925,6 +5082,59 @@ automatically.</p>
 <div class="doc doc-object doc-function">
 
 
+<h4 id="disco.parquet.ParquetDatasetWriter.write" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write</span>
+
+
+<a href="#disco.parquet.ParquetDatasetWriter.write" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">write</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.RecordBatch" href="https://arrow.apache.org/docs/python/generated/pyarrow.RecordBatch.html#pyarrow.RecordBatch">RecordBatch</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowArrayExportable (disco.parquet.protocols.ArrowArrayExportable)" href="protocols/#disco.parquet.protocols.ArrowArrayExportable">ArrowArrayExportable</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Write a RecordBatch, a Table or any other Arrow data to the Parquet dataset.</p>
+<p>An object implementing <code>__arrow_c_stream__</code> is written as <code>write_table</code> does, otherwise one
+implementing <code>__arrow_c_array__</code> is written as <code>write_batch</code> does.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>data</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.RecordBatch" href="https://arrow.apache.org/docs/python/generated/pyarrow.RecordBatch.html#pyarrow.RecordBatch">RecordBatch</a> | <a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a> | <a class="autorefs autorefs-internal" title="            ArrowArrayExportable (disco.parquet.protocols.ArrowArrayExportable)" href="protocols/#disco.parquet.protocols.ArrowArrayExportable">ArrowArrayExportable</a> | <a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The data to write.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h4 id="disco.parquet.ParquetDatasetWriter.write_batch" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write_batch</span>
 
@@ -4959,6 +5169,66 @@ automatically.</p>
             <td>
               <div class="doc-md-description">
                 <p>The RecordBatch to write.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="disco.parquet.ParquetDatasetWriter.write_table" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">write_table</span>
+
+
+<a href="#disco.parquet.ParquetDatasetWriter.write_table" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">write_table</span><span class="p">(</span><span class="n">table</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet dataset.</p>
+<p>The stream is consumed batch by batch, each written as <code>write_batch</code> would write it, so
+it never has to fit into memory as a whole. An empty stream writes nothing.</p>
+<p>The stream's columns have to be the writer's, by name and position, even when it is empty;
+otherwise a <code>ValueError</code> is raised before anything is written.</p>
+<p>If the stream itself raises part-way, a <code>ValueError</code> carrying its message is raised here
+(the original exception type does not survive the Arrow C stream interface), and the writer
+is left as after a failed <code>write_batch</code>: it refuses further writes, and the rows written so
+far are not finalised.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>table</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="pyarrow.Table" href="https://arrow.apache.org/docs/python/generated/pyarrow.Table.html#pyarrow.Table">Table</a> | <a class="autorefs autorefs-internal" title="            ArrowStreamExportable (disco.parquet.protocols.ArrowStreamExportable)" href="protocols/#disco.parquet.protocols.ArrowStreamExportable">ArrowStreamExportable</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The Table, or any object implementing <code>__arrow_c_stream__</code> (e.g. a
+<code>pyarrow.RecordBatchReader</code> or a polars DataFrame), to write.</p>
               </div>
             </td>
             <td>
