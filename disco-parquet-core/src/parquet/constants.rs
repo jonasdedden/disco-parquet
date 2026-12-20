@@ -18,4 +18,3 @@ pub const DEFAULT_COMPRESSION: Compression = Compression::SNAPPY;
 pub const DEFAULT_STATISTICS_TRUNCATE_LENGTH: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 pub const DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 pub const DEFAULT_WRITER_VERSION: WriterVersion = WriterVersion::PARQUET_2_0;
-pub const DEFAULT_FILE_BUFFER_SIZE: usize = 1024 * 1024; // 1 MiB

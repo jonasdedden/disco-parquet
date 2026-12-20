@@ -31,7 +31,6 @@ use backon::Retryable;
 pub struct LocalDatasetState {
     pub source: PathBuf,
     pub exclude_files: Option<Vec<PathBuf>>,
-    pub file_buffer_size: Option<usize>,
     cached_files: ArcSwapOption<Vec<PathBuf>>,
 }
 
@@ -242,7 +241,6 @@ impl ParquetDataset {
         metadata_sidecar_file: UseMetadataFileParam,
         max_concurrent_io_ops: usize,
         exclude_files: Option<Vec<PathBuf>>,
-        file_buffer_size: Option<usize>,
     ) -> Result<Self, DiscoParquetError> {
         if !fs_err::metadata(&source)
             .map_err(DiscoParquetError::from)?
@@ -268,7 +266,6 @@ impl ParquetDataset {
             source: DatasetSource::Local(LocalDatasetState {
                 source,
                 exclude_files,
-                file_buffer_size,
                 cached_files: ArcSwapOption::empty(),
             }),
             max_concurrent_io_ops,

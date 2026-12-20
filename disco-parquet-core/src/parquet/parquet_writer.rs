@@ -1,7 +1,7 @@
 use crate::errors::DiscoParquetError;
-use crate::utils::fileutils::FileWriter;
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Metadata, Schema, SchemaRef};
+use fs_err::File;
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_writer::ArrowWriterOptions;
 use parquet::basic::Compression;
@@ -69,7 +69,6 @@ pub struct DatasetWriterOptions {
     pub filename_index_digits: Option<usize>,
     /// When set, output filenames gain a `-of-{n}` suffix.
     pub num_expected_files: Option<usize>,
-    pub file_buffer_size: Option<usize>,
 }
 
 /// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
@@ -195,7 +194,7 @@ impl Log10Ceil for usize {
 }
 
 pub struct IndexedWriter {
-    pub writer: ArrowWriter<FileWriter>,
+    pub writer: ArrowWriter<File>,
     pub index: usize,
 }
 
@@ -220,7 +219,6 @@ struct DatasetWriterProperties {
     target_rows_per_file: NonZeroUsize,
     filename_index_digits: Option<usize>,
     num_expected_files: Option<usize>,
-    file_buffer_size: Option<usize>,
 }
 
 pub struct ParquetDatasetWriter {
@@ -252,7 +250,6 @@ impl ParquetDatasetWriter {
                 .num_expected_files
                 .map(|num| (num + 1).log10_ceil())),
             num_expected_files: dataset_options.num_expected_files,
-            file_buffer_size: dataset_options.file_buffer_size,
         };
 
         // Create the output directory once, here, rather than each time a part file is opened.
@@ -296,7 +293,9 @@ impl ParquetDatasetWriter {
                         self.props.filename_index_digits,
                         self.props.num_expected_files,
                     );
-                    FileWriter::new(path, self.props.file_buffer_size)?
+                    // Unbuffered on purpose: arrow-rs already wraps every sink in a `BufWriter`
+                    // (`TrackedWrite`), so a second buffer here only copied the bytes once more.
+                    File::create(path)?
                 },
                 Arc::clone(&self.schema),
                 Some(self.props.file_writer_properties.clone()),

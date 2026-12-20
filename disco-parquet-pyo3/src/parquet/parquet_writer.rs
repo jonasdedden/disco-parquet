@@ -6,22 +6,23 @@ use crate::utils::pyarrow::PyArrow;
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Schema, SchemaRef};
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_FILE_BUFFER_SIZE,
-    DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
-    DEFAULT_WRITER_VERSION,
+    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_NUM_ROWS_PER_FILE,
+    DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
 };
 use disco_parquet_core::parquet::parquet_writer::{
     DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
 };
-use disco_parquet_core::utils::fileutils::FileWriter;
 use either::Either;
+use fs_err::File;
 use pyo3::{FromPyObject, Py, PyAny, PyResult, Python, pyclass, pymethods};
 use pyo3_file::PyFileLikeObject;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-type PyFileWriter = Either<FileWriter, PyFileLikeObject>;
+/// Where a `ParquetFileWriter` writes to. Neither side is buffered here: arrow-rs wraps every sink
+/// in a `BufWriter` of its own (`TrackedWrite`).
+type PyFileWriter = Either<File, PyFileLikeObject>;
 
 /// Convert the Python-facing writer keyword arguments into core [`WriterOptions`].
 ///
@@ -139,12 +140,6 @@ pub enum PyFileWriterInput {
 ///           read by more readers, but potentially lose information in the process, for example by
 ///           renaming the internal field names of `List` and `Map` types if necessary to match what
 ///           is required by the newest Parquet specification.
-///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
-///         here coalesces many small writes into few large ones without ever transferring a byte
-///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-///         `None` will disable buffering. If `file` is a Python file descriptor, buffering is
-///         skipped because it's assumed the underlying Python object already uses buffering.
-///         Defaults to 1 MiB.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
@@ -166,7 +161,6 @@ impl PyParquetFileWriter {
         data_page_size_limit = None,
         dictionary_page_size_limit = None,
         coerce_types = None,
-        file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE),
     ))]
     #[allow(clippy::too_many_arguments)]
     fn try_new(
@@ -182,17 +176,12 @@ impl PyParquetFileWriter {
         data_page_size_limit: Option<NonZeroUsize>,
         dictionary_page_size_limit: Option<NonZeroUsize>,
         coerce_types: Option<bool>,
-        file_buffer_size: Option<usize>,
     ) -> PyResult<Self> {
         Ok(Self(
             ParquetFileWriter::try_new(
                 match file {
-                    PyFileWriterInput::String(string) => {
-                        Either::Left(FileWriter::new(PathBuf::from(string), file_buffer_size)?)
-                    }
-                    PyFileWriterInput::PathBuf(path) => {
-                        Either::Left(FileWriter::new(path, file_buffer_size)?)
-                    }
+                    PyFileWriterInput::String(string) => Either::Left(File::create(string)?),
+                    PyFileWriterInput::PathBuf(path) => Either::Left(File::create(path)?),
                     PyFileWriterInput::PyFileLike(pyfile) => Either::Right(pyfile),
                 },
                 schema.0,
@@ -330,10 +319,6 @@ impl PyParquetFileWriter {
 ///         For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
 ///         in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
 ///         `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
-///     file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
-///         here coalesces many small writes into few large ones without ever transferring a byte
-///         twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-///         `None` will disable buffering. Defaults to 1 MiB.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
@@ -359,7 +344,6 @@ impl PyParquetDatasetWriter {
         coerce_types = None,
         filename_index_digits = None,
         num_expected_files = None,
-        file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE),
     ))]
     fn try_new(
         directory: PathBuf,
@@ -377,7 +361,6 @@ impl PyParquetDatasetWriter {
         coerce_types: Option<bool>,
         filename_index_digits: Option<usize>,
         num_expected_files: Option<usize>,
-        file_buffer_size: Option<usize>,
     ) -> PyResult<Self> {
         Ok(Self(
             ParquetDatasetWriter::try_new(
@@ -399,7 +382,6 @@ impl PyParquetDatasetWriter {
                     target_rows_per_file,
                     filename_index_digits,
                     num_expected_files,
-                    file_buffer_size,
                 },
             )
             .into_py()?,

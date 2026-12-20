@@ -34,17 +34,11 @@ pub enum FileSource {
 pub struct ParquetFile {
     pub source: FileSource,
     pub(crate) cached_metadata: Option<ArrowReaderMetadata>,
-    /// Buffer size used when opening local files for reading.
-    /// `None` disables buffering. Ignored for remote sources.
-    pub file_buffer_size: Option<usize>,
 }
 
 impl ParquetFile {
     /// Open a local Parquet file by path.
-    pub fn new(
-        source: PathBuf,
-        file_buffer_size: Option<usize>,
-    ) -> Result<Self, DiscoParquetError> {
+    pub fn new(source: PathBuf) -> Result<Self, DiscoParquetError> {
         let meta = fs_err::metadata(&source)?;
         if !meta.is_file() {
             return Err(DiscoParquetError::InvalidParquetFileSource(source));
@@ -52,7 +46,6 @@ impl ParquetFile {
         Ok(Self {
             source: FileSource::Local(source),
             cached_metadata: None,
-            file_buffer_size,
         })
     }
 
@@ -65,7 +58,6 @@ impl ParquetFile {
                 content_length: remote.content_length,
             },
             cached_metadata: None,
-            file_buffer_size: None,
         }
     }
 

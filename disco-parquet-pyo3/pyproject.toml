@@ -62,7 +62,7 @@ features = ["pyo3/extension-module"]
 
 [tool.pytest]
 markers = [
-    "file_buffering: Tests for number of IO syscalls which require having `strace` available"
+    "io_syscalls: Tests for number of IO syscalls which require having `strace` available"
 ]
 
 [tool.mypy]

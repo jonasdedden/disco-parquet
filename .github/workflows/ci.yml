@@ -163,24 +163,8 @@ jobs:
         working-directory: disco-parquet-pyo3
 
   python-test:
-    # Sharded because the two halves are almost exactly balanced (60s and 51s locally), so running
-    # them in parallel roughly halves this job, which is the whole workflow's critical path. The
-    # marker expression goes through PYTEST_ADDOPTS rather than `just test '-m ...'` because a quoted
-    # space does not survive just's nested interpolation into the recipe.
-    name: Python tests (${{ matrix.name }})
+    name: Python tests
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: syscall counting
-            addopts: -m file_buffering
-            # strace is installed below, so not one of these may skip.
-            expected-summary: "[0-9]+ passed, [0-9]+ deselected"
-          - name: everything else
-            addopts: -m "not file_buffering"
-            # Exactly one test in the suite skips unconditionally.
-            expected-summary: "[0-9]+ passed, 1 skipped"
     steps:
       - uses: actions/checkout@v7
       # Building the extension module means this job needs the Rust toolchain too, and benefits from
@@ -190,8 +174,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          # Both shards compile the same extension, so they should share one cache entry rather than
-          # each keeping its own copy.
           shared-key: python-test
       - uses: astral-sh/setup-uv@v7
         with:
@@ -200,7 +182,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just
-      # The `file_buffering` tests assert exact syscall counts and byte volumes, which is how read
+      # The `io_syscalls` tests assert exact syscall counts and byte volumes, which is how read
       # amplification is caught. They skip themselves when `strace` is missing, so it has to be
       # installed here or that coverage quietly disappears.
       - name: Install strace
@@ -212,8 +194,6 @@ jobs:
 
       - name: Run the test suite
         working-directory: disco-parquet-pyo3
-        env:
-          PYTEST_ADDOPTS: ${{ matrix.addopts }}
         # `just test` is piped into `tee`, and without pipefail a failing pytest would be masked by
         # the successful tee.
         shell: bash
@@ -224,6 +204,7 @@ jobs:
       - name: Assert the expected tests ran rather than skipped
         working-directory: disco-parquet-pyo3
         # A skipped test is indistinguishable from a passing one in the exit code, so pin the shape
-        # of the summary line. If this fails after deliberately adding or removing a skip, update
-        # the shard's `expected-summary`.
-        run: grep -Eq "${{ matrix.expected-summary }}" test-output.txt
+        # of the summary line: exactly one test in the suite skips unconditionally, so a missing
+        # `strace` (which skips the `io_syscalls` tests) shows up here as more than one. If this
+        # fails after deliberately adding or removing a skip, update the count.
+        run: grep -Eq "[0-9]+ passed, 1 skipped" test-output.txt

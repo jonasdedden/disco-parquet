@@ -398,22 +398,12 @@ def test_writer_version(tmp_path: Path, writer_version: WriterVersion) -> None:
 
 
 @requires_strace
-@pytest.mark.file_buffering
-# Since arrow-rs 60 (apache/arrow-rs#10353) buffered pages are spliced with `write_all` instead of
-# `io::copy`, whose internal 8 KiB buffer is what used to make the syscall count scale with
-# `file_buffer_size` (on 59.1.0 this swept 1026 → 513 → 9 → 1). It now takes 3 writes at any buffer
-# size below the whole file, and 1 once a single buffer holds it.
-@pytest.mark.parametrize(
-    "file_buffer_size,expected_write_syscalls",
-    [
-        (None, 3),
-        (1, 3),
-        (16 * 1024, 3),
-        (1024**2, 3),
-        (16 * 1024**2, 1),
-    ],
-)
-def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, expected_write_syscalls: int) -> None:
+@pytest.mark.io_syscalls
+# The writer adds no buffer of its own: arrow-rs wraps every sink in a `BufWriter` (`TrackedWrite`),
+# and since arrow-rs 60 (apache/arrow-rs#10353) pages are spliced with `write_all` rather than
+# `io::copy` and its 8 KiB chunks. Measured on 60, an extra buffer of 1 B to 1 MiB on top changed
+# nothing (3 writes), so a large write count here is a regression in arrow-rs, not in us.
+def test_write_file_io(tmp_path: Path) -> None:
     num_rows = 10
     length_string = 8 * 1024**2
     file_path = tmp_path / "test.parquet"
@@ -448,7 +438,7 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
         random_string = "".join(random.choice(string.printable) for _ in range({length_string}))
         record_batch = pyarrow.RecordBatch.from_pydict({{"A": [random_string] * {num_rows}}}, schema=schema)
 
-        with ParquetFileWriter({repr(str(file_path))}, schema, file_buffer_size={file_buffer_size}, dictionary_page_size_limit={dictionary_page_size_limit}) as writer:
+        with ParquetFileWriter({repr(str(file_path))}, schema, dictionary_page_size_limit={dictionary_page_size_limit}) as writer:
             writer.write_batch(record_batch)
         """
         )
@@ -457,32 +447,20 @@ def test_write_file_with_io_buffering(tmp_path: Path, file_buffer_size: int, exp
     io_stats = trace_io_syscalls(helper_script, file_path)
 
     assert io_stats.events == {
-        IOEvent.WRITE: expected_write_syscalls,
+        IOEvent.WRITE: 3,
         IOEvent.OPENAT: 1,
         IOEvent.CLOSE: 1,
         IOEvent.FCNTL: 1,
     }
-    # Output is written strictly sequentially, so buffering must only ever coalesce writes, never
-    # repeat one: whatever the buffer size, exactly the file gets written and nothing more.
+    # Output is written strictly sequentially, so exactly the file gets written and nothing more.
     assert io_stats.total_bytes_transferred() == file_path.stat().st_size
     assert io_stats.total_bytes_requested() == file_path.stat().st_size
 
 
 @requires_strace
-@pytest.mark.file_buffering
-# Ten files' worth of the same counts as `test_write_file_with_io_buffering`; see the note there
-# for why the sweep flattened.
-@pytest.mark.parametrize(
-    "file_buffer_size,expected_write_syscalls",
-    [
-        (None, 30),
-        (1, 30),
-        (16 * 1024, 30),
-        (1024**2, 30),
-        (16 * 1024**2, 10),
-    ],
-)
-def test_write_dataset_with_io_buffering(tmp_path: Path, file_buffer_size: int, expected_write_syscalls: int) -> None:
+@pytest.mark.io_syscalls
+# Ten files' worth of the same counts as `test_write_file_io`; see the note there.
+def test_write_dataset_io(tmp_path: Path) -> None:
     num_rows = 10
     length_string = 8 * 1024**2
     dataset_path = tmp_path / "dataset"
@@ -501,7 +479,7 @@ def test_write_dataset_with_io_buffering(tmp_path: Path, file_buffer_size: int, 
         random_string = "".join(random.choice(string.printable) for _ in range({length_string}))
         record_batch = pyarrow.RecordBatch.from_pydict({{"A": [random_string] * {num_rows}}}, schema=schema)
 
-        with ParquetDatasetWriter({repr(str(dataset_path))}, schema, target_rows_per_row_group=1, target_rows_per_file=1, file_buffer_size={file_buffer_size}) as writer:
+        with ParquetDatasetWriter({repr(str(dataset_path))}, schema, target_rows_per_row_group=1, target_rows_per_file=1) as writer:
             writer.write_batch(record_batch)
         """
         )
@@ -512,7 +490,7 @@ def test_write_dataset_with_io_buffering(tmp_path: Path, file_buffer_size: int, 
     assert io_stats.events == {
         IOEvent.CLOSE: 10,
         IOEvent.OPENAT: 10,
-        IOEvent.WRITE: expected_write_syscalls,
+        IOEvent.WRITE: 30,
         IOEvent.FCNTL: 10,
     }
     dataset_bytes = sum(file.stat().st_size for file in dataset_path.glob("*.parquet"))

@@ -11,8 +11,8 @@ use crate::parquet::metadata_reader::PyParquetMetadata;
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_FILE_BUFFER_SIZE, DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME,
-    DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
+    DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME, DEFAULT_PREFETCH_FILES,
+    DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
@@ -50,11 +50,6 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 ///         filesystems for example).
 ///     exclude_files: Files to exclude from the dataset, either relative to the dataset `source`
 ///         or absolute.
-///     file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
-///         local file. Column data is fetched exactly, in one positioned read per range, so it is
-///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
-///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
-///         read-ahead entirely.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetDataset")]
 pub struct PyParquetDataset(pub ParquetDataset);
@@ -116,21 +111,18 @@ impl PyParquetDataset {
         metadata_sidecar_file=PyUseMetadataFileParam::Bool(false),
         max_concurrent_io_ops=DEFAULT_MAX_CONCURRENT_IO_OPS,
         exclude_files=None,
-        file_buffer_size=DEFAULT_FILE_BUFFER_SIZE,
     ))]
     fn new(
         source: PathBuf,
         metadata_sidecar_file: PyUseMetadataFileParam,
         max_concurrent_io_ops: usize,
         exclude_files: Option<Vec<PathBuf>>,
-        file_buffer_size: Option<usize>,
     ) -> Result<Self, PyDiscoParquetError> {
         Ok(Self(ParquetDataset::new(
             source,
             metadata_sidecar_file.into(),
             max_concurrent_io_ops,
             exclude_files,
-            file_buffer_size,
         )?))
     }
 
