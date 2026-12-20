@@ -105,11 +105,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
-- `ParquetDataset.read()` now reads up to four local files concurrently. Set
-  `max_concurrent_io_ops=1` for serial reads.
 - `ParquetFile.read()`, `ParquetFile.read_row_groups()` and `ParquetDataset.read()` decode the row
-  groups of a file in parallel (up to four at once locally, eight for a remote file), so that a
-  single large file no longer decodes on one thread. Reading one local file of 90 MiB went from
+  groups of a file, and the files of a local dataset, in parallel (up to four at once locally,
+  eight for a remote file), so that a single large file no longer decodes on one thread. Set
+  `max_concurrent_io_ops=1` for serial dataset reads. Reading one local file of 90 MiB went from
   143 ms to 47 ms, the same file from S3 from 96 ms to 40 ms.
 - Iterating over a local file or dataset decodes on a background thread, one batch
   (`read_ahead_batches`) ahead of the consumer, so that decoding overlaps with the consumer's work:
@@ -128,10 +127,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
 - Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
   20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
-  small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetched files
-  share a 64 MiB budget for speculative reads in addition to each file's current row group.
-- Remote files are decoded on as many threads as there are CPUs, rather than on 2, so that the
-  files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
+  small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetching starts with
+  the first batch asked for. Prefetched files share a 64 MiB budget for speculative reads in
+  addition to each file's current row group.
+- Remote files are decoded on as many threads as there are CPUs (or `TOKIO_WORKER_THREADS`),
+  rather than on 2, so that the files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
   40 ms.
 - The extension allocates with mimalloc. With glibc's allocator, memory allocated on one thread
   and freed on another spread over per-thread arenas: reading one 90 MiB file from S3 on more
@@ -147,8 +147,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `read()` and iteration use those bytes instead of fetching them again.
 - Remote files are read with fewer round trips (#28):
   - The next row groups are fetched while the current one is decoded: up to 8 row groups and
-    64 MiB ahead, each row group with one `get_ranges` call, by following the scan plan of
-    arrow-rs' push decoder. Before, every row group waited for its own round trip.
+    64 MiB ahead, and always the next one however large, each row group with one `get_ranges`
+    call, by following the scan plan of arrow-rs' push decoder. Before, every row group waited
+    for its own round trip.
   - The footer is read with one request for the last 64 KiB, instead of one for the 8-byte tail
     and another for the metadata.
   - With 20 ms of added latency, reading a 90 MiB file of 16 row groups from S3 went from 954 ms
@@ -157,6 +158,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - `ParquetFile` reads its footer once and keeps it, as pyarrow's `ParquetFile` does: `metadata()`
   and every read after the first reuse it, where each used to read it again (a request each for a
   remote file). `clear_metadata_cache()` forgets it, e.g. after the file was rewritten.
+- `populate_metadata_cache()` loads the page indexes it is asked for from remote files, buffers
+  and Python file-like objects too, not only from local paths.
 - Reading from a Python file object, or from a buffer, takes a few large reads instead of thousands
   of small ones (#27). The data of a row group's column chunks is read with one call per run of
   nearby ranges (within 1 MiB), and the footer with one call (the last 64 KiB), where arrow-rs'

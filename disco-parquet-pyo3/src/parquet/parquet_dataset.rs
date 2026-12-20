@@ -60,9 +60,10 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 ///         pays off for datasets of many files on storage with slow access, at the cost of
 ///         holding the whole sidecar in memory.
 ///     exclude_files: Files to leave out of the dataset.
-///     max_concurrent_io_ops: Maximum number of files to read concurrently for `metadata()`, and
-///         of row groups to read and decode concurrently for `read()`. Local `read()` uses at
-///         most four workers. Set to 1 to read serially.
+///     max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads
+///         for `metadata()`, and row groups `read()` reads and decodes at once (at most four for
+///         a local `source`). Lower it for storage that is easily overloaded, such as network
+///         filesystems; 1 reads serially.
 ///     prefetch_files: How many files iterating opens and starts reading and decoding ahead
 ///         of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
 ///         to 1 for a directory, where opening a file is cheap and each file decoded ahead holds

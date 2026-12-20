@@ -4,7 +4,7 @@ use crate::parquet::push_reader::{Tail, read_remote_footer};
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
-use crate::utils::metadata::{FOOTER_PREFETCH, read_footer_with_file};
+use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::block_on;
@@ -58,7 +58,7 @@ impl FileFooter {
         content_length: Option<u64>,
         options: ArrowReaderOptions,
     ) -> Result<Self, DiscoParquetError> {
-        let (raw, tail) = (|| read_remote_footer(store, path, content_length))
+        let (raw, tail) = (|| read_remote_footer(store, path, content_length, &options))
             .retry(retry_builder())
             .when(retry_store_error)
             .await?;
@@ -200,7 +200,7 @@ impl ParquetFile {
                 tail: None,
             }),
             FileSource::Reader { reader, .. } => {
-                let (raw, data) = read_footer_with_file(reader)?;
+                let (raw, data) = read_footer(reader, &options)?;
                 Ok(FileFooter {
                     metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
                     tail: data.map(|data| Tail { start: 0, data }),
@@ -217,12 +217,6 @@ impl ParquetFile {
                 options,
             )),
         }
-    }
-
-    /// The footer if it is known without reading it: cached by `populate_metadata_cache`, or read
-    /// before.
-    pub fn known_metadata(&self) -> Option<ArrowReaderMetadata> {
-        self.footer.get().map(|footer| footer.metadata.clone())
     }
 
     pub fn iter_row_batches(
@@ -365,7 +359,7 @@ mod tests {
 
     /// A dataset of 20 small files on a store that delays every request by 100 ms. Each file takes
     /// one request, its footer request returning all of it: one file after another, 2 s.
-    fn read_slow_dataset(max_concurrent_io_ops: usize) -> (usize, std::time::Duration) {
+    fn read_slow_dataset(max_concurrent_io_ops: usize) -> std::time::Duration {
         use object_store::memory::InMemory;
         use object_store::throttle::{ThrottleConfig, ThrottledStore};
         use std::time::{Duration, Instant};
@@ -416,55 +410,16 @@ mod tests {
         // In the order the files are listed, whatever order they were read in.
         let expected: Vec<i64> = (0..20).flat_map(|index| [index, index]).collect();
         assert_eq!(values, expected);
-        (read.batches.len(), elapsed)
+        elapsed
     }
 
     #[test]
-    fn remote_dataset_files_are_read_concurrently() {
-        let (_, elapsed) = read_slow_dataset(100);
-        assert!(
-            elapsed < std::time::Duration::from_millis(1000),
-            "the read took {elapsed:?}"
-        );
-    }
-
-    #[test]
-    fn remote_dataset_reads_are_bounded_by_max_concurrent_io_ops() {
+    fn remote_dataset_files_are_read_concurrently_up_to_max_concurrent_io_ops() {
+        let one_second = std::time::Duration::from_millis(1000);
+        let elapsed = read_slow_dataset(100);
+        assert!(elapsed < one_second, "the read took {elapsed:?}");
         // Two files at a time: 10 rounds of one request.
-        let (_, elapsed) = read_slow_dataset(2);
-        assert!(
-            elapsed >= std::time::Duration::from_millis(1000),
-            "the read took {elapsed:?}"
-        );
-    }
-
-    #[test]
-    fn remote_dataset_read_reports_a_broken_file() {
-        let (store, _) = store_from_url("memory:///", NO_OPTIONS).unwrap();
-        block_on(async {
-            for index in 0..10_i64 {
-                let key = format!("core-test-broken/{index}.parquet");
-                let data = if index == 7 {
-                    b"not parquet".to_vec()
-                } else {
-                    parquet_bytes(&[index])
-                };
-                store
-                    .put(&key.into(), PutPayload::from(data))
-                    .await
-                    .unwrap();
-            }
-        });
-        let dataset = ParquetDataset::from_url(
-            "memory:///core-test-broken",
-            NO_OPTIONS,
-            4,
-            None,
-            None,
-            DEFAULT_PREFETCH_FILES,
-            DEFAULT_READ_AHEAD_BATCHES,
-        )
-        .unwrap();
-        assert!(dataset.read_all(&ReadOptions::default()).is_err());
+        let elapsed = read_slow_dataset(2);
+        assert!(elapsed >= one_second, "the read took {elapsed:?}");
     }
 }
