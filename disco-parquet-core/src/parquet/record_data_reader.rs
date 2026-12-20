@@ -158,8 +158,9 @@ impl DatasetRecordBatchIterator {
     fn open_reader(&self, path: &Path) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.store {
             None => {
+                let (file, metadata) = open_local(path, None)?;
                 let reader =
-                    LocalFileRecordBatchReader::try_new(path, None, Arc::clone(&self.options))?;
+                    LocalFileRecordBatchReader::new(file, metadata, Arc::clone(&self.options))?;
                 Ok(if self.read_ahead_batches == 0 {
                     FileRecordBatchIterator::Local(reader)
                 } else {
@@ -308,19 +309,17 @@ enum LocalReader {
 }
 
 impl LocalFileRecordBatchReader {
-    pub fn try_new(
-        path: &std::path::Path,
-        cached_metadata: Option<ArrowReaderMetadata>,
+    /// Read a local file whose footer was read already, see [`open_local`].
+    pub(crate) fn new(
+        file: FileReader,
+        metadata: ArrowReaderMetadata,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
-        let file = FileReader::new(path.to_path_buf())?;
-        let builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
-            Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
-            None => ParquetRecordBatchReaderBuilder::try_new(file)?,
-        };
-        let builder = apply_read_options(builder, &options, DEFAULT_BATCH_SIZE)?;
+        let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata);
         Ok(Self {
-            reader: LocalReader::File(builder.build()?),
+            reader: LocalReader::File(
+                apply_read_options(builder, &options, DEFAULT_BATCH_SIZE)?.build()?,
+            ),
             options,
         })
     }
@@ -617,52 +616,24 @@ impl Iterator for RemoteFileRecordBatchReader {
 
 /// A local file decoded on a blocking thread of the runtime, up to `read_ahead_batches` batches
 /// ahead of the consumer, so that decoding overlaps with whatever the consumer does with a batch.
+/// Decoding starts right away.
 pub struct BackgroundFileReader {
     path: PathBuf,
     schema: SchemaRef,
-    state: BackgroundState,
-}
-
-enum BackgroundState {
-    Idle {
-        reader: LocalFileRecordBatchReader,
-        read_ahead_batches: usize,
-    },
-    /// `None` marks the end of the file, so that a decoder that panicked is not mistaken for one.
-    Running(std_mpsc::Receiver<Option<Result<RecordBatch, DiscoParquetError>>>),
-    Done,
+    /// `None` once the file is done. `None` from the decoder marks the end of the file, so that a
+    /// decoder that panicked is not mistaken for one.
+    receiver: Option<std_mpsc::Receiver<Option<Result<RecordBatch, DiscoParquetError>>>>,
 }
 
 impl BackgroundFileReader {
     pub fn new(
         path: PathBuf,
-        reader: LocalFileRecordBatchReader,
+        mut reader: LocalFileRecordBatchReader,
         read_ahead_batches: usize,
     ) -> Self {
-        Self {
-            path,
-            schema: reader.schema(),
-            state: BackgroundState::Idle {
-                reader,
-                read_ahead_batches,
-            },
-        }
-    }
-
-    pub fn start(&mut self) {
-        let (mut reader, read_ahead_batches) =
-            match std::mem::replace(&mut self.state, BackgroundState::Done) {
-                BackgroundState::Idle {
-                    reader,
-                    read_ahead_batches,
-                } => (reader, read_ahead_batches),
-                state => {
-                    self.state = state;
-                    return;
-                }
-            };
-        // A rendezvous channel for one batch: the decoder holds the batch it decoded until the
-        // consumer takes it, and only then decodes the next one.
+        let schema = reader.schema();
+        // With one batch ahead a rendezvous channel: the decoder holds the batch it decoded until
+        // the consumer takes it, and only then decodes the next one.
         let (sender, receiver) = std_mpsc::sync_channel(read_ahead_batches.max(1) - 1);
         // The thread ends once the file is read, or at its next send after the consumer is gone.
         drop(runtime_handle().spawn_blocking(move || {
@@ -674,7 +645,11 @@ impl BackgroundFileReader {
             }
             let _ = sender.send(None);
         }));
-        self.state = BackgroundState::Running(receiver);
+        Self {
+            path,
+            schema,
+            receiver: Some(receiver),
+        }
     }
 }
 
@@ -682,29 +657,16 @@ impl Iterator for BackgroundFileReader {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.start();
-        let BackgroundState::Running(receiver) = &self.state else {
-            return None;
+        let item = match self.receiver.as_ref()?.recv() {
+            Ok(Some(Ok(batch))) => return Some(Ok(batch)),
+            Ok(batch) => batch,
+            Err(_) => Some(Err(DiscoParquetError::UnexpectedParquetDataState {
+                path: self.path.clone(),
+                message: String::from("the decoding thread ended unexpectedly"),
+            })),
         };
-        match receiver.recv() {
-            Ok(Some(batch)) => {
-                if batch.is_err() {
-                    self.state = BackgroundState::Done;
-                }
-                Some(batch)
-            }
-            Ok(None) => {
-                self.state = BackgroundState::Done;
-                None
-            }
-            Err(_) => {
-                self.state = BackgroundState::Done;
-                Some(Err(DiscoParquetError::UnexpectedParquetDataState {
-                    path: self.path.clone(),
-                    message: String::from("the decoding thread ended unexpectedly"),
-                }))
-            }
-        }
+        self.receiver = None;
+        item
     }
 }
 
@@ -715,12 +677,10 @@ pub enum FileRecordBatchIterator {
 }
 
 impl FileRecordBatchIterator {
-    /// Start the background fetch or decode task, if this reader has one.
+    /// Start fetching a remote file. (A background decoder starts on its own.)
     pub fn start(&mut self) {
-        match self {
-            Self::Local(_) => {}
-            Self::Background(r) => r.start(),
-            Self::Remote(r) => r.start(),
+        if let Self::Remote(r) = self {
+            r.start();
         }
     }
 
@@ -756,13 +716,7 @@ impl ParquetFile {
         match &self.source {
             FileSource::Local(path) => {
                 let (file, metadata) = open_local(path, Some(&self.footer))?;
-                let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata);
-                let reader = LocalFileRecordBatchReader {
-                    reader: LocalReader::File(
-                        apply_read_options(builder, &options, DEFAULT_BATCH_SIZE)?.build()?,
-                    ),
-                    options,
-                };
+                let reader = LocalFileRecordBatchReader::new(file, metadata, options)?;
                 // Decode the next batch while the caller works on this one.
                 Ok(FileRecordBatchIterator::Background(
                     BackgroundFileReader::new(path.clone(), reader, DEFAULT_READ_AHEAD_BATCHES),

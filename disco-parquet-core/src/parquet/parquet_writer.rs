@@ -18,7 +18,6 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
@@ -280,55 +279,43 @@ impl IndexedWriter {
     }
 }
 
-/// How many part files a [`ParquetDatasetWriter`] encodes at once, each on a thread of its own: the
-/// one being written to, and those full ones still being finished. Each holds a row group in
-/// progress. With 1, the current part is still encoded on a thread of its own, while the caller
-/// produces the next batches.
+/// How many part files a [`ParquetDatasetWriter`] encodes at once, each on a thread of its own and
+/// each holding a row group in progress: the one being written to, and full ones being finished.
 ///
-/// Writing 8 parts of 250 k rows (8 columns, row groups of 128 k rows): 581 ms with 1, 386 ms with
-/// 2 and 277 ms with 4, for 576, 719 and 983 ms of CPU and 96, 165 and 227 MiB of peak memory. The
-/// extra CPU is mostly the kernel's, faulting in the memory of the additional row groups.
+/// Measured on 8 parts of 250 k rows: 1, 2 and 4 take 581, 386 and 277 ms, at 96, 165 and 227 MiB
+/// peak memory.
 const MAX_PARTS_IN_FLIGHT: usize = 2;
 /// How many batches, or slices of one, may wait for a part's encoder before `write_batch` blocks.
 const QUEUED_BATCHES_PER_PART: usize = 4;
 
 type PartResult = Result<ParquetMetaData, DiscoParquetError>;
 
-/// A part file encoded on a thread of its own, fed through a bounded channel.
+/// A part file encoded on a thread of its own, fed through a bounded channel. `None` on the channel
+/// finishes the file; a channel closed without it abandons the file.
 struct PartWorker {
     index: usize,
     /// Rows sent to the encoder so far.
     rows: usize,
-    /// `None` once the part is full: the encoder then finishes the file.
-    sender: Option<SyncSender<RecordBatch>>,
-    /// Set when the file is abandoned: the encoder then drops it unfinished.
-    abort: Arc<AtomicBool>,
+    /// `None` once the part is finished or abandoned.
+    sender: Option<SyncSender<Option<RecordBatch>>>,
     /// Where the encoder reports how it ended.
     result: Option<Receiver<PartResult>>,
 }
 
 impl PartWorker {
-    fn spawn(writer: IndexedWriter) -> Self {
+    fn spawn(mut writer: IndexedWriter) -> Self {
         let index = writer.index;
-        let (sender, receiver) = sync_channel::<RecordBatch>(QUEUED_BATCHES_PER_PART);
-        let abort = Arc::new(AtomicBool::new(false));
-        let aborted = Arc::clone(&abort);
+        let (sender, receiver) = sync_channel(QUEUED_BATCHES_PER_PART);
         let (report, result) = sync_channel(1);
         // On the runtime's blocking threads, which outlive a part: a fresh thread for every part
         // would also start with a fresh allocator heap, and fault all of its memory in again.
         drop(runtime_handle().spawn_blocking(move || {
-            let encode = || {
-                let mut writer = writer;
-                for batch in receiver {
-                    if aborted.load(Ordering::Acquire) {
-                        break;
-                    }
-                    writer.writer.write(&batch)?;
+            let encode = || loop {
+                match receiver.recv() {
+                    Ok(Some(batch)) => writer.writer.write(&batch)?,
+                    Ok(None) => return writer.finish(),
+                    Err(_) => return Err(DiscoParquetError::WriterClosed),
                 }
-                if aborted.load(Ordering::Acquire) {
-                    return Err(DiscoParquetError::WriterClosed);
-                }
-                writer.finish()
             };
             let _ = report.send(encode());
         }));
@@ -336,7 +323,6 @@ impl PartWorker {
             index,
             rows: 0,
             sender: Some(sender),
-            abort,
             result: Some(result),
         }
     }
@@ -345,17 +331,26 @@ impl PartWorker {
     fn write(&mut self, batch: RecordBatch) -> Result<(), DiscoParquetError> {
         self.rows += batch.num_rows();
         match &self.sender {
-            Some(sender) if sender.send(batch).is_ok() => Ok(()),
+            Some(sender) if sender.send(Some(batch)).is_ok() => Ok(()),
             // The encoder only stops reading early on an error.
             _ => Err(self.join().err().unwrap_or(DiscoParquetError::WriterClosed)),
         }
     }
 
+    /// Let the encoder finish the file once it has encoded what is queued.
+    fn close_input(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            let _ = sender.send(None);
+        }
+    }
+
     /// Let the encoder finish the file, and return its footer.
     fn finish(mut self) -> PartResult {
+        self.close_input();
         self.join()
     }
 
+    /// Wait for the encoder, abandoning the file unless its input was closed.
     fn join(&mut self) -> PartResult {
         self.sender = None;
         let result = self.result.take().ok_or(DiscoParquetError::WriterClosed)?;
@@ -373,9 +368,6 @@ impl Drop for PartWorker {
     /// Wait for the encoder. A part still being written to is abandoned, one that is full is
     /// finished, like rolling over did before parts were encoded in parallel.
     fn drop(&mut self) {
-        if self.sender.is_some() {
-            self.abort.store(true, Ordering::Release);
-        }
         let _ = self.join();
     }
 }
@@ -646,6 +638,10 @@ impl ParquetDatasetWriter {
             } else {
                 record_batch.slice(offset, rows)
             })?;
+            if rows == capacity_left {
+                // Full: the encoder can finish the file while the caller produces more rows.
+                parts.current.close_input();
+            }
             offset += rows;
         }
         Ok(())
@@ -655,8 +651,7 @@ impl ParquetDatasetWriter {
     /// oldest parts if more than [`MAX_PARTS_IN_FLIGHT`] would be encoded at once.
     fn roll_over(&self, parts: &mut OpenParts) -> Result<(), DiscoParquetError> {
         let next = self.spawn_part(parts.current.index + 1)?;
-        let mut full = std::mem::replace(&mut parts.current, next);
-        full.sender = None;
+        let full = std::mem::replace(&mut parts.current, next);
         parts.finishing.push_back(full);
         while parts.finishing.len() >= MAX_PARTS_IN_FLIGHT {
             if let Some(oldest) = parts.finishing.pop_front() {
@@ -758,13 +753,10 @@ impl ParquetDatasetWriter {
             return self.abandon();
         }
         let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
-        if let DatasetWriterState::Open(parts) = previous {
-            let OpenParts { finishing, current } = parts;
-            for part in finishing.into_iter().chain([current]) {
-                part.finish()?;
-            }
+        match previous {
+            DatasetWriterState::Open(parts) => self.finish_parts(parts),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {

@@ -728,7 +728,9 @@ mod tests {
         )
         .unwrap();
         assert!(dataset.read_all(&ReadOptions::default()).is_err());
-        assert!((1..=2).contains(&store.gets.load(Ordering::SeqCst)));
+        // At most what the footer window and the part window hold, not all ten files.
+        let gets = store.gets.load(Ordering::SeqCst);
+        assert!((1..=4).contains(&gets), "{gets}");
     }
 
     #[test]

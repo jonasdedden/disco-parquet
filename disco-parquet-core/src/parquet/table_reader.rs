@@ -1,6 +1,6 @@
 //! Reading a whole table at once: [`ParquetFile::read_all`] and [`ParquetDataset::read_all`].
 //!
-//! A read is cut into parts of one row group each. The parts of all files run through one ordered
+//! A read is cut into parts of a run of row groups each. The parts of all files run through one ordered
 //! window of bounded size, so a single large file is decoded on several threads just like a
 //! dataset of many files, and the result is put back together in order. The table is returned as
 //! a whole anyway, so this costs no memory beyond the parts in flight.
@@ -11,8 +11,8 @@ use crate::parquet::parquet_dataset::{DatasetSource, ParquetDataset};
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile};
 use crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS;
 use crate::parquet::record_data_reader::{
-    LocalFileRecordBatchReader, ReadBatches, ReadOptions, RemoteDecoder, apply_read_options,
-    coerce_batch, open_local, read_ahead_budget, table_batch_size,
+    LocalFileRecordBatchReader, ReadBatches, ReadOptions, RemoteDecoder, open_local,
+    read_ahead_budget, table_batch_size,
 };
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::read_at::SharedReadAt;
@@ -22,9 +22,7 @@ use arrow::datatypes::{Schema, SchemaRef};
 use futures::{Stream, StreamExt, stream};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
-use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
-};
+use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::task::AbortOnDropHandle;
@@ -38,16 +36,17 @@ pub(crate) fn local_decodes(limit: usize) -> usize {
     limit.min(num_runtime_workers()).min(MAX_LOCAL_DECODES)
 }
 
-/// Cut a whole-table read into one read per row group, so that they can be decoded in parallel.
+/// Cut a whole-table read into up to `max_parts` reads of consecutive row groups, so that they can
+/// be decoded in parallel.
 ///
 /// Every part gets the batch size of the whole read and its share of the row selection, so the
 /// parts together return what reading the file in one go returns. A read with an explicit batch
 /// size stays in one piece, as its batches may span row groups. So does a read naming a row group
-/// the file lacks, for the reader to report, and any read if not `split`.
-fn split_by_row_group(
+/// the file lacks, for the reader to report.
+fn split_row_groups(
     metadata: &ArrowReaderMetadata,
     options: &ReadOptions,
-    split: bool,
+    max_parts: usize,
 ) -> Vec<ReadOptions> {
     let row_groups = metadata.metadata().row_groups();
     let mut whole = options.clone();
@@ -58,7 +57,7 @@ fn split_by_row_group(
         Some(ids) => ids.clone(),
         None => (0..row_groups.len()).collect(),
     };
-    if !split
+    if max_parts < 2
         || options.batch_size.is_some()
         || ids.len() < 2
         || ids.iter().any(|&id| id >= row_groups.len())
@@ -66,21 +65,25 @@ fn split_by_row_group(
         return vec![whole];
     }
     let mut selection = whole.row_selection.take();
-    let last = ids.len() - 1;
-    let mut parts = Vec::with_capacity(ids.len());
-    for (index, id) in ids.into_iter().enumerate() {
+    let runs: Vec<&[usize]> = ids.chunks(ids.len().div_ceil(max_parts)).collect();
+    let last = runs.len() - 1;
+    let mut parts = Vec::with_capacity(runs.len());
+    for (index, run) in runs.into_iter().enumerate() {
         let mut part = whole.clone();
-        part.row_group_ids = Some(vec![id]);
+        part.row_group_ids = Some(run.to_vec());
         part.row_selection = match selection.as_mut() {
             // The last part takes whatever is left, as the whole read would have.
             Some(rest) if index < last => {
-                let rows = usize::try_from(row_groups[id].num_rows()).unwrap_or(0);
+                let rows = run
+                    .iter()
+                    .map(|&id| usize::try_from(row_groups[id].num_rows()).unwrap_or(0))
+                    .sum();
                 Some(rest.split_off(rows))
             }
             _ => selection.take(),
         };
-        // Selecting nothing from a row group is reading nothing: skip it, keeping one part so
-        // that the file still says what schema it would have returned.
+        // Selecting nothing from a run is reading nothing: skip it, keeping one part so that the
+        // file still says what schema it would have returned.
         if part
             .row_selection
             .as_ref()
@@ -96,7 +99,7 @@ fn split_by_row_group(
 
 /// Where the parts of one file are read from.
 enum PartSource {
-    Local(PathBuf),
+    Local(FileReader),
     Reader(SharedReadAt),
     Remote {
         store: Arc<dyn ObjectStore>,
@@ -118,15 +121,15 @@ struct FilePlan {
 }
 
 impl FilePlan {
-    /// Cut the file into a part per row group if `split`, see [`split_by_row_group`].
+    /// Cut the file into up to `max_parts` parts, see [`split_row_groups`].
     fn new(
         name: PathBuf,
         source: PartSource,
         metadata: ArrowReaderMetadata,
         options: Arc<ReadOptions>,
-        split: bool,
+        max_parts: usize,
     ) -> Self {
-        let parts = split_by_row_group(&metadata, &options, split)
+        let parts = split_row_groups(&metadata, &options, max_parts)
             .into_iter()
             .map(Arc::new)
             .collect();
@@ -141,23 +144,16 @@ impl FilePlan {
 
     /// Read part `index` of a local file or a reader on the current thread.
     fn read_part_blocking(&self, index: usize) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        let part = &self.parts[index];
+        let part = Arc::clone(&self.parts[index]);
+        let metadata = self.metadata.clone();
         match &self.source {
-            PartSource::Local(path) => {
-                let file = FileReader::new(path.clone())?;
-                let builder =
-                    ParquetRecordBatchReaderBuilder::new_with_metadata(file, self.metadata.clone());
-                apply_read_options(builder, part, DEFAULT_BATCH_SIZE)?
-                    .build()?
-                    .map(|batch| coerce_batch(batch?, part.schema.as_ref()))
+            PartSource::Local(file) => {
+                LocalFileRecordBatchReader::new(file.clone(), metadata, part)?.collect()
+            }
+            PartSource::Reader(reader) => {
+                LocalFileRecordBatchReader::try_from_reader(reader.clone(), Some(metadata), part)?
                     .collect()
             }
-            PartSource::Reader(reader) => LocalFileRecordBatchReader::try_from_reader(
-                reader.clone(),
-                Some(self.metadata.clone()),
-                Arc::clone(part),
-            )?
-            .collect(),
             PartSource::Remote { .. } => unreachable!("remote parts are read asynchronously"),
         }
     }
@@ -168,34 +164,31 @@ impl FilePlan {
         index: usize,
         budget: u64,
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        let handle = runtime_handle();
-        let task = if matches!(self.source, PartSource::Remote { .. }) {
-            handle.spawn(async move {
-                let PartSource::Remote {
-                    store,
-                    path,
-                    footer,
-                } = &self.source
-                else {
-                    unreachable!()
-                };
-                let part = &self.parts[index];
-                let mut decoder = RemoteDecoder::new(
-                    Arc::clone(store),
-                    path.clone(),
-                    footer,
-                    part,
-                    DEFAULT_BATCH_SIZE,
-                    budget,
-                )?;
-                let mut batches = Vec::new();
-                while let Some(batch) = decoder.next_batch().await? {
-                    batches.push(batch);
-                }
-                Ok(batches)
-            })
-        } else {
-            handle.spawn_blocking(move || self.read_part_blocking(index))
+        let task = match &self.source {
+            PartSource::Remote {
+                store,
+                path,
+                footer,
+            } => {
+                let (store, path, footer) = (Arc::clone(store), path.clone(), footer.clone());
+                let part = Arc::clone(&self.parts[index]);
+                runtime_handle().spawn(async move {
+                    let mut decoder = RemoteDecoder::new(
+                        store,
+                        path,
+                        &footer,
+                        &part,
+                        DEFAULT_BATCH_SIZE,
+                        budget,
+                    )?;
+                    let mut batches = Vec::new();
+                    while let Some(batch) = decoder.next_batch().await? {
+                        batches.push(batch);
+                    }
+                    Ok(batches)
+                })
+            }
+            _ => runtime_handle().spawn_blocking(move || self.read_part_blocking(index)),
         };
         AbortOnDropHandle::new(task).await?
     }
@@ -256,9 +249,12 @@ impl ParquetFile {
         let options = Arc::new(options);
         let (source, metadata, limit) = match &self.source {
             FileSource::Local(path) => {
-                let (_, metadata) = open_local(path, Some(&self.footer))?;
-                let source = PartSource::Local(path.clone());
-                (source, metadata, local_decodes(MAX_LOCAL_DECODES))
+                let (file, metadata) = open_local(path, Some(&self.footer))?;
+                (
+                    PartSource::Local(file),
+                    metadata,
+                    local_decodes(MAX_LOCAL_DECODES),
+                )
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
@@ -285,7 +281,14 @@ impl ParquetFile {
                 (source, metadata, READ_AHEAD_ROW_GROUPS)
             }
         };
-        let plan = FilePlan::new(PathBuf::from(self.path()), source, metadata, options, true);
+        // Twice as many parts as decoders evens out row groups of different sizes.
+        let plan = FilePlan::new(
+            PathBuf::from(self.path()),
+            source,
+            metadata,
+            options,
+            2 * limit,
+        );
         if plan.parts.len() == 1 && !matches!(plan.source, PartSource::Remote { .. }) {
             // Nothing to parallelise: skip the runtime.
             return plan.finish(plan.read_part_blocking(0)?);
@@ -314,27 +317,31 @@ impl ParquetDataset {
             DatasetSource::Local(_) => local_decodes(self.max_concurrent_io_ops),
             DatasetSource::Remote(_) => self.max_concurrent_io_ops,
         };
-        // With enough files to keep every decoder busy, a part per file saves opening a file and
-        // setting up a reader per row group.
-        let split = paths.len() < limit.min(num_runtime_workers());
+        // With enough files to keep every decoder busy, a part per file saves setting up a reader
+        // per run of row groups.
+        let max_parts = if paths.len() < limit.min(num_runtime_workers()) {
+            2 * limit
+        } else {
+            1
+        };
         // Footers are read ahead in a window of their own, as the parts ask for them.
-        let plans = stream::iter(paths.iter())
+        let plans = stream::iter(paths.iter().cloned())
             .map(|path| {
                 let options = Arc::clone(&options);
-                async move {
-                    let plan = match &self.source {
-                        DatasetSource::Local(_) => {
-                            let file = path.clone();
-                            let (_, metadata) = runtime_handle()
-                                .spawn_blocking(move || open_local(&file, None))
-                                .await??;
-                            let source = PartSource::Local(path.clone());
-                            FilePlan::new(path.clone(), source, metadata, options, split)
-                        }
-                        DatasetSource::Remote(state) => {
-                            let key = ObjectStorePath::from(key_from_path(path)?);
+                let task = match &self.source {
+                    DatasetSource::Local(_) => runtime_handle().spawn_blocking(move || {
+                        let (file, metadata) = open_local(&path, None)?;
+                        let source = PartSource::Local(file);
+                        Ok::<_, DiscoParquetError>(FilePlan::new(
+                            path, source, metadata, options, max_parts,
+                        ))
+                    }),
+                    DatasetSource::Remote(state) => {
+                        let store = Arc::clone(&state.store);
+                        runtime_handle().spawn(async move {
+                            let key = ObjectStorePath::from(key_from_path(&path)?);
                             let footer = FileFooter::remote(
-                                &state.store,
+                                &store,
                                 &key,
                                 None,
                                 ArrowReaderOptions::default(),
@@ -342,15 +349,15 @@ impl ParquetDataset {
                             .await?;
                             let metadata = footer.metadata.clone();
                             let source = PartSource::Remote {
-                                store: Arc::clone(&state.store),
+                                store,
                                 path: key,
                                 footer,
                             };
-                            FilePlan::new(path.clone(), source, metadata, options, split)
-                        }
-                    };
-                    Ok(Arc::new(plan))
-                }
+                            Ok(FilePlan::new(path, source, metadata, options, max_parts))
+                        })
+                    }
+                };
+                async move { Ok(Arc::new(AbortOnDropHandle::new(task).await??)) }
             })
             .buffered(limit);
 
