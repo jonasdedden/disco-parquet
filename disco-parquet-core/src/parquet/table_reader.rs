@@ -43,8 +43,12 @@ pub(crate) fn local_decodes(limit: usize) -> usize {
 /// Every part gets the batch size of the whole read and its share of the row selection, so the
 /// parts together return what reading the file in one go returns. A read with an explicit batch
 /// size stays in one piece, as its batches may span row groups. So does a read naming a row group
-/// the file lacks, for the reader to report.
-fn split_by_row_group(metadata: &ArrowReaderMetadata, options: &ReadOptions) -> Vec<ReadOptions> {
+/// the file lacks, for the reader to report, and any read if not `split`.
+fn split_by_row_group(
+    metadata: &ArrowReaderMetadata,
+    options: &ReadOptions,
+    split: bool,
+) -> Vec<ReadOptions> {
     let row_groups = metadata.metadata().row_groups();
     let mut whole = options.clone();
     whole
@@ -54,7 +58,10 @@ fn split_by_row_group(metadata: &ArrowReaderMetadata, options: &ReadOptions) -> 
         Some(ids) => ids.clone(),
         None => (0..row_groups.len()).collect(),
     };
-    if options.batch_size.is_some() || ids.len() < 2 || ids.iter().any(|&id| id >= row_groups.len())
+    if !split
+        || options.batch_size.is_some()
+        || ids.len() < 2
+        || ids.iter().any(|&id| id >= row_groups.len())
     {
         return vec![whole];
     }
@@ -111,13 +118,15 @@ struct FilePlan {
 }
 
 impl FilePlan {
+    /// Cut the file into a part per row group if `split`, see [`split_by_row_group`].
     fn new(
         name: PathBuf,
         source: PartSource,
         metadata: ArrowReaderMetadata,
         options: Arc<ReadOptions>,
+        split: bool,
     ) -> Self {
-        let parts = split_by_row_group(&metadata, &options)
+        let parts = split_by_row_group(&metadata, &options, split)
             .into_iter()
             .map(Arc::new)
             .collect();
@@ -276,7 +285,7 @@ impl ParquetFile {
                 (source, metadata, READ_AHEAD_ROW_GROUPS)
             }
         };
-        let plan = FilePlan::new(PathBuf::from(self.path()), source, metadata, options);
+        let plan = FilePlan::new(PathBuf::from(self.path()), source, metadata, options, true);
         if plan.parts.len() == 1 && !matches!(plan.source, PartSource::Remote { .. }) {
             // Nothing to parallelise: skip the runtime.
             return plan.finish(plan.read_part_blocking(0)?);
@@ -305,6 +314,9 @@ impl ParquetDataset {
             DatasetSource::Local(_) => local_decodes(self.max_concurrent_io_ops),
             DatasetSource::Remote(_) => self.max_concurrent_io_ops,
         };
+        // With enough files to keep every decoder busy, a part per file saves opening a file and
+        // setting up a reader per row group.
+        let split = paths.len() < limit.min(num_runtime_workers());
         // Footers are read ahead in a window of their own, as the parts ask for them.
         let plans = stream::iter(paths.iter())
             .map(|path| {
@@ -317,7 +329,7 @@ impl ParquetDataset {
                                 .spawn_blocking(move || open_local(&file, None))
                                 .await??;
                             let source = PartSource::Local(path.clone());
-                            FilePlan::new(path.clone(), source, metadata, options)
+                            FilePlan::new(path.clone(), source, metadata, options, split)
                         }
                         DatasetSource::Remote(state) => {
                             let key = ObjectStorePath::from(key_from_path(path)?);
@@ -334,7 +346,7 @@ impl ParquetDataset {
                                 path: key,
                                 footer,
                             };
-                            FilePlan::new(path.clone(), source, metadata, options)
+                            FilePlan::new(path.clone(), source, metadata, options, split)
                         }
                     };
                     Ok(Arc::new(plan))
