@@ -1,7 +1,7 @@
 use crate::parquet::push_reader::{PushReader, READ_AHEAD_BYTES, ReadAhead};
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
-use crate::utils::metadata::read_footer_with_file;
+use crate::utils::metadata::read_footer;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
@@ -161,9 +161,10 @@ impl DatasetRecordBatchIterator {
                     store,
                     key_from_path(path)?,
                     None,
-                    None,
+                    Arc::default(),
                     self.read_ahead_batches,
                     Arc::clone(&self.options),
+                    READ_AHEAD_BYTES,
                 ),
             )),
         }
@@ -312,7 +313,7 @@ impl LocalFileRecordBatchReader {
         let (reader, metadata) = if let Some(meta) = cached_metadata {
             (reader, meta)
         } else {
-            let (raw, file) = read_footer_with_file(&reader)?;
+            let (raw, file) = read_footer(&reader, &ArrowReaderOptions::default())?;
             let metadata =
                 ArrowReaderMetadata::try_new(Arc::new(raw), ArrowReaderOptions::default())?;
             (file.map_or(reader, SharedReadAt::from), metadata)
@@ -381,32 +382,7 @@ pub struct RemoteFileRecordBatchReader {
 }
 
 impl RemoteFileRecordBatchReader {
-    pub fn new(
-        store: &Arc<dyn ObjectStore>,
-        path: &str,
-        content_length: Option<u64>,
-        cached_metadata: Option<ArrowReaderMetadata>,
-        read_ahead_batches: usize,
-        options: Arc<ReadOptions>,
-    ) -> Self {
-        let footer = cached_metadata.map_or_else(OnceLock::new, |metadata| {
-            OnceLock::from(FileFooter {
-                metadata,
-                tail: None,
-            })
-        });
-        Self::with_footer(
-            store,
-            path,
-            content_length,
-            Arc::new(footer),
-            read_ahead_batches,
-            options,
-            READ_AHEAD_BYTES,
-        )
-    }
-
-    fn with_footer(
+    pub(crate) fn new(
         store: &Arc<dyn ObjectStore>,
         path: &str,
         content_length: Option<u64>,
@@ -522,7 +498,7 @@ impl<'a> RemoteDecoder<'a> {
             default_batch_size,
         )?
         .build()?;
-        let read_ahead = ReadAhead::with_budget(store, path, &decoder, footer.tail.clone(), budget);
+        let read_ahead = ReadAhead::new(store, path, &decoder, footer.tail.clone(), budget);
         Ok(Self {
             decoder,
             read_ahead,
@@ -699,7 +675,7 @@ impl ParquetFile {
                 path,
                 content_length,
             } => Ok(FileRecordBatchIterator::Remote(
-                RemoteFileRecordBatchReader::with_footer(
+                RemoteFileRecordBatchReader::new(
                     store,
                     path,
                     *content_length,

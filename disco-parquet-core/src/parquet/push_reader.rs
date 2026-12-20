@@ -9,7 +9,7 @@
 //! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
-use crate::utils::metadata::FOOTER_PREFETCH;
+use crate::utils::metadata::{FOOTER_PREFETCH, footer_parser};
 use crate::utils::read_at::SharedReadAt;
 use arrow::array::RecordBatch;
 use bytes::Bytes;
@@ -17,9 +17,10 @@ use bytes::BytesMut;
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
 use parquet::DecodeResult;
+use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
 use parquet::errors::ParquetError;
-use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
+use parquet::file::metadata::ParquetMetaData;
 use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::ops::Range;
@@ -132,7 +133,8 @@ impl Iterator for PushReader {
 }
 
 /// How many bytes of upcoming row groups [`ReadAhead`] fetches before the decoder asks for them, at
-/// most. The group currently needed by the decoder is additional, however large.
+/// most. The group being decoded and the next one are fetched however large, so that fetching
+/// always overlaps with decoding.
 pub const READ_AHEAD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How many row groups [`ReadAhead`] fetches at once, at most, the one being decoded included.
@@ -226,21 +228,22 @@ pub async fn read_remote_footer(
     store: &Arc<dyn ObjectStore>,
     path: &ObjectStorePath,
     content_length: Option<u64>,
+    options: &ArrowReaderOptions,
 ) -> Result<(ParquetMetaData, Tail), DiscoParquetError> {
     let range = match content_length {
         Some(size) => GetRange::Bounded(size.saturating_sub(FOOTER_PREFETCH)..size),
         None => GetRange::Suffix(FOOTER_PREFETCH),
     };
-    let options = GetOptions {
+    let request = GetOptions {
         range: Some(range),
         ..GetOptions::default()
     };
-    let response = store.get_opts(path, options).await?;
+    let response = store.get_opts(path, request).await?;
     let size = response.meta.size;
     let mut start = response.range.start;
     let mut data = response.bytes().await?;
     loop {
-        let mut parser = ParquetMetaDataReader::new();
+        let mut parser = footer_parser(options);
         match parser.try_parse_sized(&data, size) {
             Ok(()) => return Ok((parser.finish()?, Tail { start, data })),
             Err(ParquetError::NeedMoreData(needed))
@@ -260,17 +263,9 @@ pub async fn read_remote_footer(
 }
 
 impl ReadAhead {
-    /// Start fetching the first row groups `decoder` will read.
-    pub fn new(
-        store: Arc<dyn ObjectStore>,
-        path: ObjectStorePath,
-        decoder: &ParquetPushDecoder,
-        tail: Option<Tail>,
-    ) -> Self {
-        Self::with_budget(store, path, decoder, tail, READ_AHEAD_BYTES)
-    }
-
-    pub(crate) fn with_budget(
+    /// Start fetching the first row groups `decoder` will read, keeping at most `budget` bytes
+    /// ahead of the row group being decoded.
+    pub(crate) fn new(
         store: Arc<dyn ObjectStore>,
         path: ObjectStorePath,
         decoder: &ParquetPushDecoder,
@@ -321,7 +316,7 @@ impl ReadAhead {
                 break;
             };
             let bytes = ranges.iter().map(|range| range.end - range.start).sum();
-            if !self.fetches.is_empty() {
+            if self.fetches.len() > 1 {
                 if bytes > self.budget.saturating_sub(ahead) {
                     self.deferred = ranges;
                     break;
@@ -497,7 +492,9 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         let shared = SharedReadAt::from_arc(Arc::<Counting>::clone(&source));
-        let small = crate::utils::metadata::read_footer(&shared).unwrap();
+        let small = crate::utils::metadata::read_footer(&shared, &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(small.file_metadata().num_rows(), 1000);
         assert_eq!(source.reads.load(Ordering::Relaxed), 1);
 
@@ -507,7 +504,9 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         let shared = SharedReadAt::from_arc(Arc::<Counting>::clone(&wide));
-        let metadata = crate::utils::metadata::read_footer(&shared).unwrap();
+        let metadata = crate::utils::metadata::read_footer(&shared, &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(metadata.num_row_groups(), 2000);
         assert_eq!(wide.reads.load(Ordering::Relaxed), 2);
     }
@@ -684,8 +683,8 @@ mod tests {
                 .unwrap();
         block_on(async {
             // Deliberately omit the tail and allow no speculative bytes: each group must be
-            // fetched exactly once, even though no group fits in the read-ahead budget.
-            let mut reader = ReadAhead::with_budget(
+            // fetched exactly once, and the next one still while the current one is decoded.
+            let mut reader = ReadAhead::new(
                 Arc::<CountingStore>::clone(&store),
                 "f.parquet".into(),
                 &decoder,
@@ -698,7 +697,7 @@ mod tests {
                     DecodeResult::Finished => break,
                     DecodeResult::Data(batch) => rows += batch.num_rows(),
                     DecodeResult::NeedsData(ranges) => {
-                        assert_eq!(reader.fetches.len(), 1);
+                        assert!(reader.fetches.len() <= 2);
                         let data = reader.get(&ranges).await.unwrap();
                         decoder.push_ranges(ranges, data).unwrap();
                     }
@@ -707,6 +706,22 @@ mod tests {
             assert_eq!(rows, 6000);
         });
         assert_eq!(store.gets.load(Ordering::SeqCst), 1 + 6);
+    }
+
+    #[test]
+    fn page_indexes_are_read_from_every_source() {
+        use crate::parquet::parquet_file::ParquetFile;
+        use parquet::file::metadata::PageIndexPolicy;
+
+        let data = parquet_file(2);
+        let (mut remote, _) = counting_file(data.clone());
+        let mut buffer = ParquetFile::from_bytes(data.to_vec(), "<bytes>");
+        for file in [&mut remote, &mut buffer] {
+            let required = Some(PageIndexPolicy::Required);
+            file.populate_metadata_cache(required, required).unwrap();
+            let metadata = file.reader_metadata().unwrap();
+            assert!(metadata.metadata().page_index().is_some());
+        }
     }
 
     #[test]
