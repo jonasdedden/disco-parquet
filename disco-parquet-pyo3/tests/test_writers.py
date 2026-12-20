@@ -656,3 +656,26 @@ def test_file_writer_to_duck_typed_sink() -> None:
         writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(100))}, schema=schema))
     table = pyarrow.parquet.read_table(pyarrow.BufferReader(b"".join(sink.chunks)))
     assert table.column("A").to_pylist() == list(range(100))
+
+
+def test_file_like_batches_writes_and_propagates_close_errors() -> None:
+    class Sink(io.BytesIO):
+        calls = 0
+
+        def write(self, data: Any, /) -> int:
+            self.calls += 1
+            return super().write(data)
+
+    table = pyarrow.table({"id": range(10_000)})
+    sink = Sink()
+    with ParquetFileWriter(sink, table.schema, target_rows_per_row_group=500) as writer:
+        writer.write_table(table)
+    assert sink.calls == 1
+    assert pyarrow.parquet.read_table(pyarrow.BufferReader(sink.getvalue())).equals(table)
+
+    broken = Sink()
+    writer = ParquetFileWriter(broken, table.schema)
+    writer.write_table(table)
+    broken.close()
+    with pytest.raises((OSError, ValueError), match="closed"):
+        writer.close()
