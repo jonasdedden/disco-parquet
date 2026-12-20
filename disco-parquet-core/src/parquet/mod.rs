@@ -2,6 +2,7 @@ pub mod column_statistics;
 pub mod constants;
 pub mod metadata_reader;
 pub mod metadata_sidecar;
+pub mod output_sink;
 pub mod parquet_dataset;
 pub mod parquet_file;
 pub mod parquet_writer;

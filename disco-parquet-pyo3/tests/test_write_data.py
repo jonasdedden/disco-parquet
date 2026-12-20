@@ -1,5 +1,6 @@
 """`write_table` and `write`, which write more than one batch per call, on both writer classes."""
 
+import io
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -106,6 +107,13 @@ def test_write_generator_raising_midway(writer_type: WriterType, tmp_path: Path)
     with pytest.raises(ValueError, match="I/O operation on closed writer"):
         writer.write_batch(make_batch(15, 20))
     writer.close()  # still a no-op, so `__exit__` would not mask the original error
+    # The open, unfinished file is removed rather than left behind without a footer, where it would
+    # make the dataset directory unreadable. Dataset parts completed before (rows 0..25 do not
+    # fill one) would stay.
+    if writer_type is ParquetFileWriter:
+        assert not (tmp_path / "out.parquet").exists()
+    else:
+        assert list((tmp_path / "out").iterdir()) == []
 
 
 @WRITER_TYPES
@@ -169,3 +177,19 @@ def test_empty_stream_with_other_columns_is_refused(tmp_path: Path) -> None:
     empty = pyarrow.RecordBatchReader.from_batches(pyarrow.schema([("z", pyarrow.int64())]), [])
     with ParquetFileWriter(tmp_path / "f.parquet", schema) as writer, pytest.raises(ValueError, match="do not match"):
         writer.write_table(empty)
+
+
+def test_unclosed_writer_on_file_like_keeps_the_pending_exception() -> None:
+    """A writer collected while an exception propagates must not clobber it with a `SystemError`
+    when abandoning writes out to the file-like object."""
+    with pytest.raises(TypeError):
+        ParquetFileWriter(io.BytesIO(), SCHEMA).write_batch(5)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        ParquetFileWriter(io.BytesIO(), SCHEMA).write(5)  # type: ignore[arg-type]
+
+
+def test_unclosed_local_writer_leaves_no_file(tmp_path: Path) -> None:
+    writer = ParquetFileWriter(tmp_path / "out.parquet", SCHEMA)
+    writer.write_batch(make_batch(0, 5))
+    del writer
+    assert list(tmp_path.iterdir()) == []

@@ -16,7 +16,6 @@ arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7
 parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", features = ["async"] }
 fs-err = { version = "3.3.1", features = ["tokio"] }
 log = { version = "0.4.33" }
-either = { version = "1.17.0" }
 # Must match the version `parquet` depends on. A different one resolves two copies of the crate, and
 # the `Arc<dyn ObjectStore>` we hand to `ParquetObjectReader` is then a different trait than the one
 # it expects.
