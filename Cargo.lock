@@ -1628,10 +1628,11 @@ dependencies = [
 [[package]]
 name = "pyo3-io"
 version = "0.1.0"
-source = "git+https://github.com/jonasdedden/pyo3-io?rev=e33b0d263af194b5179dec352213f55a8a583970#e33b0d263af194b5179dec352213f55a8a583970"
+source = "git+https://github.com/jonasdedden/pyo3-io?rev=9aa5ae65370c44cdda61c2adda8ac0ec4d74f0ef#9aa5ae65370c44cdda61c2adda8ac0ec4d74f0ef"
 dependencies = [
  "libc",
  "pyo3",
+ "pyo3-build-config",
  "thiserror",
 ]
 
