@@ -4,6 +4,7 @@ use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use pyo3;
 use pyo3::FromPyObject;
 use pyo3::{PyResult, Python, pyclass, pymethods};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
@@ -162,6 +163,60 @@ impl PyParquetDataset {
             ParquetDataset::from_remote(
                 store,
                 prefix,
+                max_concurrent_io_ops,
+                exclude_keys,
+                metadata_sidecar_key,
+                prefetch_files,
+                read_ahead_batches,
+            )
+            .into_py()?,
+        ))
+    }
+
+    /// Open a Parquet dataset at a URL, the URL's path being the prefix shared by its files.
+    ///
+    /// Supported are `s3://bucket/prefix/`, `gs://bucket/prefix/`, `az://container/prefix/` (also
+    /// `abfs[s]://`), `file:///absolute/directory/` and `memory:///prefix/`. All `memory://` URLs
+    /// share one in-memory store for the lifetime of the process. `http[s]://` is not supported,
+    /// as plain HTTP cannot list a dataset's files; open those with `ParquetFile.from_url`.
+    ///
+    /// Args:
+    ///     url: The URL of the dataset.
+    ///     storage_options: Options for the store, passed to `object_store`'s builder for the
+    ///         URL's scheme, e.g. `{"aws_region": "eu-west-1", "aws_endpoint": "http://..."}`,
+    ///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
+    ///         given here are read from the environment.
+    ///     max_concurrent_io_ops: Maximum number of concurrent requests to the store.
+    ///     exclude_keys: Optional list of full object keys to exclude from the dataset (exact
+    ///         match). Keys are relative to the store, not to the URL: for
+    ///         `s3://bucket/datasets/my-dataset/` a key is e.g.
+    ///         `"datasets/my-dataset/part-0.parquet"`, and for `file:///data/ds/` it is
+    ///         `"data/ds/part-0.parquet"`.
+    ///     metadata_sidecar_key: Full object key of a `_metadata` sidecar file, relative to the
+    ///         store like `exclude_keys`, e.g. `"datasets/my-dataset/_metadata"`. When set,
+    ///         metadata is read from this single object instead of scanning all file footers.
+    ///     prefetch_files: Number of additional files to open and start fetching concurrently
+    ///         ahead of the file currently being consumed. Defaults to 0 (no prefetch).
+    ///     read_ahead_batches: Number of decoded batches to buffer between the async fetch
+    ///         task and the Python consumer for each open file. Defaults to 1.
+    ///
+    /// Returns:
+    ///     A `ParquetDataset` reading from the URL.
+    #[staticmethod]
+    #[pyo3(signature = (url, *, storage_options=None, max_concurrent_io_ops=DEFAULT_MAX_CONCURRENT_IO_OPS, exclude_keys=None, metadata_sidecar_key=None, prefetch_files=DEFAULT_PREFETCH_FILES, read_ahead_batches=DEFAULT_READ_AHEAD_BATCHES))]
+    pub fn from_url(
+        url: &str,
+        storage_options: Option<HashMap<String, String>>,
+        max_concurrent_io_ops: usize,
+        exclude_keys: Option<Vec<String>>,
+        metadata_sidecar_key: Option<String>,
+        prefetch_files: usize,
+        read_ahead_batches: usize,
+    ) -> PyResult<Self> {
+        Ok(Self(
+            ParquetDataset::from_url(
+                url,
+                storage_options.unwrap_or_default(),
                 max_concurrent_io_ops,
                 exclude_keys,
                 metadata_sidecar_key,

@@ -20,6 +20,7 @@ use crate::parquet::{
     metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
+use crate::storage::store_from_url;
 use crate::utils::fileutils::key_from_path;
 use crate::utils::metadata::{
     get_metadata_for_file, get_metadata_for_file_async, get_metadata_for_path_async,
@@ -322,6 +323,45 @@ impl ParquetDataset {
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file: metadata_sidecar_key,
         })
+    }
+
+    /// Open a Parquet dataset at a URL: `s3://`, `gs://`, `az://`, `file://` or `memory://`, with
+    /// the dataset's prefix as the URL's path. `storage_options` configure the store, as in
+    /// [`store_from_url`]; the remaining arguments are those of [`Self::from_remote`], with
+    /// `exclude_keys` and `metadata_sidecar_key` being full keys within the store.
+    ///
+    /// `http(s)://` is rejected: plain HTTP has no way to list the files of a dataset.
+    pub fn from_url<I, K, V>(
+        url: &str,
+        storage_options: I,
+        max_concurrent_io_ops: usize,
+        exclude_keys: Option<Vec<String>>,
+        metadata_sidecar_key: Option<String>,
+        prefetch_files: usize,
+        read_ahead_batches: usize,
+    ) -> Result<Self, DiscoParquetError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: Into<String>,
+    {
+        let (store, prefix) = store_from_url(url, storage_options)?;
+        // `store_from_url` has validated the URL, so it parses.
+        if url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
+            return Err(DiscoParquetError::InvalidParameters(format!(
+                "Cannot list a dataset over plain HTTP(S) (`{url}`): open its files one by one \
+                 instead"
+            )));
+        }
+        Self::from_remote(
+            store,
+            prefix.to_string(),
+            max_concurrent_io_ops,
+            exclude_keys,
+            metadata_sidecar_key,
+            prefetch_files,
+            read_ahead_batches,
+        )
     }
 
     pub fn traverse(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {

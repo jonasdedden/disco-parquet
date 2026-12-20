@@ -19,7 +19,8 @@ use crate::{
         parquet_file::ParquetFile,
     },
     utils::metadata::{
-        derive_file_path_from_rowgroup_meta, get_metadata_for_file, get_metadata_for_path_async,
+        derive_file_path_from_rowgroup_meta, get_metadata_for_bytes, get_metadata_for_file,
+        get_metadata_for_path_async,
     },
     utils::runtime::block_on,
 };
@@ -285,6 +286,10 @@ impl ParquetFile {
             FileSource::Local(path) => {
                 let meta = get_metadata_for_file(path.clone())?;
                 (meta, path.clone())
+            }
+            FileSource::Memory { data, name } => {
+                let meta = get_metadata_for_bytes(data, name)?;
+                (meta, PathBuf::from(name))
             }
             FileSource::Remote { store, path, .. } => {
                 let meta = block_on(get_metadata_for_path_async(

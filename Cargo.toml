@@ -20,7 +20,8 @@ either = { version = "1.17.0" }
 # Must match the version `parquet` depends on. A different one resolves two copies of the crate, and
 # the `Arc<dyn ObjectStore>` we hand to `ParquetObjectReader` is then a different trait than the one
 # it expects.
-object_store = { version = "0.14.1", features = ["aws"] }
+object_store = { version = "0.14.1", features = ["aws", "gcp", "azure", "http"] }
+url = { version = "2.5.8" }
 
 [workspace.package]
 version = "0.1.0"  # dummy version, will be dynamically set through dynamic versioning

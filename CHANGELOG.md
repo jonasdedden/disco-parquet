@@ -26,6 +26,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   long-shared-prefix values stop being compressed and the column degenerates to `PLAIN`. Sizing the
   dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
   restores the previous output size.
+- `ParquetFile.from_url(url, *, storage_options=None)` and
+  `ParquetDataset.from_url(url, *, storage_options=None, ...)`, which read from any object store
+  by URL: `s3://`, `gs://`, `az://`/`abfs[s]://`, `http[s]://` (single files only, as plain HTTP
+  cannot list a dataset), `file://` and `memory://`. `storage_options` go straight to
+  `object_store`'s builder for the scheme (region, endpoint, session token, service account, ...);
+  credentials not given there come from the environment. The dataset variant takes the same
+  `max_concurrent_io_ops`, `exclude_keys`, `metadata_sidecar_key`, `prefetch_files` and
+  `read_ahead_batches` as `from_s3`, keys being relative to the store. All `memory://` URLs share
+  one in-memory store for the lifetime of the process.
+- `ParquetFile(source)` also accepts a file's contents as `bytes`, `bytearray`, `memoryview` or any
+  other buffer, and binary file-like objects such as `io.BytesIO` or a file opened in `"rb"` mode.
+  Both are copied into memory once, at construction; a file-like object is read completely, from
+  its start. `source` is then `"<bytes>"` or `"<file-like>"`.
 
 ### Fixed
 
@@ -64,6 +77,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- A `bytes` argument to `ParquetFile(...)` is now read as the file's contents. Before, it was
+  taken as a path (via `os.fspath`); pass a `str` or `pathlib.Path` for that instead.
+- `str(ParquetFile)` of a file opened from an object store names the store, e.g.
+  `ParquetFile:(AmazonS3(bucket), 'key')`, instead of always claiming `s3:`.
 - **Breaking change**: `disco.parquet` is one flat namespace, like `pyarrow.parquet`, and
   `disco.parquet.utils` is gone, along with its `div_ceil` helper and `concat` (see below). The API
   reference groups the namespace into sections (reading, row selection, writing, write options,

@@ -122,6 +122,18 @@ pub fn get_metadata_for_file(path: PathBuf) -> Result<ParquetMetaData, DiscoParq
         .map_err(|_| DiscoParquetError::CouldNotReadMetadata(path))
 }
 
+/// Parse the Parquet metadata footer of a file held in memory. `name` is used in errors only.
+pub fn get_metadata_for_bytes(
+    data: &Bytes,
+    name: &str,
+) -> Result<ParquetMetaData, DiscoParquetError> {
+    let mut reader = ParquetMetaDataReader::new();
+    reader.try_parse(data)?;
+    reader
+        .finish()
+        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(PathBuf::from(name)))
+}
+
 pub fn derive_file_path_from_rowgroup_meta(
     row_group_metadata: &RowGroupMetaData,
 ) -> Result<PathBuf, DiscoParquetError> {
