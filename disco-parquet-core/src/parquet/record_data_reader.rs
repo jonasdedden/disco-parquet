@@ -137,8 +137,8 @@ pub struct DatasetRecordBatchIterator {
     /// Present only for remote datasets; `None` means local.
     store: Option<Arc<dyn ObjectStore>>,
     current_batch_reader: Option<FileRecordBatchIterator>,
-    /// Pre-constructed readers for upcoming files (remote only).  Each reader's background
-    /// fetch task is started eagerly when the reader is added to this buffer.
+    /// Readers for the files after the current one, started as they are added, so that they
+    /// fetch while the current file is consumed. Filled from the first `next()` on.
     prefetched_readers: VecDeque<FileRecordBatchIterator>,
     /// The read request, shared by every file this iterator opens.
     options: Arc<ReadOptions>,
@@ -146,6 +146,9 @@ pub struct DatasetRecordBatchIterator {
     prefetch_files: usize,
     /// Number of decoded batches to buffer per open file ahead of the consumer.
     read_ahead_batches: usize,
+    /// The read-ahead budget of each open remote file: the open files share
+    /// [`READ_AHEAD_BYTES`].
+    budget: u64,
     /// An error captured during prefetch that `next_reader` will surface on its next call.
     prefetch_error: Option<DiscoParquetError>,
     /// The schema of the emitted batches, once [`Self::schema`] has worked it out.
@@ -165,11 +168,7 @@ impl DatasetRecordBatchIterator {
                     Arc::default(),
                     self.read_ahead_batches,
                     Arc::clone(&self.options),
-                    read_ahead_budget(
-                        self.prefetch_files
-                            .saturating_add(1)
-                            .min(self.parquet_paths.len()),
-                    ),
+                    self.budget,
                 ),
             )),
         }
@@ -184,18 +183,21 @@ impl DatasetRecordBatchIterator {
     /// `prefetched_readers` front-to-back preserves deterministic file ordering.
     fn fill_prefetch_buffer(&mut self) {
         while self.prefetched_readers.len() < self.prefetch_files && self.prefetch_error.is_none() {
-            let Some(path) = self.parquet_paths.get(self.next_path) else {
-                break;
-            };
-            self.next_path += 1;
-            match self.open_reader(path) {
-                Ok(mut reader) => {
+            match self.open_next() {
+                None => break,
+                Some(Ok(mut reader)) => {
                     reader.start();
                     self.prefetched_readers.push_back(reader);
                 }
-                Err(err) => self.prefetch_error = Some(err),
+                Some(Err(err)) => self.prefetch_error = Some(err),
             }
         }
+    }
+
+    fn open_next(&mut self) -> Option<Result<FileRecordBatchIterator, DiscoParquetError>> {
+        let path = self.parquet_paths.get(self.next_path)?;
+        self.next_path += 1;
+        Some(self.open_reader(path))
     }
 
     /// The schema of the batches this iterator yields, known before the first batch is pulled.
@@ -232,19 +234,19 @@ impl DatasetRecordBatchIterator {
         Ok(schema)
     }
 
-    /// Pop the next reader — from the prefetch buffer if available, otherwise open fresh.
+    /// The next file's reader: the first prefetched one, or the error that stopped prefetching
+    /// after them, or a reader opened now. Then tops up the prefetch buffer.
     fn next_reader(&mut self) -> Option<Result<FileRecordBatchIterator, DiscoParquetError>> {
-        if let Some(reader) = self.prefetched_readers.pop_front() {
-            // Immediately top up the prefetch buffer with the next path.
-            self.fill_prefetch_buffer();
-            return Some(Ok(reader));
-        }
-        if let Some(err) = self.prefetch_error.take() {
-            return Some(Err(err));
-        }
-        let path = self.parquet_paths.get(self.next_path)?;
-        self.next_path += 1;
-        Some(self.open_reader(path))
+        let reader = match self.prefetched_readers.pop_front() {
+            Some(reader) => Some(Ok(reader)),
+            None => self
+                .prefetch_error
+                .take()
+                .map(Err)
+                .or_else(|| self.open_next()),
+        };
+        self.fill_prefetch_buffer();
+        reader
     }
 }
 
@@ -252,6 +254,8 @@ impl Iterator for DatasetRecordBatchIterator {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        // Prefetching starts with the first batch asked for, not when the iterator is created.
+        self.fill_prefetch_buffer();
         if let Some(current_reader) = self.current_batch_reader.as_mut()
             && let batch @ Some(_) = current_reader.next()
         {
@@ -948,8 +952,10 @@ impl ParquetDataset {
                 s.read_ahead_batches,
             ),
         };
-        let mut iter = DatasetRecordBatchIterator {
-            parquet_paths: self.traverse()?,
+        let parquet_paths = self.traverse()?;
+        let budget = read_ahead_budget(prefetch_files.saturating_add(1).min(parquet_paths.len()));
+        Ok(DatasetRecordBatchIterator {
+            parquet_paths,
             next_path: 0,
             store,
             current_batch_reader: None,
@@ -957,12 +963,9 @@ impl ParquetDataset {
             options: Arc::new(options),
             prefetch_files,
             read_ahead_batches,
+            budget,
             prefetch_error: None,
             schema: None,
-        };
-        // Eagerly construct readers for the first `prefetch_files` files so that their
-        // fetch tasks start as soon as iteration begins, before file 1 is exhausted.
-        iter.fill_prefetch_buffer();
-        Ok(iter)
+        })
     }
 }
