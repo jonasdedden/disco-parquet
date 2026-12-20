@@ -368,14 +368,25 @@ class ParquetDatasetWriter:
             For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
             in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
             `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
+        metadata_sidecar_file: Also write a metadata sidecar file into `directory` on `close()`: a
+            Parquet file without data whose footer lists the row groups of every part file, with
+            each column chunk's `file_path` pointing at its part file. This is the `_metadata`
+            convention of `pyarrow.parquet.write_metadata`, also understood by Dask, Spark and
+            `pyarrow.dataset.parquet_dataset`. `True` writes it as `_metadata`, a string writes it
+            under that file name, which must not end in `.parquet` (readers not given the name would
+            take it for a data file), `False` (the default) writes none. Use the same value for
+            `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
+            sidecar is only written once every part file has been finalised successfully, so a
+            failed write leaves none behind.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None) -> ParquetDatasetWriter: ...
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ...) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
-        (all others should already be finalized).
+        (all others should already be finalized), then write the metadata sidecar file if
+        `metadata_sidecar_file` was set.
 
         The recommended use of this class is as a context manager, which will close the file
         automatically.
