@@ -4,7 +4,7 @@ use crate::parquet::push_reader::{Tail, read_remote_footer};
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
-use crate::utils::metadata::{FOOTER_PREFETCH, read_footer_with_file};
+use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::block_on;
@@ -58,7 +58,7 @@ impl FileFooter {
         content_length: Option<u64>,
         options: ArrowReaderOptions,
     ) -> Result<Self, DiscoParquetError> {
-        let (raw, tail) = (|| read_remote_footer(store, path, content_length))
+        let (raw, tail) = (|| read_remote_footer(store, path, content_length, &options))
             .retry(retry_builder())
             .when(retry_store_error)
             .await?;
@@ -200,7 +200,7 @@ impl ParquetFile {
                 tail: None,
             }),
             FileSource::Reader { reader, .. } => {
-                let (raw, data) = read_footer_with_file(reader)?;
+                let (raw, data) = read_footer(reader, &options)?;
                 Ok(FileFooter {
                     metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
                     tail: data.map(|data| Tail { start: 0, data }),
@@ -217,12 +217,6 @@ impl ParquetFile {
                 options,
             )),
         }
-    }
-
-    /// The footer if it is known without reading it: cached by `populate_metadata_cache`, or read
-    /// before.
-    pub fn known_metadata(&self) -> Option<ArrowReaderMetadata> {
-        self.footer.get().map(|footer| footer.metadata.clone())
     }
 
     pub fn iter_row_batches(

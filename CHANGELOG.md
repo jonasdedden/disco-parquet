@@ -114,8 +114,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `read()` and iteration use those bytes instead of fetching them again.
 - Remote files are read with fewer round trips (#28):
   - The next row groups are fetched while the current one is decoded: up to 8 row groups and
-    64 MiB ahead, each row group with one `get_ranges` call, by following the scan plan of
-    arrow-rs' push decoder. Before, every row group waited for its own round trip.
+    64 MiB ahead, and always the next one however large, each row group with one `get_ranges`
+    call, by following the scan plan of arrow-rs' push decoder. Before, every row group waited
+    for its own round trip.
   - The footer is read with one request for the last 64 KiB, instead of one for the 8-byte tail
     and another for the metadata.
   - With 20 ms of added latency, reading a 90 MiB file of 16 row groups from S3 went from 954 ms
@@ -124,6 +125,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - `ParquetFile` reads its footer once and keeps it, as pyarrow's `ParquetFile` does: `metadata()`
   and every read after the first reuse it, where each used to read it again (a request each for a
   remote file). `clear_metadata_cache()` forgets it, e.g. after the file was rewritten.
+- `populate_metadata_cache()` loads the page indexes it is asked for from remote files, buffers
+  and Python file-like objects too, not only from local paths.
 - Reading from a Python file object, or from a buffer, takes a few large reads instead of thousands
   of small ones (#27). The data of a row group's column chunks is read with one call per run of
   nearby ranges (within 1 MiB), and the footer with one call (the last 64 KiB), where arrow-rs'
