@@ -1,43 +1,22 @@
 use crate::utils::read_at::SharedReadAt;
 use backon::Retryable;
 use bytes::Bytes;
-use core::ops::Range;
 use fs_err::File;
-use fs_err::tokio::File as AsyncFile;
-use futures::{FutureExt, future::BoxFuture};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
-use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, MetadataFetch};
+use parquet::arrow::async_reader::AsyncFileReader;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use parquet::file::reader::Length;
 use std::collections::HashSet;
 use std::io;
-use std::io::SeekFrom;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 
 use crate::errors::DiscoParquetError;
 use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder, retry_store_error};
-
-struct AsyncFileMetadata {
-    file: AsyncFile,
-}
-
-impl MetadataFetch for AsyncFileMetadata {
-    fn fetch(&mut self, range: Range<u64>) -> BoxFuture<'_, Result<Bytes, ParquetError>> {
-        async move {
-            let mut buf = vec![0; (range.end - range.start) as usize];
-            self.file.seek(SeekFrom::Start(range.start)).await?;
-            self.file.read_exact(&mut buf).await?;
-            Ok(Bytes::from(buf))
-        }
-        .boxed()
-    }
-}
 
 /// Acquire a concurrency-limiting permit.
 ///
@@ -77,15 +56,20 @@ pub async fn get_metadata_for_path_async(
         .await
 }
 
-async fn try_get_metadata_for_file_async(
-    path: &PathBuf,
-) -> Result<ParquetMetaData, DiscoParquetError> {
-    let file = AsyncFile::open(path).await?;
-    let file_size = file.metadata().await?.len();
-    let metadata_reader = ParquetMetaDataReader::new();
-    Ok(metadata_reader
-        .load_and_finish(AsyncFileMetadata { file }, file_size)
-        .await?)
+/// One blocking dispatch for the complete footer instead of one each for open, stat,
+/// both seeks and both reads. Retry delays still yield to the runtime.
+pub(crate) async fn read_local_metadata(path: &Path) -> Result<ParquetMetaData, DiscoParquetError> {
+    let try_fetch = || {
+        let path = path.to_path_buf();
+        async move { tokio::task::spawn_blocking(move || get_metadata_for_file(path)).await? }
+    };
+    try_fetch
+        .retry(retry_builder())
+        .when(|e: &DiscoParquetError| {
+            matches!(e, DiscoParquetError::IOError(err)
+            if !NON_RETRYABLE_IO_ERRORS.contains(&err.kind()))
+        })
+        .await
 }
 
 /// Asynchronously read Parquet metadata for a local file path, retrying on transient IO errors.
@@ -93,16 +77,8 @@ pub async fn get_metadata_for_file_async(
     path: PathBuf,
     semaphore: Arc<Semaphore>,
 ) -> Result<(PathBuf, ParquetMetaData), DiscoParquetError> {
-    let permit = acquire_permit(semaphore).await?;
-    let try_fetch = || async { try_get_metadata_for_file_async(&path).await };
-    let metadata = try_fetch
-        .retry(retry_builder())
-        .when(|e: &DiscoParquetError| match e {
-            DiscoParquetError::IOError(io_err) => !NON_RETRYABLE_IO_ERRORS.contains(&io_err.kind()),
-            _ => false,
-        })
-        .await?;
-    drop(permit);
+    let _permit = acquire_permit(semaphore).await?;
+    let metadata = read_local_metadata(&path).await?;
     Ok((path, metadata))
 }
 

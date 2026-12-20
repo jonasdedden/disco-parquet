@@ -72,17 +72,14 @@ struct FileMetadataFields {
 /// Per-column compression, read from the first row group. Every row group in a file is written
 /// with the same properties, so the first is representative. `None` when the file has no row
 /// groups, in which case the file tells us nothing about compression and is skipped.
-fn column_compression_of_first_row_group(
-    row_group_metadata: &[UpstreamRowGroupMetaData],
-) -> Option<ColumnCompressionMap> {
-    let first_row_group = row_group_metadata.first()?;
-    Some(ColumnCompressionMap(
+fn column_compression(first_row_group: &UpstreamRowGroupMetaData) -> ColumnCompressionMap {
+    ColumnCompressionMap(
         first_row_group
             .columns()
             .iter()
             .map(|col| (col.column_descr().path().clone(), col.compression()))
             .collect(),
-    ))
+    )
 }
 
 #[derive(Clone)]
@@ -157,8 +154,10 @@ impl ParquetMetadataBuilder {
             created_by: file_metadata.created_by().map(ToOwned::to_owned),
             schema,
         });
-        if let Some(compression) = column_compression_of_first_row_group(row_group_metadata) {
-            FirstByPath::offer(&mut self.column_compression, file_path, || compression);
+        if let Some(first) = row_group_metadata.first() {
+            FirstByPath::offer(&mut self.column_compression, file_path, || {
+                column_compression(first)
+            });
         }
 
         self.update_row_groups(row_group_metadata, file_path)?;
@@ -213,26 +212,21 @@ impl ParquetMetadataBuilder {
         row_group_metadata: &[UpstreamRowGroupMetaData],
         file_path: Option<&PathBuf>,
     ) -> Result<(), DiscoParquetError> {
-        let new_row_groups: Vec<RowGroupMetadata> = row_group_metadata
-            .iter()
-            .map(|rg| {
-                Ok(RowGroupMetadata {
-                    file_name: match file_path {
-                        Some(path) => path.clone(),
-                        None => derive_file_path_from_rowgroup_meta(rg)?,
-                    },
-                    num_rows: rg.num_rows(),
-                    total_byte_size: rg.total_byte_size(),
-                    file_offset: rg.file_offset(),
-                    ordinal: rg.ordinal(),
-                    row_group: Arc::new(rg.clone()),
-                })
-            })
-            .collect::<Result<_, DiscoParquetError>>()?;
-
-        self.row_groups
-            .get_or_insert_default()
-            .extend(new_row_groups);
+        let groups = self.row_groups.get_or_insert_default();
+        groups.reserve(row_group_metadata.len());
+        for rg in row_group_metadata {
+            groups.push(RowGroupMetadata {
+                file_name: match file_path {
+                    Some(path) => path.clone(),
+                    None => derive_file_path_from_rowgroup_meta(rg)?,
+                },
+                num_rows: rg.num_rows(),
+                total_byte_size: rg.total_byte_size(),
+                file_offset: rg.file_offset(),
+                ordinal: rg.ordinal(),
+                row_group: Arc::new(rg.clone()),
+            });
+        }
         Ok(())
     }
 }

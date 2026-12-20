@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
+  one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
 - Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
   20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
