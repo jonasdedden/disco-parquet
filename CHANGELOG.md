@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- `write_table(table)` and `write(data)` on `ParquetFileWriter` and `ParquetDatasetWriter`, as on
+  pyarrow's `ParquetWriter`. `write_table` takes a `pyarrow.Table` or any Arrow stream
+  (`__arrow_c_stream__`: a `RecordBatchReader`, a polars DataFrame, arro3 objects, ...) and writes
+  it batch by batch, without the GIL, through the same path as `write_batch`, so the dataset writer
+  still splits it into files and row groups by its targets. `write` takes either a stream or a
+  single batch (`__arrow_c_array__`), preferring the stream when an object offers both. If the
+  stream itself fails part-way, a `ValueError` carrying its message is raised and the writer is
+  left as after a failed `write_batch`: closed, with the partial output not finalised.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
   are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs
@@ -60,6 +68,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
   network-backed one has, reading that file drops from 261 ms to 22 ms.
+- The writers refuse a batch whose columns differ from the writer's schema by name or order with a
+  `ValueError`, as pyarrow does. arrow-rs only compares column types, so a batch with columns
+  `b, a` written to a schema `a, b` of the same types used to be written into the wrong columns.
 - Reading a remote file's footer is retried on transient object store failures, as intended.
   The retry only fired for object store errors, but those always arrived wrapped in a Parquet
   error, so it never fired. For the same reason, a failing remote read now raises `OSError`

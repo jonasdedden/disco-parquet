@@ -117,8 +117,31 @@ fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterPr
     builder.build()
 }
 
+/// Refuse data whose columns are not the writer's, by name and position.
+///
+/// arrow-rs only compares column types, so a batch with the same types under different names or
+/// in a different order would otherwise be written into the wrong columns. pyarrow's
+/// `ParquetWriter` refuses that as well.
+fn check_column_names(expected: &Schema, actual: &Schema) -> Result<(), DiscoParquetError> {
+    let names = |schema: &Schema| {
+        schema
+            .fields()
+            .iter()
+            .map(|field| field.name().clone())
+            .collect::<Vec<_>>()
+    };
+    let (expected, actual) = (names(expected), names(actual));
+    if expected != actual {
+        return Err(DiscoParquetError::InvalidParameters(format!(
+            "the data's columns {actual:?} do not match the writer's schema columns {expected:?}"
+        )));
+    }
+    Ok(())
+}
+
 pub struct ParquetFileWriter<W: Write + Send> {
     pub writer: Mutex<Option<ArrowWriter<W>>>,
+    schema: SchemaRef,
 }
 
 impl<W: Write + Send> ParquetFileWriter<W> {
@@ -128,13 +151,15 @@ impl<W: Write + Send> ParquetFileWriter<W> {
         options: &WriterOptions,
     ) -> Result<Self, DiscoParquetError> {
         let props = build_writer_properties(options, &schema);
+        let schema = SchemaRef::new(schema);
 
         Ok(Self {
             writer: Mutex::new(Some(ArrowWriter::try_new_with_options(
                 file,
-                SchemaRef::new(schema),
+                Arc::clone(&schema),
                 ArrowWriterOptions::new().with_properties(props),
             )?)),
+            schema,
         })
     }
 
@@ -143,6 +168,8 @@ impl<W: Write + Send> ParquetFileWriter<W> {
         let Some(file) = guard.as_mut() else {
             return Err(DiscoParquetError::WriterClosed);
         };
+        // Nothing was written yet, so the writer stays usable.
+        check_column_names(&self.schema, &batch.schema())?;
         if let Err(err) = file.write(batch) {
             // A failed write can leave the file partially written, so drop the writer: later
             // writes then refuse instead of appending onto it, and finalising it would produce a
@@ -166,6 +193,22 @@ impl<W: Write + Send> ParquetFileWriter<W> {
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {
         Ok(self.writer.lock()?.is_none())
+    }
+
+    /// Check that data with `schema` could be written: its columns must be the writer's, by name
+    /// and position.
+    pub fn check_schema(&self, schema: &Schema) -> Result<(), DiscoParquetError> {
+        check_column_names(&self.schema, schema)
+    }
+
+    /// Give up on the file without finalising it, leaving the writer in the same state as a failed
+    /// [`Self::write_batch`]: later writes refuse, and [`Self::close`] is a no-op.
+    ///
+    /// For callers whose own input failed half-way, e.g. an Arrow stream that errored after some
+    /// of its batches were written: finalising would produce a file that reads as complete.
+    pub fn abandon(&self) -> Result<(), DiscoParquetError> {
+        self.writer.lock()?.take();
+        Ok(())
     }
 }
 
@@ -305,6 +348,8 @@ impl ParquetDatasetWriter {
     }
 
     pub fn write_batch(&self, record_batch: &RecordBatch) -> Result<(), DiscoParquetError> {
+        // Nothing was written yet, so the writer stays usable.
+        self.check_schema(&record_batch.schema())?;
         // Hold the lock for the entirety of this call: two concurrent writers must not both decide
         // to roll over to a new file.
         let mut state = self.state.lock()?;
@@ -402,6 +447,22 @@ impl ParquetDatasetWriter {
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {
         Ok(matches!(*self.state.lock()?, DatasetWriterState::Closed))
+    }
+
+    /// Check that data with `schema` could be written: its columns must be the writer's, by name
+    /// and position.
+    pub fn check_schema(&self, schema: &Schema) -> Result<(), DiscoParquetError> {
+        check_column_names(&self.schema, schema)
+    }
+
+    /// Give up on the currently open file without finalising it, leaving the writer in the same
+    /// state as a failed [`Self::write_batch`]: later writes refuse, and [`Self::close`] is a no-op.
+    ///
+    /// For callers whose own input failed half-way, e.g. an Arrow stream that errored after some
+    /// of its batches were written: finalising would produce a file that reads as complete.
+    pub fn abandon(&self) -> Result<(), DiscoParquetError> {
+        *self.state.lock()? = DatasetWriterState::Closed;
+        Ok(())
     }
 }
 
