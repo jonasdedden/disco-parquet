@@ -329,7 +329,7 @@ impl PyParquetFile {
             self.0
                 .iter_row_batches(options)
                 .into_py()
-                .map(PyFileRecordBatchIterator)
+                .map(PyFileRecordBatchIterator::new)
         })
     }
 

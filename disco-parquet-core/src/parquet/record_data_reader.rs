@@ -15,7 +15,7 @@ use crate::{
         parquet_file::{FileSource, ParquetFile},
     },
 };
-use arrow::array::RecordBatch;
+use arrow::array::{RecordBatch, RecordBatchReader};
 use arrow::datatypes::{Schema, SchemaRef};
 use futures::StreamExt;
 use object_store::ObjectStore;
@@ -155,6 +155,8 @@ pub struct DatasetRecordBatchIterator {
     read_ahead_batches: usize,
     /// An error captured during prefetch that `next_reader` will surface on its next call.
     prefetch_error: Option<DiscoParquetError>,
+    /// The schema of the emitted batches, once [`Self::schema`] has worked it out.
+    schema: Option<SchemaRef>,
 }
 
 impl DatasetRecordBatchIterator {
@@ -198,6 +200,40 @@ impl DatasetRecordBatchIterator {
                 },
             }
         }
+    }
+
+    /// The schema of the batches this iterator yields, known before the first batch is pulled.
+    ///
+    /// The target schema of the read request if there is one, otherwise the (projected) schema of
+    /// the first file still to be read: batches are not unified across files, so that is the
+    /// schema they all have in a dataset whose files agree. A dataset without files yields an empty
+    /// schema.
+    ///
+    /// Opens the first file if no file is open yet, but consumes nothing: an error opening it is
+    /// returned here and raised again by the iteration, rather than the file being skipped.
+    pub fn schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
+        if let Some(schema) = &self.schema {
+            return Ok(Arc::clone(schema));
+        }
+        let schema = if let Some(target) = &self.options.schema {
+            Arc::new(target.clone())
+        } else if let Some(reader) = self.current_batch_reader.as_mut() {
+            reader.schema()?
+        } else if let Some(reader) = self.prefetched_readers.front_mut() {
+            reader.schema()?
+        } else if let Some(err) = self.prefetch_error.take() {
+            return Err(err);
+        } else if let Some(path) = self.parquet_paths.front() {
+            let mut reader = self.open_reader(path)?;
+            self.parquet_paths.pop_front();
+            let schema = reader.schema();
+            self.current_batch_reader = Some(reader);
+            schema?
+        } else {
+            Arc::new(Schema::empty())
+        };
+        self.schema = Some(Arc::clone(&schema));
+        Ok(schema)
     }
 
     /// Pop the next reader — from the prefetch buffer if available, otherwise open fresh.
@@ -283,6 +319,17 @@ impl LocalFileRecordBatchReader {
     }
 }
 
+impl LocalFileRecordBatchReader {
+    /// The schema of the batches this reader yields: the target schema of the read request if
+    /// there is one, otherwise the projected schema of the file.
+    pub fn schema(&self) -> SchemaRef {
+        match &self.options.schema {
+            Some(target) => Arc::new(target.clone()),
+            None => self.reader.schema(),
+        }
+    }
+}
+
 impl Iterator for LocalFileRecordBatchReader {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
@@ -294,6 +341,14 @@ impl Iterator for LocalFileRecordBatchReader {
     }
 }
 
+/// What the background task of a [`RemoteFileRecordBatchReader`] sends to the consumer.
+enum RemoteMessage {
+    /// The projected schema of the stream; always the first message of a task that got as far as
+    /// building the stream.
+    Schema(SchemaRef),
+    Batch(Result<RecordBatch, DiscoParquetError>),
+}
+
 /// Bridges an async `ParquetRecordBatchStream` to a sync `Iterator` via a bounded channel.
 pub struct RemoteFileRecordBatchReader {
     store: Arc<dyn ObjectStore>,
@@ -303,7 +358,9 @@ pub struct RemoteFileRecordBatchReader {
     read_ahead_batches: usize,
     options: Arc<ReadOptions>,
     /// Populated on the first call to `next()`.
-    receiver: Option<mpsc::Receiver<Result<RecordBatch, DiscoParquetError>>>,
+    receiver: Option<mpsc::Receiver<RemoteMessage>>,
+    /// The projected schema, once the background task has reported it.
+    schema: Option<SchemaRef>,
 }
 
 impl RemoteFileRecordBatchReader {
@@ -323,6 +380,7 @@ impl RemoteFileRecordBatchReader {
             read_ahead_batches,
             options,
             receiver: None,
+            schema: None,
         }
     }
 
@@ -338,10 +396,10 @@ impl RemoteFileRecordBatchReader {
     }
 
     /// Spawn the background fetch task and return the receiving end of the channel.
-    fn spawn_task(&self) -> mpsc::Receiver<Result<RecordBatch, DiscoParquetError>> {
+    fn spawn_task(&self) -> mpsc::Receiver<RemoteMessage> {
         // Bounded channel: the producer buffers up to `read_ahead_batches` decoded batches
-        // ahead of the consumer.
-        let (sender, receiver) = mpsc::channel(self.read_ahead_batches.max(1));
+        // ahead of the consumer (plus the schema message that precedes them).
+        let (sender, receiver) = mpsc::channel(self.read_ahead_batches.max(1) + 1);
 
         let store = Arc::clone(&self.store);
         let path = self.path.clone();
@@ -363,13 +421,17 @@ impl RemoteFileRecordBatchReader {
                 let builder = apply_read_options(builder, &options)?;
 
                 let mut stream = builder.build().map_err(DiscoParquetError::from)?;
+                let schema = Arc::clone(stream.schema());
+                if sender.send(RemoteMessage::Schema(schema)).await.is_err() {
+                    return Ok(());
+                }
                 while let Some(result) = stream.next().await {
                     let batch = result
                         .map_err(DiscoParquetError::from)
                         .and_then(|b| coerce_batch(b, options.schema.as_ref()));
                     // If the receiver has been dropped (consumer abandoned iteration),
                     // stop producing.
-                    if sender.send(batch).await.is_err() {
+                    if sender.send(RemoteMessage::Batch(batch)).await.is_err() {
                         return Ok(());
                     }
                 }
@@ -379,7 +441,7 @@ impl RemoteFileRecordBatchReader {
 
             if let Err(e) = result {
                 // Best-effort: if the receiver is gone, the error is silently dropped.
-                let _ = sender.send(Err(e)).await;
+                let _ = sender.send(RemoteMessage::Batch(Err(e))).await;
             }
         });
 
@@ -387,10 +449,9 @@ impl RemoteFileRecordBatchReader {
     }
 }
 
-impl Iterator for RemoteFileRecordBatchReader {
-    type Item = Result<RecordBatch, DiscoParquetError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl RemoteFileRecordBatchReader {
+    /// Receive the next message of the background task, starting it if necessary.
+    fn recv(&mut self) -> Option<RemoteMessage> {
         self.start();
         block_on(
             self.receiver
@@ -398,6 +459,57 @@ impl Iterator for RemoteFileRecordBatchReader {
                 .expect("start() guarantees receiver is Some")
                 .recv(),
         )
+    }
+
+    /// The schema of the batches this reader yields: the target schema of the read request if
+    /// there is one, otherwise the projected schema of the file.
+    ///
+    /// Without a target schema this waits for the background task to read the footer. If that
+    /// fails, the error is returned and the task is reset, so that iterating afterwards runs into
+    /// (and raises) the same error instead of yielding nothing.
+    pub fn schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
+        if let Some(target) = &self.options.schema {
+            return Ok(Arc::new(target.clone()));
+        }
+        if let Some(schema) = &self.schema {
+            return Ok(Arc::clone(schema));
+        }
+        match self.recv() {
+            Some(RemoteMessage::Schema(schema)) => {
+                self.schema = Some(Arc::clone(&schema));
+                Ok(schema)
+            }
+            // Before the schema, the task only ever sends the error that kept it from building
+            // the stream.
+            Some(RemoteMessage::Batch(result)) => {
+                self.receiver = None;
+                Err(result.err().unwrap_or_else(|| self.task_ended_early()))
+            }
+            None => {
+                self.receiver = None;
+                Err(self.task_ended_early())
+            }
+        }
+    }
+
+    fn task_ended_early(&self) -> DiscoParquetError {
+        DiscoParquetError::UnexpectedParquetDataState {
+            path: PathBuf::from(&self.path),
+            message: String::from("the reader task ended before reporting the schema"),
+        }
+    }
+}
+
+impl Iterator for RemoteFileRecordBatchReader {
+    type Item = Result<RecordBatch, DiscoParquetError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.recv()? {
+                RemoteMessage::Schema(schema) => self.schema = Some(schema),
+                RemoteMessage::Batch(batch) => return Some(batch),
+            }
+        }
     }
 }
 
@@ -411,6 +523,16 @@ impl FileRecordBatchIterator {
     pub fn start(&mut self) {
         if let Self::Remote(r) = self {
             r.start();
+        }
+    }
+
+    /// The schema of the batches this iterator yields, known before the first batch is pulled:
+    /// the target schema of the read request if there is one, otherwise the projected schema of
+    /// the file. For a remote file without a target schema this waits for the footer.
+    pub fn schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
+        match self {
+            Self::Local(r) => Ok(r.schema()),
+            Self::Remote(r) => r.schema(),
         }
     }
 }
@@ -692,6 +814,7 @@ impl ParquetDataset {
             prefetch_files,
             read_ahead_batches,
             prefetch_error: None,
+            schema: None,
         };
         // Eagerly construct readers for the first `prefetch_files` files so that their
         // fetch tasks start as soon as iteration begins, before file 1 is exhausted.

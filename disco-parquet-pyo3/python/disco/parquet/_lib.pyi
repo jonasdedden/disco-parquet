@@ -19,7 +19,7 @@ from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable,
 from os import PathLike
 from pyarrow import RecordBatch, Schema, Table
 from typing import Any, Final, SupportsIndex, final
-from typing_extensions import disjoint_base
+from typing_extensions import CapsuleType, disjoint_base
 
 __all__ = ["ColumnChunkMetadata", "Compression", "DatasetRecordBatchIterator", "EnabledStatistics", "FileRecordBatchIterator", "PageIndexPolicy", "ParquetDataset", "ParquetDatasetWriter", "ParquetFile", "ParquetFileWriter", "ParquetMetadata", "RowGroupMetadata", "RowSelection", "RowSelectionPolicy", "RowSelector", "Statistics", "WriterVersion"]
 
@@ -182,9 +182,43 @@ class Compression:
 class DatasetRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
+
+    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
+    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
+    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
+    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
+    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
+    cannot be used anymore afterwards.
     """
+    def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
+        """
+        Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
+
+        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
+        The stream may be read from any thread. Errors while reading are raised by the consumer of
+        the stream, as is a batch whose layout differs from the stream schema (possible in a dataset
+        whose files disagree and no `schema=` was given).
+
+        Args:
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
+                If it differs from `schema`, every batch is coerced to it the same way `schema=`
+                coerces them, and a batch that cannot be coerced is an error of the stream.
+
+        Returns:
+            An `arrow_array_stream` PyCapsule.
+        """
     def __iter__(self, /) -> DatasetRecordBatchIterator: ...
     def __next__(self, /) -> RecordBatch: ...
+    @property
+    def schema(self, /) -> Schema:
+        """
+        The schema of the batches this iterator yields, after column projection and `schema=`
+        coercion.
+
+        Available before the first batch is pulled. Without `schema=`, this is the schema of the
+        first file still to be read, which is the schema of every batch as long as the files of the
+        dataset agree; a dataset without files has an empty schema.
+        """
 
 @final
 class EnabledStatistics:
@@ -212,9 +246,41 @@ class EnabledStatistics:
 class FileRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Files.
+
+    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
+    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
+    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
+    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
+    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
+    cannot be used anymore afterwards.
     """
+    def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
+        """
+        Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
+
+        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
+        The stream may be read from any thread. Errors while reading are raised by the consumer of
+        the stream.
+
+        Args:
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
+                If it differs from `schema`, every batch is coerced to it the same way `schema=`
+                coerces them, and a batch that cannot be coerced is an error of the stream.
+
+        Returns:
+            An `arrow_array_stream` PyCapsule.
+        """
     def __iter__(self, /) -> FileRecordBatchIterator: ...
     def __next__(self, /) -> RecordBatch: ...
+    @property
+    def schema(self, /) -> Schema:
+        """
+        The schema of the batches this iterator yields, after column projection and `schema=`
+        coercion.
+
+        Available before the first batch is pulled; for a remote file without `schema=` this reads
+        the footer if it is not cached yet.
+        """
 
 @final
 class PageIndexPolicy:

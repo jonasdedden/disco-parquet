@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `ParquetDataset(..., metadata_sidecar_file=...)` with the same value. It is written only after
   every part file has been finalised successfully; a failed write leaves none. An empty dataset
   gets a sidecar with the schema and no row groups, matching its one empty part file.
+- `FileRecordBatchIterator` and `DatasetRecordBatchIterator` implement the Arrow PyCapsule stream
+  interface (`__arrow_c_stream__`), so `pyarrow.RecordBatchReader.from_stream(...)`,
+  `pyarrow.table(...)`, polars, DuckDB and other Arrow consumers can read them without a Python
+  loop. The stream may be read from any thread. Exporting consumes the iterator: the stream yields
+  the batches not yet pulled with `next()`, and `next()` or a second export raise `ValueError`
+  afterwards. Errors while reading surface as errors of the stream, and so does a dataset file
+  whose columns differ from the stream's schema by name, order, type or nulls (pass `schema=` to
+  coerce such files by column name). A `requested_schema` that
+  differs from the iterator's schema is honoured by coercing every batch, as `schema=` does.
+- A `schema` property on both iterators: the `pyarrow.Schema` of the batches they yield, after
+  column projection and `schema=` coercion, available before the first batch is pulled.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
   are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs
