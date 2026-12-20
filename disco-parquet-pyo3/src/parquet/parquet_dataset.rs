@@ -60,8 +60,9 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 ///         pays off for datasets of many files on storage with slow access, at the cost of
 ///         holding the whole sidecar in memory.
 ///     exclude_files: Files to leave out of the dataset.
-///     max_concurrent_io_ops: How many IO operations to run concurrently at most, e.g. footer
-///         reads. Lower it for storage that is easily overloaded, such as network filesystems.
+///     max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads,
+///         and for a URL `source` the files `read()` reads at once. Lower it for storage that is
+///         easily overloaded, such as network filesystems.
 ///     prefetch_files: For a URL `source`: how many files to open and start fetching ahead of the
 ///         one being read, hiding the latency of opening each. Defaults to 0.
 ///     read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file

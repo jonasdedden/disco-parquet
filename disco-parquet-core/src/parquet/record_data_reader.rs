@@ -1,5 +1,4 @@
 use crate::parquet::push_reader::{PushReader, ReadAhead};
-use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::metadata::read_footer;
 use crate::utils::object_store_reader::ObjectStoreReader;
@@ -24,13 +23,14 @@ use parquet::arrow::arrow_reader::{
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::AsyncFileReader;
-use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
+use parquet::arrow::push_decoder::{ParquetPushDecoder, ParquetPushDecoderBuilder};
 use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
+use tokio::task::JoinSet;
 
 /// What the caller asked for when reading record batches.
 ///
@@ -437,17 +437,9 @@ impl RemoteFileRecordBatchReader {
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
                 let object_path = ObjectStorePath::from(path.as_str());
-                let metadata = if let Some(meta) = cached_metadata {
-                    meta
-                } else {
-                    let mut reader = ObjectStoreReader::new(
-                        Arc::clone(&store),
-                        object_path.clone(),
-                        content_length,
-                    );
-                    let options = ArrowReaderOptions::default();
-                    let footer = reader.get_metadata(Some(&options)).await?;
-                    ArrowReaderMetadata::try_new(footer, options)?
+                let metadata = match cached_metadata {
+                    Some(meta) => meta,
+                    None => remote_footer(&store, &object_path, content_length).await?,
                 };
                 let schema = read_output_schema(
                     &metadata,
@@ -456,33 +448,19 @@ impl RemoteFileRecordBatchReader {
                         ..(*options).clone()
                     },
                 )?;
-                let builder = apply_read_options(
-                    ParquetPushDecoderBuilder::new_with_metadata(metadata),
-                    &options,
-                )?;
-                let mut decoder = builder.build()?;
                 // Fetching starts here, while the consumer is still being told the schema.
-                let mut read_ahead = ReadAhead::new(store, object_path, &decoder);
+                let mut decoder = RemoteDecoder::new(store, object_path, metadata, options)?;
                 if sender.send(RemoteMessage::Schema(schema)).await.is_err() {
                     return Ok(());
                 }
-                loop {
-                    let batch = match decoder.try_decode()? {
-                        DecodeResult::Data(batch) => batch,
-                        DecodeResult::Finished => return Ok(()),
-                        DecodeResult::NeedsData(ranges) => {
-                            let data = read_ahead.get(&ranges).await?;
-                            decoder.push_ranges(ranges, data)?;
-                            continue;
-                        }
-                    };
-                    let batch = coerce_batch(batch, options.schema.as_ref());
+                while let Some(batch) = decoder.next_batch().await.transpose() {
                     // If the receiver has been dropped (consumer abandoned iteration),
                     // stop producing.
                     if sender.send(RemoteMessage::Batch(batch)).await.is_err() {
                         return Ok(());
                     }
                 }
+                Ok(())
             }
             .await;
 
@@ -494,6 +472,86 @@ impl RemoteFileRecordBatchReader {
 
         receiver
     }
+}
+
+/// Read the footer of a remote file, with one request.
+async fn remote_footer(
+    store: &Arc<dyn ObjectStore>,
+    path: &ObjectStorePath,
+    content_length: Option<u64>,
+) -> Result<ArrowReaderMetadata, DiscoParquetError> {
+    let mut reader = ObjectStoreReader::new(Arc::clone(store), path.clone(), content_length);
+    let options = ArrowReaderOptions::default();
+    let footer = reader.get_metadata(Some(&options)).await?;
+    Ok(ArrowReaderMetadata::try_new(footer, options)?)
+}
+
+/// Decodes a remote file with a push decoder, fetching ahead with [`ReadAhead`].
+struct RemoteDecoder {
+    decoder: ParquetPushDecoder,
+    read_ahead: ReadAhead,
+    options: Arc<ReadOptions>,
+}
+
+impl RemoteDecoder {
+    /// Set up the decoder and start fetching.
+    fn new(
+        store: Arc<dyn ObjectStore>,
+        path: ObjectStorePath,
+        metadata: ArrowReaderMetadata,
+        options: Arc<ReadOptions>,
+    ) -> Result<Self, DiscoParquetError> {
+        let decoder = apply_read_options(
+            ParquetPushDecoderBuilder::new_with_metadata(metadata),
+            &options,
+        )?
+        .build()?;
+        let read_ahead = ReadAhead::new(store, path, &decoder);
+        Ok(Self {
+            decoder,
+            read_ahead,
+            options,
+        })
+    }
+
+    /// The next batch, coerced to the requested schema, or `None` at the end.
+    async fn next_batch(&mut self) -> Result<Option<RecordBatch>, DiscoParquetError> {
+        loop {
+            match self.decoder.try_decode()? {
+                DecodeResult::Data(batch) => {
+                    return coerce_batch(batch, self.options.schema.as_ref()).map(Some);
+                }
+                DecodeResult::Finished => return Ok(None),
+                DecodeResult::NeedsData(ranges) => {
+                    let data = self.read_ahead.get(&ranges).await?;
+                    self.decoder.push_ranges(ranges, data)?;
+                }
+            }
+        }
+    }
+}
+
+/// Read all of a remote file that `options` asks for, as [`ParquetFile::read_all`] does.
+async fn read_remote_file(
+    store: Arc<dyn ObjectStore>,
+    path: ObjectStorePath,
+    mut options: ReadOptions,
+) -> Result<ReadBatches, DiscoParquetError> {
+    let metadata = remote_footer(&store, &path, None).await?;
+    let schema = read_output_schema(&metadata, &options)?;
+    if options.batch_size.is_none() {
+        options.batch_size = Some(table_batch_size(
+            &metadata,
+            options.row_group_ids.as_deref(),
+        ));
+    }
+    let mut decoder = RemoteDecoder::new(store, path, metadata, Arc::new(options))?;
+    let mut batches = Vec::new();
+    while let Some(batch) = decoder.next_batch().await? {
+        batches.push(batch);
+    }
+    let schema = batches.first().map_or(schema, RecordBatch::schema);
+    Ok(ReadBatches { schema, batches })
 }
 
 impl RemoteFileRecordBatchReader {
@@ -779,27 +837,29 @@ impl ParquetFile {
 impl ParquetDataset {
     /// Read every file of the dataset (in the order `files()` lists them) at once.
     ///
-    /// Files are read one after the other, each as [`ParquetFile::read_all`] does. All of them must
+    /// Each file is read as [`ParquetFile::read_all`] does; remote files concurrently, see
+    /// [`Self::read_remote_files`]. All of them must
     /// produce the same schema, which they do whenever `options.schema` is given; otherwise a file
     /// that differs is an error that suggests passing one. A dataset without files yields no
     /// batches and `options.schema`, or an empty schema without one.
     pub fn read_all(&self, options: &ReadOptions) -> Result<ReadBatches, DiscoParquetError> {
-        let read_ahead_batches = match &self.source {
-            DatasetSource::Local(_) => DEFAULT_READ_AHEAD_BATCHES,
-            DatasetSource::Remote(s) => s.read_ahead_batches,
-        };
+        let paths = self.traverse()?;
+        let reads: Box<dyn Iterator<Item = Result<ReadBatches, DiscoParquetError>>> =
+            match &self.source {
+                DatasetSource::Local(_) => Box::new(paths.iter().map(|path| {
+                    ParquetFile::new(path.clone())?
+                        .read_all_with_read_ahead(DEFAULT_READ_AHEAD_BATCHES, options.clone())
+                })),
+                DatasetSource::Remote(s) => Box::new(
+                    self.read_remote_files(&s.store, &paths, options)?
+                        .into_iter()
+                        .map(Ok),
+                ),
+            };
         let mut schema: Option<SchemaRef> = None;
         let mut batches = Vec::new();
-        for path in self.traverse()?.iter() {
-            let file = match &self.source {
-                DatasetSource::Local(_) => ParquetFile::new(path.clone())?,
-                DatasetSource::Remote(s) => ParquetFile::from_remote(RemoteFile {
-                    store: Arc::clone(&s.store),
-                    path: key_from_path(path)?.to_owned(),
-                    content_length: None,
-                }),
-            };
-            let read = file.read_all_with_read_ahead(read_ahead_batches, options.clone())?;
+        for (path, read) in paths.iter().zip(reads) {
+            let read = read?;
             match &schema {
                 None => schema = Some(read.schema),
                 Some(expected) if *expected != read.schema => {
@@ -819,6 +879,59 @@ impl ParquetDataset {
         let schema = schema
             .unwrap_or_else(|| Arc::new(options.schema.clone().unwrap_or_else(Schema::empty)));
         Ok(ReadBatches { schema, batches })
+    }
+
+    /// Read the remote files at `paths` at once, up to `max_concurrent_io_ops` of them
+    /// concurrently, each on its own task: a dataset of many small files then costs a few round
+    /// trips rather than two per file, and large files are decoded in parallel.
+    fn read_remote_files(
+        &self,
+        store: &Arc<dyn ObjectStore>,
+        paths: &[PathBuf],
+        options: &ReadOptions,
+    ) -> Result<Vec<ReadBatches>, DiscoParquetError> {
+        let keys = paths
+            .iter()
+            .map(|path| key_from_path(path).map(ObjectStorePath::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        let semaphore = Arc::new(Semaphore::new(self.max_concurrent_io_ops.max(1)));
+        block_on(async {
+            // A `JoinSet`, so that an error aborts the reads still running when it is dropped.
+            let mut tasks = JoinSet::new();
+            for (index, key) in keys.into_iter().enumerate() {
+                let store = Arc::clone(store);
+                let options = options.clone();
+                let semaphore = Arc::clone(&semaphore);
+                tasks.spawn_on(
+                    async move {
+                        let _permit = semaphore.acquire_owned().await;
+                        (index, read_remote_file(store, key, options).await)
+                    },
+                    &runtime_handle(),
+                );
+            }
+            let mut reads: Vec<Option<ReadBatches>> = (0..paths.len()).map(|_| None).collect();
+            // The first error in file order, as reading them one after the other would report.
+            let mut first_error: Option<(usize, DiscoParquetError)> = None;
+            while let Some(joined) = tasks.join_next().await {
+                let (index, read) = joined?;
+                match read {
+                    Ok(read) => reads[index] = Some(read),
+                    Err(err) => {
+                        if first_error.as_ref().is_none_or(|(first, _)| index < *first) {
+                            first_error = Some((index, err));
+                        }
+                    }
+                }
+            }
+            if let Some((_, err)) = first_error {
+                return Err(err);
+            }
+            Ok(reads
+                .into_iter()
+                .map(|read| read.expect("every task reported"))
+                .collect())
+        })
     }
 
     pub fn try_init_row_batch_iterator(
