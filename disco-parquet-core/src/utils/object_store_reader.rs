@@ -2,10 +2,11 @@
 //!
 //! This replaces parquet's `ParquetObjectReader`, deprecated since arrow-rs 59.2 in favour of
 //! implementing [`AsyncFileReader`] directly (apache/arrow-rs#10308). It follows the upstream
-//! `parquet/examples/object_store.rs` and keeps only what this crate uses: no footer size hint, no
-//! page index preloading and no dedicated I/O runtime. The callers already run the whole read on
+//! `parquet/examples/object_store.rs` and keeps only what this crate uses: no page index preloading
+//! and no dedicated I/O runtime. The callers already run the whole read on
 //! the crate's runtime, so `SpawnedReader` would add nothing.
 
+use crate::utils::metadata::FOOTER_PREFETCH;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::{FutureExt, TryFutureExt};
@@ -68,7 +69,11 @@ impl AsyncFileReader for ObjectStoreReader {
         options: Option<&'a ArrowReaderOptions>,
     ) -> BoxFuture<'a, Result<Arc<ParquetMetaData>>> {
         async move {
-            let reader = ParquetMetaDataReader::new().with_arrow_reader_options(options);
+            // One request for the end of the object, rather than one for the 8-byte tail and
+            // another for the metadata it points to: a round trip saved per file opened.
+            let reader = ParquetMetaDataReader::new()
+                .with_arrow_reader_options(options)
+                .with_prefetch_hint(Some(FOOTER_PREFETCH as usize));
             let metadata = match self.file_size {
                 Some(file_size) => reader.load_and_finish(self, file_size).await?,
                 None => reader.load_via_suffix_and_finish(self).await?,

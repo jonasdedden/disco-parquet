@@ -133,6 +133,18 @@ def test_projected_stream_schema_follows_file_order() -> None:
     assert file.read(row_group_ids=[], column_names=names).schema.names == ["idx", "value"]
 
 
+def test_small_file_and_footer_are_reused_until_cleared() -> None:
+    stream = _CountingReader(_parquet_bytes())
+    file = ParquetFile(stream)
+    assert _read_all(file) == DATA
+    assert file.metadata().num_rows == len(DATA)
+    assert file.read().to_pylist() == DATA
+    assert stream.reads == 1
+    file.clear_metadata_cache()
+    assert file.read_row_group(1).to_pylist() == DATA[40:80]
+    assert stream.reads == 2
+
+
 def test_file_like_invalid_read_sizes() -> None:
     class Broken(io.BytesIO):
         def read(self, size: int | None = -1, /) -> bytes:
@@ -154,6 +166,18 @@ def test_file_like_interrupted_read_is_retried() -> None:
             return super().read(size)
 
     assert ParquetFile(Interrupted(_parquet_bytes())).read().to_pylist() == DATA
+
+
+def test_footer_is_read_once() -> None:
+    """A `ParquetFile` keeps the footer it read: `metadata()` and every read after it reuse it."""
+    stream = _CountingReader(_parquet_bytes_large())
+    file = ParquetFile(stream)
+    assert file.metadata().num_row_groups == 10
+    assert stream.reads == 1
+    assert file.read_row_group(3).num_rows == 1_000
+    assert file.metadata().num_rows == 10_000
+    assert sum(batch.num_rows for batch in file.read_row_batches(row_group_ids=[4])) == 1_000
+    assert stream.reads == 1 + 1 + 1
 
 
 def test_file_like_is_read_on_demand() -> None:

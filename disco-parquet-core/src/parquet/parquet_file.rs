@@ -1,27 +1,31 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
+use crate::parquet::push_reader::{Tail, read_remote_footer};
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
-use crate::utils::metadata::{get_metadata_for_path_async, read_footer};
+use crate::utils::fileutils::FileReader;
+use crate::utils::metadata::{FOOTER_PREFETCH, read_footer_with_file};
 use crate::utils::read_at::SharedReadAt;
+use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::block_on;
 use arrow::array::RecordBatch;
+use backon::Retryable;
 use bytes::Bytes;
 use fs_err;
 use object_store::ObjectStore;
+use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Where a `ParquetFile` reads from.
 ///
 /// - `Local`: standard local filesystem path; reads use `std::fs::File` directly via arrow-rs's
 ///   synchronous reader — single fd, no async overhead.
-/// - `Remote`: any object-store-backed storage (S3, GCS, Azure, HTTP, ...); reads go through
-///   `ParquetObjectReader`.
+/// - `Remote`: object-store-backed storage (S3, GCS, Azure, HTTP, ...), with row-group read-ahead.
 /// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
-///   supplied by the caller; reads use arrow-rs's synchronous reader over it, on demand.
+///   supplied by the caller, read on demand with the push decoder.
 #[derive(Debug)]
 pub enum FileSource {
     Local(PathBuf),
@@ -34,15 +38,43 @@ pub enum FileSource {
         store: Arc<dyn ObjectStore>,
         /// Path within the store's namespace, e.g. `"part-0.parquet"`.
         path: String,
-        /// Known file size; when `Some` avoids an extra HEAD request in `ParquetObjectReader`.
+        /// Known file size, for stores that do not support suffix requests.
         content_length: Option<u64>,
     },
+}
+
+/// Keep the parsed metadata and any useful bytes that arrived with it together. In particular
+/// clearing the cache must not leave the previous version of a small file behind.
+#[derive(Clone, Debug)]
+pub(crate) struct FileFooter {
+    pub metadata: ArrowReaderMetadata,
+    pub tail: Option<Tail>,
+}
+
+impl FileFooter {
+    pub(crate) async fn remote(
+        store: &Arc<dyn ObjectStore>,
+        path: &ObjectStorePath,
+        content_length: Option<u64>,
+        options: ArrowReaderOptions,
+    ) -> Result<Self, DiscoParquetError> {
+        let (raw, tail) = (|| read_remote_footer(store, path, content_length))
+            .retry(retry_builder())
+            .when(retry_store_error)
+            .await?;
+        Ok(Self {
+            metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
+            // A second fetch means the whole buffer is metadata, not column data.
+            tail: (tail.data.len() as u64 <= FOOTER_PREFETCH).then_some(tail),
+        })
+    }
 }
 
 #[derive(Debug)]
 pub struct ParquetFile {
     pub source: FileSource,
-    pub(crate) cached_metadata: Option<ArrowReaderMetadata>,
+    /// Also shared by remote iterators, which read the footer lazily on a worker.
+    pub(crate) footer: Arc<OnceLock<FileFooter>>,
     /// The URL the file was opened from, if it was, to show as its source.
     url: Option<String>,
 }
@@ -56,7 +88,7 @@ impl ParquetFile {
         }
         Ok(Self {
             source: FileSource::Local(source),
-            cached_metadata: None,
+            footer: Arc::default(),
             url: None,
         })
     }
@@ -69,7 +101,7 @@ impl ParquetFile {
                 path: remote.path,
                 content_length: remote.content_length,
             },
-            cached_metadata: None,
+            footer: Arc::default(),
             url: None,
         }
     }
@@ -106,7 +138,7 @@ impl ParquetFile {
                 reader,
                 name: name.into(),
             },
-            cached_metadata: None,
+            footer: Arc::default(),
             url: None,
         }
     }
@@ -136,23 +168,61 @@ impl ParquetFile {
             reader_options = reader_options.with_offset_index_policy(policy);
         }
 
-        let raw_meta = match &self.source {
-            FileSource::Local(path) => crate::utils::metadata::get_metadata_for_file(path.clone())?,
-            FileSource::Reader { reader, .. } => read_footer(reader)?,
-            FileSource::Remote { store, path, .. } => {
-                block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
-            }
-        };
-
-        self.cached_metadata = Some(ArrowReaderMetadata::try_new(
-            Arc::new(raw_meta),
-            reader_options,
-        )?);
+        self.footer = Arc::new(OnceLock::from(self.load_footer(reader_options)?));
         Ok(())
     }
 
     pub fn clear_metadata_cache(&mut self) {
-        self.cached_metadata = None;
+        self.footer = Arc::default();
+    }
+
+    /// The footer as the readers need it: the one `populate_metadata_cache` cached, otherwise the
+    /// one read before, otherwise read now and kept.
+    ///
+    /// # Errors
+    /// When the footer cannot be read.
+    pub fn reader_metadata(&self) -> Result<ArrowReaderMetadata, DiscoParquetError> {
+        Ok(self.file_footer()?.metadata.clone())
+    }
+
+    pub(crate) fn file_footer(&self) -> Result<&FileFooter, DiscoParquetError> {
+        if let Some(footer) = self.footer.get() {
+            return Ok(footer);
+        }
+        let footer = self.load_footer(ArrowReaderOptions::default())?;
+        Ok(self.footer.get_or_init(|| footer))
+    }
+
+    fn load_footer(&self, options: ArrowReaderOptions) -> Result<FileFooter, DiscoParquetError> {
+        match &self.source {
+            FileSource::Local(path) => Ok(FileFooter {
+                metadata: ArrowReaderMetadata::load(&FileReader::new(path.clone())?, options)?,
+                tail: None,
+            }),
+            FileSource::Reader { reader, .. } => {
+                let (raw, data) = read_footer_with_file(reader)?;
+                Ok(FileFooter {
+                    metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
+                    tail: data.map(|data| Tail { start: 0, data }),
+                })
+            }
+            FileSource::Remote {
+                store,
+                path,
+                content_length,
+            } => block_on(FileFooter::remote(
+                store,
+                &ObjectStorePath::from(path.as_str()),
+                *content_length,
+                options,
+            )),
+        }
+    }
+
+    /// The footer if it is known without reading it: cached by `populate_metadata_cache`, or read
+    /// before.
+    pub fn known_metadata(&self) -> Option<ArrowReaderMetadata> {
+        self.footer.get().map(|footer| footer.metadata.clone())
     }
 
     pub fn iter_row_batches(
