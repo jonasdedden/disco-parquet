@@ -8,7 +8,6 @@ use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use disco_parquet_core::errors::DiscoParquetError;
-use disco_parquet_core::parquet::constants::DEFAULT_FILE_BUFFER_SIZE;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use disco_parquet_core::storage::RemoteFile;
@@ -37,11 +36,6 @@ use std::sync::Arc;
 ///
 /// Args:
 ///     source: A `Path` or `str` pointing to a local Parquet file.
-///     file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
-///         local file. Column data is fetched exactly, in one positioned read per range, so it is
-///         unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
-///         buys no syscalls and only transfers bytes that are then discarded. `None` disables
-///         read-ahead entirely.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -56,9 +50,8 @@ impl PyParquetFile {
     }
 
     #[new]
-    #[pyo3(signature = (source, file_buffer_size=Some(DEFAULT_FILE_BUFFER_SIZE)))]
-    pub fn new(source: PathBuf, file_buffer_size: Option<usize>) -> PyResult<Self> {
-        Ok(Self(ParquetFile::new(source, file_buffer_size).into_py()?))
+    pub fn new(source: PathBuf) -> PyResult<Self> {
+        Ok(Self(ParquetFile::new(source).into_py()?))
     }
 
     /// Open a Parquet file stored in S3 (or an S3-compatible store).

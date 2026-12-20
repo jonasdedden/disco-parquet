@@ -5,23 +5,25 @@
 /// - `OpenDAL` (https://opendal.apache.org/docs/rust/opendal/), or
 /// - `object_store_opendal` (https://crates.io/crates/object_store_opendal)
 use bytes::Bytes;
-use either::Either;
 use fs_err::File;
 use parquet::errors::ParquetError;
 use parquet::file::reader::{ChunkReader, Length};
 use std::io;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Upper bound on the read-ahead used for [`ChunkReader::get_read`].
+/// Read-ahead used for [`ChunkReader::get_read`].
 ///
 /// The parquet reader only uses `get_read` for small structural reads — the 8-byte footer length,
 /// page headers — reading a few bytes before dropping the reader. Column chunk payloads arrive
-/// through [`ChunkReader::get_bytes`], which is served exactly. Read-ahead therefore only has to
-/// cover a header plus a little lookahead, and a large value is waste: with a 16 MiB buffer a page
-/// header near the start of a file pulled the entire remainder of the file from the kernel.
-pub const MAX_READ_AHEAD: usize = 64 * 1024;
+/// through [`ChunkReader::get_bytes`], which is served exactly. Without any read-ahead, decoding a
+/// page header costs a positioned read per few bytes (10× the syscalls in the IO tests); 32 bytes
+/// already reaches the floor, and anything beyond a header plus a little lookahead is only
+/// over-read. 8 KiB is `BufReader`'s own default and what arrow-rs uses for its `File` reader:
+/// comfortably larger than a page header, even one carrying long min/max statistics, while
+/// over-reading little next to pages of the default 1 MiB.
+const READ_AHEAD: usize = 8 * 1024;
 
 /// Read up to `buf.len()` bytes at `offset`. May return fewer.
 ///
@@ -90,8 +92,6 @@ pub struct FileReader {
     /// Cached at construction: `Length::len` is called repeatedly and each call would otherwise
     /// cost a `statx`.
     len: u64,
-    /// Read-ahead for `get_read`. `None` disables buffering entirely.
-    read_ahead: Option<usize>,
 }
 
 impl Length for FileReader {
@@ -101,17 +101,14 @@ impl Length for FileReader {
 }
 
 impl ChunkReader for FileReader {
-    type T = Either<BufReader<PositionedReader>, PositionedReader>;
+    type T = BufReader<PositionedReader>;
 
     fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
         let reader = PositionedReader {
             file: Arc::clone(&self.file),
             offset: start,
         };
-        Ok(match self.read_ahead {
-            Some(capacity) => Either::Left(BufReader::with_capacity(capacity, reader)),
-            None => Either::Right(reader),
-        })
+        Ok(BufReader::with_capacity(READ_AHEAD, reader))
     }
 
     fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
@@ -123,47 +120,13 @@ impl ChunkReader for FileReader {
 }
 
 impl FileReader {
-    pub fn new(path: PathBuf, file_buffer_size: Option<usize>) -> Result<Self, io::Error> {
+    pub fn new(path: PathBuf) -> Result<Self, io::Error> {
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         Ok(Self {
             file: Arc::new(file),
             len,
-            // Clamped; see `MAX_READ_AHEAD`. Bulk reads go through `get_bytes` and are exact, so a
-            // larger value here would only over-read on small structural reads.
-            read_ahead: file_buffer_size.map(|size| size.min(MAX_READ_AHEAD)),
         })
-    }
-}
-
-#[derive(Debug)]
-pub struct FileWriter(Either<BufWriter<File>, File>);
-
-impl Write for FileWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-
-    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        self.0.write_all(buf)
-    }
-
-    fn write_fmt(&mut self, fmt: std::fmt::Arguments<'_>) -> io::Result<()> {
-        self.0.write_fmt(fmt)
-    }
-}
-
-impl FileWriter {
-    pub fn new(path: PathBuf, buffer_size: Option<usize>) -> Result<Self, io::Error> {
-        let file = File::create(path)?;
-        Ok(Self(match buffer_size {
-            Some(buffer_size) => Either::Left(BufWriter::with_capacity(buffer_size, file)),
-            None => Either::Right(file),
-        }))
     }
 }
 
@@ -179,43 +142,4 @@ pub fn key_from_path(path: &std::path::Path) -> Result<&str, crate::errors::Disc
             path.display()
         ))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FileReader, MAX_READ_AHEAD};
-    use std::path::PathBuf;
-
-    /// Any readable file will do: construction only opens and stats the path, so the crate's own
-    /// manifest saves pulling in a temp-file dependency for this.
-    fn reader_with(file_buffer_size: Option<usize>) -> FileReader {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        FileReader::new(path, file_buffer_size).unwrap()
-    }
-
-    /// Read-ahead above [`MAX_READ_AHEAD`] is waste rather than a win, because column data is
-    /// fetched exactly through `get_bytes` and only small structural reads go through the buffer.
-    /// Asserting the clamp here keeps the syscall-counting tests in Python free to cover just the
-    /// range where the buffer size still changes something, instead of paying a full dataset read
-    /// per oversized value to prove that nothing changes.
-    #[test]
-    fn read_ahead_is_clamped_to_the_useful_maximum() {
-        assert_eq!(reader_with(None).read_ahead, None);
-        assert_eq!(reader_with(Some(1)).read_ahead, Some(1));
-        assert_eq!(
-            reader_with(Some(MAX_READ_AHEAD - 1)).read_ahead,
-            Some(MAX_READ_AHEAD - 1)
-        );
-        assert_eq!(
-            reader_with(Some(MAX_READ_AHEAD)).read_ahead,
-            Some(MAX_READ_AHEAD)
-        );
-        for oversized in [MAX_READ_AHEAD + 1, 1024 * 1024, 128 * 1024 * 1024] {
-            assert_eq!(
-                reader_with(Some(oversized)).read_ahead,
-                Some(MAX_READ_AHEAD),
-                "{oversized} should clamp to {MAX_READ_AHEAD}"
-            );
-        }
-    }
 }

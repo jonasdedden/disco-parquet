@@ -537,7 +537,7 @@ def test_parquet_file_from_s3_row_groups(
 
 
 @requires_strace
-@pytest.mark.file_buffering
+@pytest.mark.io_syscalls
 @pytest.mark.parametrize(
     "parquet_data_request",
     [
@@ -558,27 +558,9 @@ def test_parquet_file_from_s3_row_groups(
     ],
     indirect=["parquet_data_request"],
 )
-# Read-ahead only has to absorb the small structural reads — the bulk column data is fetched
-# exactly by `get_bytes` — so it reaches its floor of 42 positioned reads at a mere 32 B and buys
-# nothing above that. These sizes cover the whole range in which the number moves; larger ones were
-# removed because each cost a full dataset read to demonstrate that nothing changes. That read-ahead
-# above `MAX_READ_AHEAD` is clamped rather than honoured is asserted in
-# `fileutils::tests::read_ahead_is_clamped_to_the_useful_maximum`, which needs no IO at all.
-@pytest.mark.parametrize(
-    "file_buffer_size,expected_pread_syscalls",
-    [
-        (None, 432),
-        (1, 432),
-        (4, 132),
-        (16, 62),
-        (32, 42),
-    ],
-)
-def test_read_file_with_io_buffering(
+def test_read_file_io(
     parquet_data_request: ParquetDataRequest,
     tmp_path_factory: pytest.TempPathFactory,
-    file_buffer_size: int,
-    expected_pread_syscalls: int,
 ) -> None:
     path, _, params = parquet_data_request
 
@@ -590,7 +572,7 @@ def test_read_file_with_io_buffering(
             f"""
         from disco.parquet import ParquetFile
 
-        file = ParquetFile({repr(str(path))}, file_buffer_size={file_buffer_size})
+        file = ParquetFile({repr(str(path))})
         record_batches = list(file.read_row_batches())
         assert sum(batch.num_rows for batch in record_batches) == {params.num_rows}
         """
@@ -602,15 +584,17 @@ def test_read_file_with_io_buffering(
     # One `openat`/`close` for the file, and two `statx`: one validating that the source is a file,
     # one for its length. Every byte range is served by a positioned read from that single
     # descriptor, so there is no `lseek` and no duplicated descriptor.
+    # The built-in read-ahead absorbs the small structural reads (footer length, page headers), so
+    # this is the floor of positioned reads; with none it was 432, a 10x regression to watch for.
     assert io_stats.events == {
-        IOEvent.PREAD64: expected_pread_syscalls,
+        IOEvent.PREAD64: 42,
         IOEvent.STATX: 2,
         IOEvent.OPENAT: 1,
         IOEvent.CLOSE: 1,
         IOEvent.FCNTL: 1,
     }
 
-    # Reading a file must transfer it about once, whatever the read-ahead is set to.
+    # Reading a file must transfer it about once: read-ahead must not over-read column data.
     file_bytes = path.stat().st_size
     assert io_stats.total_bytes_transferred() <= file_bytes * 1.05
     assert io_stats.total_bytes_requested() <= file_bytes * 1.10

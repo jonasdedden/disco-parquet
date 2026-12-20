@@ -940,7 +940,7 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
 
 
 @requires_strace
-@pytest.mark.file_buffering
+@pytest.mark.io_syscalls
 @pytest.mark.parametrize(
     "parquet_data_request",
     [
@@ -959,27 +959,9 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     ],
     indirect=["parquet_data_request"],
 )
-# Read-ahead only has to absorb the small structural reads — the bulk column data is fetched
-# exactly by `get_bytes` — so it reaches its floor of 60 positioned reads at a mere 32 B and buys
-# nothing above that. These sizes cover the whole range in which the number moves; larger ones were
-# removed because each cost a full dataset read to demonstrate that nothing changes. That read-ahead
-# above `MAX_READ_AHEAD` is clamped rather than honoured is asserted in
-# `fileutils::tests::read_ahead_is_clamped_to_the_useful_maximum`, which needs no IO at all.
-@pytest.mark.parametrize(
-    "file_buffer_size,expected_pread_syscalls",
-    [
-        (None, 450),
-        (1, 450),
-        (4, 150),
-        (16, 80),
-        (32, 60),
-    ],
-)
-def test_read_dataset_with_io_buffering(
+def test_read_dataset_io(
     parquet_data_request: ParquetDataRequest,
     tmp_path_factory: pytest.TempPathFactory,
-    file_buffer_size: int,
-    expected_pread_syscalls: int,
 ) -> None:
     path, data, params = parquet_data_request
 
@@ -992,7 +974,7 @@ def test_read_dataset_with_io_buffering(
             f"""
         from disco.parquet import ParquetDataset
 
-        dataset = ParquetDataset(source={repr(str(path))}, file_buffer_size={file_buffer_size})
+        dataset = ParquetDataset(source={repr(str(path))})
         record_batches = list(dataset.read_row_batches())
         assert sum(batch.num_rows for batch in record_batches) == {params.num_rows}
         """
@@ -1006,9 +988,10 @@ def test_read_dataset_with_io_buffering(
     # the floor for 10 files: one `openat`, one `statx` for the length, N positioned reads and one
     # `close` each. There is no `lseek` and no descriptor duplication, because every range is served
     # by a positioned read from one shared descriptor. The `fcntl` calls are CPython's, one per
-    # descriptor the extension opens.
+    # descriptor the extension opens. The positioned reads are at their floor thanks to the built-in
+    # read-ahead for structural reads; with none they were 450.
     assert io_stats.events == {
-        IOEvent.PREAD64: expected_pread_syscalls,
+        IOEvent.PREAD64: 60,
         IOEvent.CLOSE: 11,
         IOEvent.FCNTL: 10,
         # One per file for its length, plus two for the directory. No `statx` to revalidate the
@@ -1019,9 +1002,9 @@ def test_read_dataset_with_io_buffering(
         IOEvent.GETDENTS64: 2,
     }
 
-    # Byte volume, not just syscall count: reading a dataset must transfer it about once, whatever
-    # the read-ahead is set to. Serving ranges out of an over-large buffer used to read the payload
-    # twice (2.0x) and ask the kernel for twelve times the data at a 16 MiB buffer.
+    # Byte volume, not just syscall count: reading a dataset must transfer it about once. Serving
+    # ranges out of an over-large buffer used to read the payload twice (2.0x) and ask the kernel
+    # for twelve times the data at a 16 MiB buffer.
     assert io_stats.total_bytes_transferred() <= dataset_bytes * 1.05
     assert io_stats.total_bytes_requested() <= dataset_bytes * 1.10
 

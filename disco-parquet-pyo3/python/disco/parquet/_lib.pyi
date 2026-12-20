@@ -170,13 +170,8 @@ class ParquetDataset:
             filesystems for example).
         exclude_files: Files to exclude from the dataset, either relative to the dataset `source`
             or absolute.
-        file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
-            local file. Column data is fetched exactly, in one positioned read per range, so it is
-            unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
-            buys no syscalls and only transfers bytes that are then discarded. `None` disables
-            read-ahead entirely.
     """
-    def __new__(cls, /, source: str | PathLike[str], metadata_sidecar_file: str | bool = ..., max_concurrent_io_ops: SupportsIndex = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], metadata_sidecar_file: str | bool = ..., max_concurrent_io_ops: SupportsIndex = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -363,14 +358,10 @@ class ParquetDatasetWriter:
             For example, `num_expected_files` of 10 & `filename_index_digits` of `None` will result
             in the filenames `part-01-of-10.parquet`, `part-02-of-10.parquet`,
             `part-03-of-10.parquet`, ..., `part-09-of-10.parquet` and `part-10-of-10.parquet`.
-        file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
-            here coalesces many small writes into few large ones without ever transferring a byte
-            twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-            `None` will disable buffering. Defaults to 1 MiB.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetDatasetWriter: ...
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
@@ -415,13 +406,8 @@ class ParquetFile:
 
     Args:
         source: A `Path` or `str` pointing to a local Parquet file.
-        file_buffer_size: Read-ahead for the small structural reads (footer, page headers) of a
-            local file. Column data is fetched exactly, in one positioned read per range, so it is
-            unaffected by this. Values above 64 KiB are clamped, because read-ahead beyond that
-            buys no syscalls and only transfers bytes that are then discarded. `None` disables
-            read-ahead entirely.
     """
-    def __new__(cls, /, source: str | PathLike[str], file_buffer_size: SupportsIndex | None = ...) -> ParquetFile: ...
+    def __new__(cls, /, source: str | PathLike[str]) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     def clear_metadata_cache(self, /) -> None:
@@ -595,16 +581,10 @@ class ParquetFileWriter:
               read by more readers, but potentially lose information in the process, for example by
               renaming the internal field names of `List` and `Map` types if necessary to match what
               is required by the newest Parquet specification.
-        file_buffer_size: Write buffer size. Output is written strictly sequentially, so buffering
-            here coalesces many small writes into few large ones without ever transferring a byte
-            twice — a 1 MiB buffer turns tens of write syscalls per file into one. Setting this to
-            `None` will disable buffering. If `file` is a Python file descriptor, buffering is
-            skipped because it's assumed the underlying Python object already uses buffering.
-            Defaults to 1 MiB.
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None: ...
-    def __new__(cls, /, file: str | PathLike[str] | SupportsRead[Any] | SupportsWrite[Any], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, file_buffer_size: SupportsIndex | None = ...) -> ParquetFileWriter: ...
+    def __new__(cls, /, file: str | PathLike[str] | SupportsRead[Any] | SupportsWrite[Any], schema: Schema | ArrowSchemaExportable, *, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.

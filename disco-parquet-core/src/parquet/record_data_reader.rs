@@ -130,8 +130,6 @@ pub struct DatasetRecordBatchIterator {
     prefetched_readers: VecDeque<FileRecordBatchIterator>,
     /// The read request, shared by every file this iterator opens.
     options: Arc<ReadOptions>,
-    /// Buffer size for local file reads. `None` disables buffering.
-    file_buffer_size: Option<usize>,
     /// Number of additional files to open concurrently ahead of the current file.
     prefetch_files: usize,
     /// Number of decoded batches to buffer per open file ahead of the consumer.
@@ -143,13 +141,8 @@ pub struct DatasetRecordBatchIterator {
 impl DatasetRecordBatchIterator {
     fn open_reader(&self, path: &Path) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.store {
-            None => LocalFileRecordBatchReader::try_new(
-                path,
-                None,
-                self.file_buffer_size,
-                Arc::clone(&self.options),
-            )
-            .map(FileRecordBatchIterator::Local),
+            None => LocalFileRecordBatchReader::try_new(path, None, Arc::clone(&self.options))
+                .map(FileRecordBatchIterator::Local),
             Some(store) => Ok(FileRecordBatchIterator::Remote(
                 RemoteFileRecordBatchReader::new(
                     store,
@@ -238,10 +231,9 @@ impl LocalFileRecordBatchReader {
     pub fn try_new(
         path: &std::path::Path,
         cached_metadata: Option<ArrowReaderMetadata>,
-        file_buffer_size: Option<usize>,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
-        let file = FileReader::new(path.to_path_buf(), file_buffer_size)?;
+        let file = FileReader::new(path.to_path_buf())?;
 
         let builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
             Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
@@ -406,12 +398,7 @@ impl ParquetFile {
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.source {
             FileSource::Local(path) => Ok(FileRecordBatchIterator::Local(
-                LocalFileRecordBatchReader::try_new(
-                    path,
-                    self.cached_metadata.clone(),
-                    self.file_buffer_size,
-                    options,
-                )?,
+                LocalFileRecordBatchReader::try_new(path, self.cached_metadata.clone(), options)?,
             )),
             FileSource::Remote {
                 store,
@@ -467,11 +454,10 @@ impl ParquetDataset {
         &self,
         options: ReadOptions,
     ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
-        let (store, file_buffer_size, prefetch_files, read_ahead_batches) = match &self.source {
-            DatasetSource::Local(s) => (None, s.file_buffer_size, 0, DEFAULT_READ_AHEAD_BATCHES),
+        let (store, prefetch_files, read_ahead_batches) = match &self.source {
+            DatasetSource::Local(_) => (None, 0, DEFAULT_READ_AHEAD_BATCHES),
             DatasetSource::Remote(s) => (
                 Some(Arc::clone(&s.store)),
-                None,
                 s.prefetch_files,
                 s.read_ahead_batches,
             ),
@@ -482,7 +468,6 @@ impl ParquetDataset {
             current_batch_reader: None,
             prefetched_readers: VecDeque::new(),
             options: Arc::new(options),
-            file_buffer_size,
             prefetch_files,
             read_ahead_batches,
             prefetch_error: None,
