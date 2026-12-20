@@ -1,3 +1,4 @@
+pub mod filters;
 pub mod metadata_reader;
 pub mod parquet_dataset;
 pub mod parquet_file;

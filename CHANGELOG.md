@@ -35,6 +35,28 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   differs from the iterator's schema is honoured by coercing every batch, as `schema=` does.
 - A `schema` property on both iterators: the `pyarrow.Schema` of the batches they yield, after
   column projection and `schema=` coercion, available before the first batch is pulled.
+- Predicate pushdown: a keyword-only `filters=` argument on `ParquetFile.read_row_batches`,
+  `.read_row_group`, `.read` and `.read_row_groups`, and on `ParquetDataset.read_row_batches` and
+  `.read`, local and remote alike. It takes
+  the list-of-tuples (DNF) form of `pyarrow.parquet.read_table(filters=...)`, with the operators
+  `==`/`=`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`, and matches pyarrow's results, null and
+  NaN handling included. Row groups whose footer min/max/null statistics rule out a match are not
+  read at all, and the filter columns are decoded first, so the other columns are only decoded for
+  matching rows. A filter column need not be in `column_names`; values are compared with the
+  column's type in the file, before `schema=` coercion; a `row_selection` picks positions first
+  and the filter applies to the selected rows. `pyarrow.compute.Expression` filters and dotted
+  paths into nested columns are not supported.
+- `ParquetFile.read_row_group` returns an empty table with the read's schema when nothing is
+  selected (a filter or a row selection that matches no row), where it used to raise
+  "No data found".
+- `ParquetFileWriter.from_url` and `ParquetDatasetWriter.from_url` write to object stores (`s3://`,
+  `gs://`, `az://`, `abfs[s]://`, `http[s]://`, `file://`, `memory://`), configured through
+  `storage_options`, and take every keyword argument the constructors do. Files are uploaded while
+  they are written, as multipart uploads once they outgrow a 10 MiB buffer, so memory stays bounded.
+  An object only becomes visible once `close()` (or, for a dataset part, rolling over to the next
+  part) completes its upload. A failed write, an exception inside the `with` block, or a writer
+  garbage-collected unclosed aborts the upload instead, leaving neither a partial object nor
+  orphaned parts; dataset parts completed before stay. Local writing is unchanged.
 - `FileRecordBatchIterator` and `DatasetRecordBatchIterator`, which `read_row_batches` returns,
   are exported from `disco.parquet`, so they can be used in annotations.
 - A documentation site at <https://jonasdedden.github.io/disco-parquet/>, built with ProperDocs

@@ -1,5 +1,6 @@
 pub mod column_statistics;
 pub mod constants;
+pub mod filters;
 pub mod metadata_reader;
 pub mod metadata_sidecar;
 pub mod parquet_dataset;

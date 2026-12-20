@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
+use crate::parquet::filters::PyFilters;
 use crate::parquet::metadata_reader::PyParquetMetadata;
 use crate::parquet::parquet_file::into_table;
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
@@ -190,7 +191,22 @@ impl PyParquetDataset {
     ///         whole. `RowSelection.range(0, 5)` therefore yields the first 5 rows of *every*
     ///         file in the dataset, not the first 5 rows overall. Row indices are relative to
     ///         the start of each file.
-    #[pyo3(signature = (batch_size=1024, column_names=None, schema=None, row_selection=None))]
+    ///     filters: Only return rows matching these predicates, in the list-of-tuples (DNF) form
+    ///         of `pyarrow.parquet.read_table(filters=...)`: `[("col", op, value), ...]` is an
+    ///         AND of predicates, `[[...], [...]]` an OR of such ANDs. `op` is one of `==` (or
+    ///         `=`), `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`; values are `None`, `bool`,
+    ///         `int`, `float`, `str`, `bytes`, `datetime.date` or `datetime.datetime`, and a
+    ///         collection of those for `in`/`not in`. Null handling follows pyarrow: comparisons
+    ///         never match a null, `in` matches one only if the values contain `None`, and
+    ///         `not in` keeps nulls unless they do. Columns are top-level column names (no dotted
+    ///         paths into nested columns), and need not be among `column_names`. Values are
+    ///         compared with the column's type in the file, before any `schema` coercion. Row
+    ///         groups whose footer statistics rule out a match are not read at all; the remaining
+    ///         filter columns are decoded first, the other columns only for matching rows.
+    ///         `pyarrow.compute.Expression` filters are not supported.
+    ///         The filter applies per file, after that file's `row_selection`. Every file has to
+    ///         have the filter columns.
+    #[pyo3(signature = (batch_size=1024, column_names=None, schema=None, row_selection=None, *, filters=None))]
     fn read_row_batches(
         &self,
         py: Python<'_>,
@@ -198,8 +214,9 @@ impl PyParquetDataset {
         column_names: Option<Vec<String>>,
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
+        filters: Option<PyFilters>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
-        let options = Self::read_options(batch_size, column_names, schema, row_selection);
+        let options = Self::read_options(batch_size, column_names, schema, row_selection, filters);
         py.detach(|| {
             self.0
                 .read_row_batches(options)
@@ -226,19 +243,22 @@ impl PyParquetDataset {
     ///     row_selection: An optional RowSelection to specify which rows to read. As with
     ///         `read_row_batches`, the selection is applied **per file**, with row indices
     ///         relative to the start of each file.
+    ///     filters: Only return rows matching these predicates, in the same list-of-tuples form
+    ///         `read_row_batches` takes, applied per file (that of `pyarrow.parquet.read_table(filters=...)`).
     ///
     /// Returns:
     ///     All selected rows of the dataset as a `pyarrow.Table`.
-    #[pyo3(signature = (*, column_names=None, schema=None, row_selection=None))]
+    #[pyo3(signature = (*, column_names=None, schema=None, row_selection=None, filters=None))]
     fn read(
         &self,
         py: Python<'_>,
         column_names: Option<Vec<String>>,
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
+        filters: Option<PyFilters>,
     ) -> PyResult<PyArrow<Table>> {
         // No `batch_size`: `read_all` then sizes the table's chunks by row group.
-        let options = Self::read_options(None, column_names, schema, row_selection);
+        let options = Self::read_options(None, column_names, schema, row_selection, filters);
         py.detach(|| into_table(self.0.read_all(&options)))
     }
 
@@ -312,12 +332,14 @@ impl PyParquetDataset {
         column_names: Option<Vec<String>>,
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
+        filters: Option<PyFilters>,
     ) -> ReadOptions {
         ReadOptions {
             batch_size,
             column_names,
             schema: schema.map(|py_schema| py_schema.0),
             row_selection: row_selection.map(|sel| sel.0),
+            filters: filters.map(|f| f.0),
             ..Default::default()
         }
     }

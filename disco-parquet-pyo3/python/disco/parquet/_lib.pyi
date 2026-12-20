@@ -395,7 +395,7 @@ class ParquetDataset:
         """
         Determine how many files the dataset consists of. Its underlying implementation is cached.
         """
-    def read(self, /, *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None) -> Table:
+    def read(self, /, *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> Table:
         """
         Read the whole dataset as one `pyarrow.Table`, like `pyarrow.parquet.ParquetDataset.read`.
 
@@ -415,11 +415,13 @@ class ParquetDataset:
             row_selection: An optional RowSelection to specify which rows to read. As with
                 `read_row_batches`, the selection is applied **per file**, with row indices
                 relative to the start of each file.
+            filters: Only return rows matching these predicates, in the same list-of-tuples form
+                `read_row_batches` takes, applied per file (that of `pyarrow.parquet.read_table(filters=...)`).
 
         Returns:
             All selected rows of the dataset as a `pyarrow.Table`.
         """
-    def read_row_batches(self, /, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None) -> DatasetRecordBatchIterator:
+    def read_row_batches(self, /, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, *, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> DatasetRecordBatchIterator:
         """
         Given a parquet directory, return a batched iterator over batches of rows
 
@@ -446,6 +448,21 @@ class ParquetDataset:
                 whole. `RowSelection.range(0, 5)` therefore yields the first 5 rows of *every*
                 file in the dataset, not the first 5 rows overall. Row indices are relative to
                 the start of each file.
+            filters: Only return rows matching these predicates, in the list-of-tuples (DNF) form
+                of `pyarrow.parquet.read_table(filters=...)`: `[("col", op, value), ...]` is an
+                AND of predicates, `[[...], [...]]` an OR of such ANDs. `op` is one of `==` (or
+                `=`), `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`; values are `None`, `bool`,
+                `int`, `float`, `str`, `bytes`, `datetime.date` or `datetime.datetime`, and a
+                collection of those for `in`/`not in`. Null handling follows pyarrow: comparisons
+                never match a null, `in` matches one only if the values contain `None`, and
+                `not in` keeps nulls unless they do. Columns are top-level column names (no dotted
+                paths into nested columns), and need not be among `column_names`. Values are
+                compared with the column's type in the file, before any `schema` coercion. Row
+                groups whose footer statistics rule out a match are not read at all; the remaining
+                filter columns are decoded first, the other columns only for matching rows.
+                `pyarrow.compute.Expression` filters are not supported.
+                The filter applies per file, after that file's `row_selection`. Every file has to
+                have the filter columns.
         """
     @property
     def source(self, /) -> str:
@@ -673,7 +690,7 @@ class ParquetFile:
                 The `OffsetIndex` contains the locations and sizes of each page, which enables
                 efficient page-level skipping and random access within column chunks.
         """
-    def read(self, /, *, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
+    def read(self, /, *, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> Table:
         """
         Read the whole file, or the parts of it that the arguments select, as one
         `pyarrow.Table`, like `pyarrow.parquet.ParquetFile.read`.
@@ -696,11 +713,13 @@ class ParquetFile:
                 selected by `row_group_ids`.
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
+            filters: Only return rows matching these predicates, in the same list-of-tuples form
+                `read_row_batches` takes (that of `pyarrow.parquet.read_table(filters=...)`).
 
         Returns:
             All selected rows as a `pyarrow.Table`.
         """
-    def read_row_batches(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> FileRecordBatchIterator:
+    def read_row_batches(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None, *, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> FileRecordBatchIterator:
         """
         Given a parquet file, return an iterator over RecordBatches.
 
@@ -730,8 +749,23 @@ class ParquetFile:
                 of row groups 3 and 6.
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
+            filters: Only return rows matching these predicates, in the list-of-tuples (DNF) form
+                of `pyarrow.parquet.read_table(filters=...)`: `[("col", op, value), ...]` is an
+                AND of predicates, `[[...], [...]]` an OR of such ANDs. `op` is one of `==` (or
+                `=`), `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`; values are `None`, `bool`,
+                `int`, `float`, `str`, `bytes`, `datetime.date` or `datetime.datetime`, and a
+                collection of those for `in`/`not in`. Null handling follows pyarrow: comparisons
+                never match a null, `in` matches one only if the values contain `None`, and
+                `not in` keeps nulls unless they do. Columns are top-level column names (no dotted
+                paths into nested columns), and need not be among `column_names`. Values are
+                compared with the column's type in the file, before any `schema` coercion. Row
+                groups whose footer statistics rule out a match are not read at all; the remaining
+                filter columns are decoded first, the other columns only for matching rows.
+                `pyarrow.compute.Expression` filters are not supported.
+                With `row_selection`, the selection picks row positions first and the filter
+                then applies to the selected rows only.
         """
-    def read_row_group(self, /, row_group_id: SupportsIndex, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, *, table_batch_size: SupportsIndex | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
+    def read_row_group(self, /, row_group_id: SupportsIndex, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, *, table_batch_size: SupportsIndex | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> Table:
         """
         Read all rows of a single row group as a `pyarrow.Table`, like
         `pyarrow.parquet.ParquetFile.read_row_group`.
@@ -753,8 +787,24 @@ class ParquetFile:
                 rows of your specified row group.
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
+            filters: Only return rows matching these predicates, in the list-of-tuples (DNF) form
+                of `pyarrow.parquet.read_table(filters=...)`: `[("col", op, value), ...]` is an
+                AND of predicates, `[[...], [...]]` an OR of such ANDs. `op` is one of `==` (or
+                `=`), `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`; values are `None`, `bool`,
+                `int`, `float`, `str`, `bytes`, `datetime.date` or `datetime.datetime`, and a
+                collection of those for `in`/`not in`. Null handling follows pyarrow: comparisons
+                never match a null, `in` matches one only if the values contain `None`, and
+                `not in` keeps nulls unless they do. Columns are top-level column names (no dotted
+                paths into nested columns), and need not be among `column_names`. Values are
+                compared with the column's type in the file, before any `schema` coercion. Row
+                groups whose footer statistics rule out a match are not read at all; the remaining
+                filter columns are decoded first, the other columns only for matching rows.
+                `pyarrow.compute.Expression` filters are not supported.
+                With `row_selection`, the selection picks row positions first and the filter
+                then applies to the selected rows only. If no row matches, the returned table is
+                empty (but has the schema).
         """
-    def read_row_groups(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex], *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
+    def read_row_groups(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex], *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None, filters: Sequence[tuple[str, str, Any]] | Sequence[Sequence[tuple[str, str, Any]]] | None = None) -> Table:
         """
         Read the given row groups as one `pyarrow.Table`, like
         `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
@@ -770,6 +820,8 @@ class ParquetFile:
                 concatenation of the row groups in `row_group_ids`.
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
+            filters: Only return rows matching these predicates, in the same list-of-tuples form
+                `read_row_batches` takes (that of `pyarrow.parquet.read_table(filters=...)`).
 
         Returns:
             The rows of the given row groups as a `pyarrow.Table`.

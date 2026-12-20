@@ -9,6 +9,7 @@ use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
     parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES, MAX_BATCH_SIZE},
+    parquet::filters::{CompiledFilter, FilterExpr, splice_row_selection},
     parquet::schemas::coerce_record_batch_to_explicit_schema,
     parquet::{
         parquet_dataset::{DatasetSource, ParquetDataset},
@@ -53,6 +54,10 @@ pub struct ReadOptions {
     /// Skip rows before fetching column data. For datasets this applies per file.
     pub row_selection: Option<RowSelection>,
     pub row_selection_policy: Option<RowSelectionPolicy>,
+    /// Only return rows matching this filter. Row groups whose statistics rule out a match are
+    /// skipped. Applied after `row_selection` (which picks positions), and evaluated on the file's
+    /// column types, before any `schema` coercion. For datasets this applies per file.
+    pub filters: Option<FilterExpr>,
 }
 
 /// Coerce `batch` to `target_schema` if set and if schemas differ; otherwise return as-is.
@@ -116,8 +121,37 @@ fn apply_read_options<T>(
         )));
     }
 
-    if let Some(ids) = &options.row_group_ids {
-        builder = builder.with_row_groups(ids.clone());
+    let mut row_group_ids = options.row_group_ids.clone();
+    let mut row_selection = options.row_selection.clone();
+    if let Some(filters) = &options.filters {
+        let filter = CompiledFilter::try_new(filters, builder.schema())?;
+        let metadata = Arc::clone(builder.metadata());
+        let candidates: Vec<usize> = row_group_ids
+            .clone()
+            .unwrap_or_else(|| (0..metadata.num_row_groups()).collect());
+        let keep = filter.prune_row_groups(&metadata, builder.schema(), &candidates);
+        if keep.contains(&false) {
+            if let Some(selection) = row_selection {
+                let row_counts: Vec<usize> = candidates
+                    .iter()
+                    .map(|&i| usize::try_from(metadata.row_group(i).num_rows()).unwrap_or(0))
+                    .collect();
+                row_selection = Some(splice_row_selection(selection, &row_counts, &keep));
+            }
+            row_group_ids = Some(
+                candidates
+                    .into_iter()
+                    .zip(keep)
+                    .filter_map(|(id, kept)| kept.then_some(id))
+                    .collect(),
+            );
+        }
+        let row_filter = filter.row_filter(builder.parquet_schema());
+        builder = builder.with_row_filter(row_filter);
+    }
+
+    if let Some(ids) = row_group_ids {
+        builder = builder.with_row_groups(ids);
     }
     if let Some(col_names) = &options.column_names {
         let parquet_schema = builder.parquet_schema().clone();
@@ -128,8 +162,8 @@ fn apply_read_options<T>(
             col_names,
         )?);
     }
-    if let Some(selection) = &options.row_selection {
-        builder = builder.with_row_selection(selection.clone());
+    if let Some(selection) = row_selection {
+        builder = builder.with_row_selection(selection);
     }
     if let Some(policy) = options.row_selection_policy {
         builder = builder.with_row_selection_policy(policy);
@@ -592,23 +626,17 @@ impl ParquetFile {
         batch_size: Option<usize>,
         mut options: ReadOptions,
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        let path_buf = match &self.source {
-            FileSource::Local(p) => p.clone(),
-            FileSource::Reader { name: path, .. } | FileSource::Remote { path, .. } => {
-                PathBuf::from(path)
-            }
-        };
         options.row_group_ids = Some(vec![row_group_id]);
         options.batch_size = batch_size.or(Some(MAX_BATCH_SIZE));
+        let options = Arc::new(options);
         let batches: Vec<RecordBatch> = self
-            .init_row_batch_iterator(Arc::new(options))?
+            .init_row_batch_iterator(Arc::clone(&options))?
             .collect::<Result<Vec<_>, _>>()?;
 
         if batches.is_empty() {
-            return Err(DiscoParquetError::UnexpectedParquetDataState {
-                path: path_buf,
-                message: String::from("No data found"),
-            });
+            // No row matched the filter or the row selection, or the row group is empty: an empty
+            // batch, so that the caller still gets the schema, as `read` does.
+            return Ok(vec![self.empty_batch(&options)?]);
         }
 
         Ok(batches)
@@ -745,6 +773,13 @@ impl ParquetFile {
         // derived from the footer stands in only when there are none.
         let schema = batches.first().map_or(schema, RecordBatch::schema);
         Ok(ReadBatches { schema, batches })
+    }
+
+    /// An empty batch with the schema a read with `options` produces, for when nothing is
+    /// selected. The same schema `read_all` reports for an empty result.
+    fn empty_batch(&self, options: &ReadOptions) -> Result<RecordBatch, DiscoParquetError> {
+        let schema = read_output_schema(&self.reader_metadata()?, options)?;
+        Ok(RecordBatch::new_empty(schema))
     }
 }
 
