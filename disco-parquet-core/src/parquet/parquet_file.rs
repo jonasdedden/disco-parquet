@@ -2,7 +2,8 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
-use crate::utils::metadata::{get_metadata_for_bytes, get_metadata_for_path_async};
+use crate::utils::metadata::{get_metadata_for_path_async, get_metadata_for_reader};
+use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::block_on;
 use arrow::array::RecordBatch;
 use bytes::Bytes;
@@ -19,13 +20,13 @@ use std::sync::Arc;
 ///   synchronous reader — single fd, no async overhead.
 /// - `Remote`: any object-store-backed storage (S3, GCS, Azure, HTTP, ...); reads go through
 ///   `ParquetObjectReader`.
-/// - `Memory`: the complete file held in memory; reads use arrow-rs's synchronous reader over the
-///   buffer, without any IO.
+/// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
+///   supplied by the caller; reads use arrow-rs's synchronous reader over it, on demand.
 #[derive(Debug)]
 pub enum FileSource {
     Local(PathBuf),
-    Memory {
-        data: Bytes,
+    Reader {
+        reader: SharedReadAt,
         /// What to show in place of a path, e.g. `"<bytes>"`.
         name: String,
     },
@@ -88,9 +89,15 @@ impl ParquetFile {
     /// Open a Parquet file held completely in memory. `name` stands in for the path wherever one
     /// is shown, e.g. `"<bytes>"`.
     pub fn from_bytes(data: impl Into<Bytes>, name: impl Into<String>) -> Self {
+        Self::from_reader(SharedReadAt::from(data.into()), name)
+    }
+
+    /// Open a Parquet file from any random-access source, read on demand. `name` stands in for
+    /// the path wherever one is shown, e.g. `"<file-like>"`.
+    pub fn from_reader(reader: SharedReadAt, name: impl Into<String>) -> Self {
         Self {
-            source: FileSource::Memory {
-                data: data.into(),
+            source: FileSource::Reader {
+                reader,
                 name: name.into(),
             },
             cached_metadata: None,
@@ -99,11 +106,11 @@ impl ParquetFile {
 
     /// Return the file location as a string.
     /// For local files this is the filesystem path; for remote files it is the object store key;
-    /// for in-memory files it is the name given to [`Self::from_bytes`].
+    /// for any other source it is the name given to [`Self::from_reader`] or [`Self::from_bytes`].
     pub fn path(&self) -> String {
         match &self.source {
             FileSource::Local(path) => path.to_string_lossy().into_owned(),
-            FileSource::Memory { name, .. } => name.clone(),
+            FileSource::Reader { name, .. } => name.clone(),
             FileSource::Remote { path, .. } => path.clone(),
         }
     }
@@ -123,7 +130,7 @@ impl ParquetFile {
 
         let raw_meta = match &self.source {
             FileSource::Local(path) => crate::utils::metadata::get_metadata_for_file(path.clone())?,
-            FileSource::Memory { data, name } => get_metadata_for_bytes(data, name)?,
+            FileSource::Reader { reader, name } => get_metadata_for_reader(reader, name)?,
             FileSource::Remote { store, path, .. } => {
                 block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
             }

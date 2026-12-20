@@ -626,6 +626,7 @@ name = "disco-parquet-pyo3"
 version = "0.1.0"
 dependencies = [
  "arrow",
+ "bytes",
  "disco-parquet-core",
  "either",
  "fs-err",

@@ -3,6 +3,7 @@
 import io
 import itertools
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -61,8 +62,95 @@ def test_parquet_file_from_opened_file(tmp_path: Path) -> None:
     path = tmp_path / "file.parquet"
     path.write_bytes(_parquet_bytes())
     with path.open("rb") as opened:
+        _assert_reads_fully(ParquetFile(opened))
+
+
+def test_parquet_file_from_closed_file_raises(tmp_path: Path) -> None:
+    """The file is read on demand, so it has to stay open, as with `pyarrow`."""
+    path = tmp_path / "file.parquet"
+    path.write_bytes(_parquet_bytes())
+    with path.open("rb") as opened:
         file = ParquetFile(opened)
-    # Read into memory at construction, so the file may be closed by now.
+    with pytest.raises(ValueError, match="closed file"):
+        file.metadata()
+
+
+class _CountingReader(io.RawIOBase):
+    """A seekable binary stream that counts the bytes read from it."""
+
+    def __init__(self, data: bytes) -> None:
+        self._inner = io.BytesIO(data)
+        self.bytes_read = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        return self._inner.seek(offset, whence)
+
+    def readinto(self, buffer: Any) -> int:
+        read = self._inner.readinto(buffer)
+        self.bytes_read += read
+        return read
+
+
+def test_file_like_is_read_on_demand() -> None:
+    """Only the footer and the column chunks a read needs come from the stream, not the whole file."""
+    data = _parquet_bytes_large()
+    stream = _CountingReader(data)
+    file = ParquetFile(stream)
+    assert stream.bytes_read == 0
+    assert file.metadata().num_rows == 10_000
+    after_footer = stream.bytes_read
+    assert 0 < after_footer < len(data) // 10
+    assert file.read_row_group(3, column_names=["idx"]).num_rows == 1_000
+    assert stream.bytes_read - after_footer < len(data) // 10
+
+
+def _parquet_bytes_large() -> bytes:
+    sink = io.BytesIO()
+    table = pyarrow.table({"idx": range(10_000), "payload": [f"payload-{i:0>200}" for i in range(10_000)]})
+    pyarrow.parquet.write_table(table, sink, row_group_size=1_000, compression="none")
+    return sink.getvalue()
+
+
+def test_file_like_read_from_threads() -> None:
+    """Readers on several threads share the stream's one position without mixing up reads."""
+    data = _parquet_bytes_large()
+    expected = pyarrow.parquet.read_table(io.BytesIO(data))
+    file = ParquetFile(_CountingReader(data))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tables = list(pool.map(lambda rg: file.read_row_group(rg), range(10)))
+    assert pyarrow.concat_tables(tables).equals(expected)
+
+
+def test_non_seekable_file_like_is_read_whole() -> None:
+    class Pipe(io.RawIOBase):
+        def __init__(self, data: bytes) -> None:
+            self._inner = io.BytesIO(data)
+
+        def readable(self) -> bool:
+            return True
+
+        def seekable(self) -> bool:
+            return False
+
+        def readinto(self, buffer: Any) -> int:
+            return self._inner.readinto(buffer)
+
+    file = ParquetFile(io.BufferedReader(Pipe(_parquet_bytes())))
+    assert file.source == "<file-like>"
+    _assert_reads_fully(file)
+
+
+def test_bytearray_is_copied() -> None:
+    """Unlike `bytes`, a `bytearray` can change after the call, which must not affect the file."""
+    data = bytearray(_parquet_bytes())
+    file = ParquetFile(data)
+    data[:] = bytes(len(data))
     _assert_reads_fully(file)
 
 

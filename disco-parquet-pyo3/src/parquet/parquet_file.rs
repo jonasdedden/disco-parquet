@@ -7,25 +7,32 @@ use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
+use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 use disco_parquet_core::storage::RemoteFile;
+use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
 use pyo3::exceptions::PyTypeError;
-use pyo3::types::{PyAnyMethods, PyBytes, PyBytesMethods, PyMemoryView, PyString, PyTypeMethods};
+use pyo3::pybacked::PyBackedBytes;
+use pyo3::sync::MutexExt;
+use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyTypeMethods};
 use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
+use pyo3_file::PyFileLikeObject;
 use std::collections::HashMap;
+use std::io::{self, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 /// What `ParquetFile(source)` accepts: a local path, the bytes of a file, or a binary file-like
-/// object. The latter two are copied into memory once, at construction.
+/// object.
 pub enum PyParquetFileSource {
     Path(PathBuf),
-    /// The file's bytes, and what to show in place of a path.
-    Memory(Vec<u8>, &'static str),
+    /// A source read on demand, and what to show in place of a path.
+    Reader(SharedReadAt, &'static str),
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
@@ -47,22 +54,25 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
         if obj.is_instance_of::<PyString>() || obj.hasattr(intern!(py, "__fspath__"))? {
             return Ok(Self::Path(obj.extract()?));
         }
-        if let Ok(data) = buffer_to_vec(obj) {
-            return Ok(Self::Memory(data, "<bytes>"));
+        if let Ok(data) = buffer_to_bytes(obj) {
+            return Ok(Self::Reader(data.into(), "<bytes>"));
         }
         if obj.hasattr(intern!(py, "read"))? {
-            // Like `pyarrow`, read the whole file regardless of where the stream currently is,
-            // e.g. at the end of a `BytesIO` just written to.
-            if obj.hasattr(intern!(py, "seek"))? {
-                obj.call_method1(intern!(py, "seek"), (0,))?;
+            let text_io = py
+                .import(intern!(py, "io"))?
+                .getattr(intern!(py, "TextIOBase"))?;
+            if obj.is_instance(&text_io)? {
+                return Err(binary_mode_error());
             }
+            if let Some(file) = PyFileLikeReadAt::try_new(obj)? {
+                return Ok(Self::Reader(SharedReadAt::new(file), "<file-like>"));
+            }
+            // A stream without random access (a pipe, a socket, a decompressing reader): Parquet
+            // is read from the end first, so the only way is to read all of it, from wherever
+            // the stream is.
             let content = obj.call_method0(intern!(py, "read"))?;
-            let data = buffer_to_vec(content.as_borrowed()).map_err(|_| {
-                PyTypeError::new_err(
-                    "The file-like object's `read()` must return bytes: open it in binary mode",
-                )
-            })?;
-            return Ok(Self::Memory(data, "<file-like>"));
+            let data = buffer_to_bytes(content.as_borrowed()).map_err(|_| binary_mode_error())?;
+            return Ok(Self::Reader(data.into(), "<file-like>"));
         }
         Err(PyTypeError::new_err(format!(
             "Expected a path, a bytes-like object or a binary file-like object, got {}",
@@ -71,15 +81,78 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
     }
 }
 
-/// Copy the contents of any object supporting the buffer protocol.
-fn buffer_to_vec(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Vec<u8>> {
-    if let Ok(bytes) = obj.cast::<PyBytes>() {
-        return Ok(bytes.as_bytes().to_vec());
+fn binary_mode_error() -> PyErr {
+    PyTypeError::new_err(
+        "The file-like object's `read()` must return bytes: open it in binary mode",
+    )
+}
+
+/// The contents of any object supporting the buffer protocol. `bytes` are immutable, so they are
+/// referenced rather than copied; any other buffer may change after the call, so it is copied.
+fn buffer_to_bytes(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Bytes> {
+    if obj.is_instance_of::<PyBytes>() {
+        return Ok(Bytes::from_owner(obj.extract::<PyBackedBytes>()?));
     }
     let view = PyMemoryView::from(&obj)?;
     // `tobytes` flattens any shape and item format into the raw bytes, in C order.
     let bytes = view.call_method0(intern!(obj.py(), "tobytes"))?;
-    Ok(bytes.cast::<PyBytes>()?.as_bytes().to_vec())
+    Ok(Bytes::from_owner(bytes.extract::<PyBackedBytes>()?))
+}
+
+/// A seekable binary Python file-like object, read on demand at whatever offset the Parquet
+/// reader asks for, as `pyarrow` reads one.
+///
+/// Reads come from threads that run without the GIL, so each one attaches to Python for its
+/// `seek()` and `read()`. The pair runs under a lock, as the object has only the one position.
+/// Waiting for that lock detaches from Python again: a file's `read()` may let other threads run
+/// in the middle, and one of them waiting for the lock while attached would deadlock with it.
+struct PyFileLikeReadAt {
+    file: Mutex<PyFileLikeObject>,
+    size: u64,
+}
+
+impl PyFileLikeReadAt {
+    /// `None` if `obj` cannot seek, so it cannot be read at an offset.
+    fn try_new(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Self>> {
+        let py = obj.py();
+        let seekable = match obj.getattr(intern!(py, "seekable")) {
+            Ok(seekable) => seekable.call0()?.is_truthy()?,
+            Err(_) => obj.hasattr(intern!(py, "seek"))?,
+        };
+        if !seekable {
+            return Ok(None);
+        }
+        let file = PyFileLikeObject::py_new(obj.to_owned())?;
+        // Neither `read()` returning `str` nor `seek()` failing on use should only surface
+        // halfway through reading the file.
+        if !obj
+            .call_method1(intern!(py, "read"), (0,))?
+            .is_instance_of::<PyBytes>()
+        {
+            return Err(binary_mode_error());
+        }
+        let size = file.py_seek(py, SeekFrom::End(0))?;
+        Ok(Some(Self {
+            file: Mutex::new(file),
+            size,
+        }))
+    }
+}
+
+impl ReadAt for PyFileLikeReadAt {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        Python::attach(|py| {
+            let file = self.file.lock_py_attached(py).map_err(|_| {
+                io::Error::other("a previous read of the file-like object panicked")
+            })?;
+            file.py_seek(py, SeekFrom::Start(offset))?;
+            file.py_read(py, buf)
+        })
+    }
 }
 
 /// Reader for a single parquet file.
@@ -104,9 +177,13 @@ fn buffer_to_vec(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Vec<u8>> {
 /// Args:
 ///     source: A `Path` or `str` pointing to a local Parquet file; the file's contents as `bytes`,
 ///         `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
-///         binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. Contents
-///         and file-like objects are copied into memory once, here: a file-like object is read
-///         completely, from its start. For files in object storage, see `from_url`.
+///         binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
+///         are used in place; other buffers, which could change later, are copied once, here. A
+///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
+///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
+///         used, and its position is moved by every read. A file-like object that cannot seek
+///         is read completely, here, from its start. For files in object storage, see
+///         `from_url`.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -125,8 +202,8 @@ impl PyParquetFile {
     pub fn new(source: PyParquetFileSource) -> PyResult<Self> {
         match source {
             PyParquetFileSource::Path(path) => Ok(Self(ParquetFile::new(path).into_py()?)),
-            PyParquetFileSource::Memory(data, name) => {
-                Ok(Self(ParquetFile::from_bytes(data, name)))
+            PyParquetFileSource::Reader(reader, name) => {
+                Ok(Self(ParquetFile::from_reader(reader, name)))
             }
         }
     }
@@ -329,7 +406,7 @@ impl PyParquetFile {
     fn __str__(&self) -> String {
         match &self.0.source {
             FileSource::Local(path) => format!("ParquetFile:('{}')", path.display()),
-            FileSource::Memory { name, .. } => format!("ParquetFile:({name})"),
+            FileSource::Reader { name, .. } => format!("ParquetFile:({name})"),
             FileSource::Remote { store, path, .. } => format!("ParquetFile:({store}, '{path}')"),
         }
     }

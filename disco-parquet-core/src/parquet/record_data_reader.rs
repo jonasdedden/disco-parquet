@@ -1,5 +1,6 @@
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::object_store_reader::ObjectStoreReader;
+use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
@@ -12,7 +13,6 @@ use crate::{
 };
 use arrow::array::RecordBatch;
 use arrow::datatypes::Schema;
-use bytes::Bytes;
 use futures::StreamExt;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
@@ -239,13 +239,13 @@ impl LocalFileRecordBatchReader {
         Self::try_from_chunk_reader(file, cached_metadata, options)
     }
 
-    /// Read a Parquet file held completely in memory.
-    pub fn try_from_bytes(
-        data: Bytes,
+    /// Read a Parquet file from a random-access source, such as a buffer or a caller's stream.
+    pub fn try_from_reader(
+        reader: SharedReadAt,
         cached_metadata: Option<ArrowReaderMetadata>,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
-        Self::try_from_chunk_reader(data, cached_metadata, options)
+        Self::try_from_chunk_reader(reader, cached_metadata, options)
     }
 
     fn try_from_chunk_reader<T: ChunkReader + 'static>(
@@ -418,9 +418,9 @@ impl ParquetFile {
             FileSource::Local(path) => Ok(FileRecordBatchIterator::Local(
                 LocalFileRecordBatchReader::try_new(path, self.cached_metadata.clone(), options)?,
             )),
-            FileSource::Memory { data, .. } => Ok(FileRecordBatchIterator::Local(
-                LocalFileRecordBatchReader::try_from_bytes(
-                    data.clone(),
+            FileSource::Reader { reader, .. } => Ok(FileRecordBatchIterator::Local(
+                LocalFileRecordBatchReader::try_from_reader(
+                    reader.clone(),
                     self.cached_metadata.clone(),
                     options,
                 )?,
@@ -455,7 +455,7 @@ impl ParquetFile {
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
         let path_buf = match &self.source {
             FileSource::Local(p) => p.clone(),
-            FileSource::Memory { name: path, .. } | FileSource::Remote { path, .. } => {
+            FileSource::Reader { name: path, .. } | FileSource::Remote { path, .. } => {
                 PathBuf::from(path)
             }
         };

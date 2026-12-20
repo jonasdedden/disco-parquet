@@ -440,9 +440,13 @@ class ParquetFile:
     Args:
         source: A `Path` or `str` pointing to a local Parquet file; the file's contents as `bytes`,
             `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
-            binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. Contents
-            and file-like objects are copied into memory once, here: a file-like object is read
-            completely, from its start. For files in object storage, see `from_url`.
+            binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
+            are used in place; other buffers, which could change later, are copied once, here. A
+            seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
+            and the column chunks a read needs, so it must stay open while the `ParquetFile` is
+            used, and its position is moved by every read. A file-like object that cannot seek
+            is read completely, here, from its start. For files in object storage, see
+            `from_url`.
     """
     def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes]) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
