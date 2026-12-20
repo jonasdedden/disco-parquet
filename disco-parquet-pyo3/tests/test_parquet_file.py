@@ -21,7 +21,8 @@ from tests.conftest import (
     ParquetDataRequest,
     ParquetDataRequestParams,
     S3DatasetFixture,
-    s3_config,
+    s3_options,
+    s3_url,
 )
 from tests.testutils import IOEvent, requires_strace, row_group_sizes, trace_io_syscalls
 
@@ -501,7 +502,7 @@ def test_parquet_file_from_s3_read_row_batches(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
-    pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
+    pf = ParquetFile(s3_url(s3_dataset, key), storage_options=s3_options(s3_dataset))
     actual = list(itertools.chain.from_iterable(b.to_pylist() for b in pf.read_row_batches()))
     assert actual == expected_data
 
@@ -510,7 +511,7 @@ def test_parquet_file_from_s3_metadata(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
-    pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
+    pf = ParquetFile(s3_url(s3_dataset, key), storage_options=s3_options(s3_dataset))
     meta = pf.metadata()
     assert meta.num_rows == len(expected_data)
     assert meta.num_row_groups == 1
@@ -521,7 +522,7 @@ def test_parquet_file_from_s3_read_row_group(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
-    pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
+    pf = ParquetFile(s3_url(s3_dataset, key), storage_options=s3_options(s3_dataset))
     table = pf.read_row_group(0)
     assert table.to_pylist() == expected_data
 
@@ -530,7 +531,7 @@ def test_parquet_file_from_s3_row_groups(
     s3_single_file: tuple[str, list[dict[str, Any]]], s3_dataset: S3DatasetFixture
 ) -> None:
     key, expected_data = s3_single_file
-    pf = ParquetFile.from_s3(s3_config(s3_dataset), key)
+    pf = ParquetFile(s3_url(s3_dataset, key), storage_options=s3_options(s3_dataset))
     metadata = pf.metadata()
     assert metadata.num_row_groups == 1
     assert [row_group.num_rows for row_group in metadata.row_groups] == [len(expected_data)]

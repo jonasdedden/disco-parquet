@@ -1,19 +1,165 @@
 use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::PyParquetMetadata;
+use crate::parquet::parquet_dataset::reject_storage_options;
 use crate::parquet::read_options::{PyPageIndexPolicy, PyRowSelectionPolicy};
 use crate::parquet::record_data_reader::PyFileRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
-use crate::storage::PyS3Config;
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
+use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
 use disco_parquet_core::parquet::record_data_reader::ReadOptions;
-use disco_parquet_core::storage::RemoteFile;
-use pyo3::{PyResult, Python, pyclass, pymethods};
+use disco_parquet_core::storage::is_url;
+use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
+use pyo3::exceptions::PyTypeError;
+use pyo3::pybacked::PyBackedBytes;
+use pyo3::sync::MutexExt;
+use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyStringMethods, PyTypeMethods};
+use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods};
+#[cfg(feature = "experimental-inspect")]
+use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
+use pyo3_file::PyFileLikeObject;
+use std::collections::HashMap;
+use std::io::{self, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
+
+/// What `ParquetFile(source)` accepts: a local path, a URL, the bytes of a file, or a binary
+/// file-like object.
+pub enum PyParquetFileSource {
+    Path(PathBuf),
+    Url(String),
+    /// A source read on demand, and what to show in place of a path.
+    Reader(SharedReadAt, &'static str),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
+    type Error = PyErr;
+
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PathBuf as FromPyObject<'_, '_>>::INPUT_TYPE,
+        type_hint_identifier!("collections.abc", "Buffer"),
+        type_hint_subscript!(
+            type_hint_identifier!("_typeshed", "SupportsRead"),
+            type_hint_identifier!("builtins", "bytes")
+        )
+    );
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let py = obj.py();
+        if let Ok(source) = obj.cast::<PyString>()
+            && is_url(source.to_str()?)
+        {
+            return Ok(Self::Url(source.to_str()?.to_owned()));
+        }
+        // Paths first: `os.fspath` would also take `bytes`, which here are the file's contents.
+        if obj.is_instance_of::<PyString>() || obj.hasattr(intern!(py, "__fspath__"))? {
+            return Ok(Self::Path(obj.extract()?));
+        }
+        if let Ok(data) = buffer_to_bytes(obj) {
+            return Ok(Self::Reader(data.into(), "<bytes>"));
+        }
+        if obj.hasattr(intern!(py, "read"))? {
+            let text_io = py
+                .import(intern!(py, "io"))?
+                .getattr(intern!(py, "TextIOBase"))?;
+            if obj.is_instance(&text_io)? {
+                return Err(binary_mode_error());
+            }
+            if let Some(file) = PyFileLikeReadAt::try_new(obj)? {
+                return Ok(Self::Reader(SharedReadAt::new(file), "<file-like>"));
+            }
+            // A stream without random access (a pipe, a socket, a decompressing reader): Parquet
+            // is read from the end first, so the only way is to read all of it, from wherever
+            // the stream is.
+            let content = obj.call_method0(intern!(py, "read"))?;
+            let data = buffer_to_bytes(content.as_borrowed()).map_err(|_| binary_mode_error())?;
+            return Ok(Self::Reader(data.into(), "<file-like>"));
+        }
+        Err(PyTypeError::new_err(format!(
+            "Expected a path, a bytes-like object or a binary file-like object, got {}",
+            obj.get_type().name()?
+        )))
+    }
+}
+
+fn binary_mode_error() -> PyErr {
+    PyTypeError::new_err(
+        "The file-like object's `read()` must return bytes: open it in binary mode",
+    )
+}
+
+/// The contents of any object supporting the buffer protocol. `bytes` are immutable, so they are
+/// referenced rather than copied; any other buffer may change after the call, so it is copied.
+fn buffer_to_bytes(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Bytes> {
+    if obj.is_instance_of::<PyBytes>() {
+        return Ok(Bytes::from_owner(obj.extract::<PyBackedBytes>()?));
+    }
+    let view = PyMemoryView::from(&obj)?;
+    // `tobytes` flattens any shape and item format into the raw bytes, in C order.
+    let bytes = view.call_method0(intern!(obj.py(), "tobytes"))?;
+    Ok(Bytes::from_owner(bytes.extract::<PyBackedBytes>()?))
+}
+
+/// A seekable binary Python file-like object, read on demand at whatever offset the Parquet
+/// reader asks for, as `pyarrow` reads one.
+///
+/// Reads come from threads that run without the GIL, so each one attaches to Python for its
+/// `seek()` and `read()`. The pair runs under a lock, as the object has only the one position.
+/// Waiting for that lock detaches from Python again: a file's `read()` may let other threads run
+/// in the middle, and one of them waiting for the lock while attached would deadlock with it.
+struct PyFileLikeReadAt {
+    file: Mutex<PyFileLikeObject>,
+    size: u64,
+}
+
+impl PyFileLikeReadAt {
+    /// `None` if `obj` cannot seek, so it cannot be read at an offset.
+    fn try_new(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Self>> {
+        let py = obj.py();
+        let seekable = match obj.getattr(intern!(py, "seekable")) {
+            Ok(seekable) => seekable.call0()?.is_truthy()?,
+            Err(_) => obj.hasattr(intern!(py, "seek"))?,
+        };
+        if !seekable {
+            return Ok(None);
+        }
+        let file = PyFileLikeObject::py_new(obj.to_owned())?;
+        // Neither `read()` returning `str` nor `seek()` failing on use should only surface
+        // halfway through reading the file.
+        if !obj
+            .call_method1(intern!(py, "read"), (0,))?
+            .is_instance_of::<PyBytes>()
+        {
+            return Err(binary_mode_error());
+        }
+        let size = file.py_seek(py, SeekFrom::End(0))?;
+        Ok(Some(Self {
+            file: Mutex::new(file),
+            size,
+        }))
+    }
+}
+
+impl ReadAt for PyFileLikeReadAt {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        Python::attach(|py| {
+            let file = self.file.lock_py_attached(py).map_err(|_| {
+                io::Error::other("a previous read of the file-like object panicked")
+            })?;
+            file.py_seek(py, SeekFrom::Start(offset))?;
+            file.py_read(py, buf)
+        })
+    }
+}
 
 /// Reader for a single parquet file.
 ///
@@ -35,39 +181,54 @@ use std::sync::Arc;
 /// `__init__`: Initialize a `ParquetFile` reader.
 ///
 /// Args:
-///     source: A `Path` or `str` pointing to a local Parquet file.
+///     source: A `Path` or `str` pointing to a local Parquet file; a URL (`s3://bucket/key`,
+///         `gs://bucket/key`, `az://container/key`, also `abfs[s]://`, `http[s]://host/path`,
+///         `file:///absolute/path` or `memory:///key`, all `memory://` URLs sharing one in-memory
+///         store for the lifetime of the process); the file's contents as `bytes`,
+///         `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
+///         binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
+///         are used in place; other buffers, which could change later, are copied once, here. A
+///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
+///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
+///         used, and its position is moved by every read. A file-like object that cannot seek
+///         is read completely, here, from its start.
+///     storage_options: Options for the object store of a URL `source`, passed to
+///         `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
+///         "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
+///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
+///         given here are read from the environment. Not allowed for any other `source`.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
 
 #[pymethods]
 impl PyParquetFile {
-    /// The source location of the ParquetFile.
-    /// For local files this is the filesystem path; for remote files it is the object store key.
+    /// The source the file was opened from: its path, its URL, or `"<bytes>"` or
+    /// `"<file-like>"`.
     #[getter]
     fn source(&self) -> String {
         self.0.path()
     }
 
     #[new]
-    pub fn new(source: PathBuf) -> PyResult<Self> {
-        Ok(Self(ParquetFile::new(source).into_py()?))
-    }
-
-    /// Open a Parquet file stored in S3 (or an S3-compatible store).
-    ///
-    /// Args:
-    ///     config: An `S3Config` describing the bucket and credentials.
-    ///     path: The object key within the bucket, e.g. `"prefix/part-0.parquet"`.
-    #[staticmethod]
-    #[pyo3(signature = (config, path))]
-    pub fn from_s3(config: PyS3Config, path: String) -> PyResult<Self> {
-        let store = config.build_store()?;
-        Ok(Self(ParquetFile::from_remote(RemoteFile {
-            store,
-            path,
-            content_length: None,
-        })))
+    #[pyo3(signature = (source, *, storage_options=None))]
+    pub fn new(
+        source: PyParquetFileSource,
+        storage_options: Option<HashMap<String, String>>,
+    ) -> PyResult<Self> {
+        if let PyParquetFileSource::Url(url) = source {
+            return Ok(Self(
+                ParquetFile::from_url(&url, storage_options.unwrap_or_default()).into_py()?,
+            ));
+        }
+        reject_storage_options(storage_options.as_ref())?;
+        match source {
+            PyParquetFileSource::Path(path) => Ok(Self(ParquetFile::new(path).into_py()?)),
+            PyParquetFileSource::Reader(reader, name) => {
+                Ok(Self(ParquetFile::from_reader(reader, name)))
+            }
+            PyParquetFileSource::Url(_) => unreachable!("handled above"),
+        }
     }
 
     /// Experimental: Populate the metadata cache for faster repeated access to rows or row groups
@@ -228,8 +389,10 @@ impl PyParquetFile {
 
     fn __str__(&self) -> String {
         match &self.0.source {
-            FileSource::Local(path) => format!("ParquetFile:('{}')", path.display()),
-            FileSource::Remote { path, .. } => format!("ParquetFile:(s3:'{path}')"),
+            FileSource::Reader { name, .. } => format!("ParquetFile:({name})"),
+            FileSource::Local(_) | FileSource::Remote { .. } => {
+                format!("ParquetFile:('{}')", self.0.path())
+            }
         }
     }
 

@@ -32,7 +32,6 @@ SECTIONS: dict[str, list[str]] = {
     "Writing": ["ParquetFileWriter", "ParquetDatasetWriter"],
     "Write options": ["Compression", "ParquetCompression", "EnabledStatistics", "WriterVersion"],
     "Metadata": ["ParquetMetadata", "RowGroupMetadata"],
-    "Storage": ["S3Config"],
     "Arrow PyCapsule protocols": ["ArrowArrayExportable", "ArrowSchemaExportable", "ArrowStreamExportable"],
 }
 

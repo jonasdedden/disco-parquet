@@ -20,6 +20,7 @@ use crate::{
     },
     utils::metadata::{
         derive_file_path_from_rowgroup_meta, get_metadata_for_file, get_metadata_for_path_async,
+        get_metadata_for_reader,
     },
     utils::runtime::block_on,
 };
@@ -251,6 +252,19 @@ pub enum UseMetadataFileParam {
     Bool(bool),
 }
 
+impl UseMetadataFileParam {
+    /// The sidecar's file name: the one given, the default one for `true`, none for `false`.
+    pub fn file_name(self) -> Option<String> {
+        match self {
+            Self::PathLike(name) => Some(name),
+            Self::Bool(true) => {
+                Some(crate::parquet::constants::DEFAULT_METADATA_FILE_NAME.to_owned())
+            }
+            Self::Bool(false) => None,
+        }
+    }
+}
+
 impl ParquetDataset {
     /// Metadata for the dataset: from the sidecar file if one is set, otherwise aggregated from
     /// every file footer.
@@ -285,6 +299,10 @@ impl ParquetFile {
             FileSource::Local(path) => {
                 let meta = get_metadata_for_file(path.clone())?;
                 (meta, path.clone())
+            }
+            FileSource::Reader { reader, name } => {
+                let meta = get_metadata_for_reader(reader, name)?;
+                (meta, PathBuf::from(name))
             }
             FileSource::Remote { store, path, .. } => {
                 let meta = block_on(get_metadata_for_path_async(

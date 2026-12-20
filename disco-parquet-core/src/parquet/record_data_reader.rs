@@ -1,5 +1,6 @@
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::object_store_reader::ObjectStoreReader;
+use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
     errors::DiscoParquetError,
@@ -21,6 +22,7 @@ use parquet::arrow::arrow_reader::{
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
+use parquet::file::reader::ChunkReader;
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -234,10 +236,26 @@ impl LocalFileRecordBatchReader {
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
         let file = FileReader::new(path.to_path_buf())?;
+        Self::try_from_chunk_reader(file, cached_metadata, options)
+    }
 
-        let builder: ParquetRecordBatchReaderBuilder<FileReader> = match cached_metadata {
-            Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta),
-            None => ParquetRecordBatchReaderBuilder::try_new(file)?,
+    /// Read a Parquet file from a random-access source, such as a buffer or a caller's stream.
+    pub fn try_from_reader(
+        reader: SharedReadAt,
+        cached_metadata: Option<ArrowReaderMetadata>,
+        options: Arc<ReadOptions>,
+    ) -> Result<Self, DiscoParquetError> {
+        Self::try_from_chunk_reader(reader, cached_metadata, options)
+    }
+
+    fn try_from_chunk_reader<T: ChunkReader + 'static>(
+        reader: T,
+        cached_metadata: Option<ArrowReaderMetadata>,
+        options: Arc<ReadOptions>,
+    ) -> Result<Self, DiscoParquetError> {
+        let builder: ParquetRecordBatchReaderBuilder<T> = match cached_metadata {
+            Some(meta) => ParquetRecordBatchReaderBuilder::new_with_metadata(reader, meta),
+            None => ParquetRecordBatchReaderBuilder::try_new(reader)?,
         };
         let builder = apply_read_options(builder, &options)?;
 
@@ -400,6 +418,13 @@ impl ParquetFile {
             FileSource::Local(path) => Ok(FileRecordBatchIterator::Local(
                 LocalFileRecordBatchReader::try_new(path, self.cached_metadata.clone(), options)?,
             )),
+            FileSource::Reader { reader, .. } => Ok(FileRecordBatchIterator::Local(
+                LocalFileRecordBatchReader::try_from_reader(
+                    reader.clone(),
+                    self.cached_metadata.clone(),
+                    options,
+                )?,
+            )),
             FileSource::Remote {
                 store,
                 path,
@@ -430,7 +455,9 @@ impl ParquetFile {
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
         let path_buf = match &self.source {
             FileSource::Local(p) => p.clone(),
-            FileSource::Remote { path, .. } => PathBuf::from(path),
+            FileSource::Reader { name: path, .. } | FileSource::Remote { path, .. } => {
+                PathBuf::from(path)
+            }
         };
         options.row_group_ids = Some(vec![row_group_id]);
         options.batch_size = batch_size.or(Some(MAX_BATCH_SIZE));

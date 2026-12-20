@@ -1,10 +1,12 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
-use crate::storage::RemoteFile;
-use crate::utils::metadata::get_metadata_for_path_async;
+use crate::storage::{RemoteFile, store_from_url};
+use crate::utils::metadata::{get_metadata_for_path_async, get_metadata_for_reader};
+use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::block_on;
 use arrow::array::RecordBatch;
+use bytes::Bytes;
 use fs_err;
 use object_store::ObjectStore;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
@@ -16,11 +18,18 @@ use std::sync::Arc;
 ///
 /// - `Local`: standard local filesystem path; reads use `std::fs::File` directly via arrow-rs's
 ///   synchronous reader — single fd, no async overhead.
-/// - `Remote`: any object-store-backed storage (currently S3); reads go through
+/// - `Remote`: any object-store-backed storage (S3, GCS, Azure, HTTP, ...); reads go through
 ///   `ParquetObjectReader`.
+/// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
+///   supplied by the caller; reads use arrow-rs's synchronous reader over it, on demand.
 #[derive(Debug)]
 pub enum FileSource {
     Local(PathBuf),
+    Reader {
+        reader: SharedReadAt,
+        /// What to show in place of a path, e.g. `"<bytes>"`.
+        name: String,
+    },
     Remote {
         store: Arc<dyn ObjectStore>,
         /// Path within the store's namespace, e.g. `"part-0.parquet"`.
@@ -34,6 +43,8 @@ pub enum FileSource {
 pub struct ParquetFile {
     pub source: FileSource,
     pub(crate) cached_metadata: Option<ArrowReaderMetadata>,
+    /// The URL the file was opened from, if it was, to show as its source.
+    url: Option<String>,
 }
 
 impl ParquetFile {
@@ -46,6 +57,7 @@ impl ParquetFile {
         Ok(Self {
             source: FileSource::Local(source),
             cached_metadata: None,
+            url: None,
         })
     }
 
@@ -58,15 +70,56 @@ impl ParquetFile {
                 content_length: remote.content_length,
             },
             cached_metadata: None,
+            url: None,
+        }
+    }
+
+    /// Open a Parquet file at a URL: `s3://`, `gs://`, `az://`, `http(s)://`, `file://` or
+    /// `memory://`. `storage_options` configure the store, as in [`store_from_url`].
+    pub fn from_url<I, K, V>(url: &str, storage_options: I) -> Result<Self, DiscoParquetError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: Into<String>,
+    {
+        let (store, path) = store_from_url(url, storage_options)?;
+        let mut file = Self::from_remote(RemoteFile {
+            store,
+            path: path.to_string(),
+            content_length: None,
+        });
+        file.url = Some(url.to_owned());
+        Ok(file)
+    }
+
+    /// Open a Parquet file held completely in memory. `name` stands in for the path wherever one
+    /// is shown, e.g. `"<bytes>"`.
+    pub fn from_bytes(data: impl Into<Bytes>, name: impl Into<String>) -> Self {
+        Self::from_reader(SharedReadAt::from(data.into()), name)
+    }
+
+    /// Open a Parquet file from any random-access source, read on demand. `name` stands in for
+    /// the path wherever one is shown, e.g. `"<file-like>"`.
+    pub fn from_reader(reader: SharedReadAt, name: impl Into<String>) -> Self {
+        Self {
+            source: FileSource::Reader {
+                reader,
+                name: name.into(),
+            },
+            cached_metadata: None,
+            url: None,
         }
     }
 
     /// Return the file location as a string.
-    /// For local files this is the filesystem path; for remote files it is the object store key.
+    /// For local files this is the filesystem path; for remote files it is the URL they were
+    /// opened from, or else the object store key;
+    /// for any other source it is the name given to [`Self::from_reader`] or [`Self::from_bytes`].
     pub fn path(&self) -> String {
         match &self.source {
             FileSource::Local(path) => path.to_string_lossy().into_owned(),
-            FileSource::Remote { path, .. } => path.clone(),
+            FileSource::Reader { name, .. } => name.clone(),
+            FileSource::Remote { path, .. } => self.url.clone().unwrap_or_else(|| path.clone()),
         }
     }
 
@@ -85,6 +138,7 @@ impl ParquetFile {
 
         let raw_meta = match &self.source {
             FileSource::Local(path) => crate::utils::metadata::get_metadata_for_file(path.clone())?,
+            FileSource::Reader { reader, name } => get_metadata_for_reader(reader, name)?,
             FileSource::Remote { store, path, .. } => {
                 block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
             }
@@ -119,5 +173,123 @@ impl ParquetFile {
 
     pub fn metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
         self.get_metadata()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ParquetFile;
+    use crate::parquet::constants::{DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES};
+    use crate::parquet::parquet_dataset::ParquetDataset;
+    use crate::parquet::record_data_reader::ReadOptions;
+    use crate::storage::store_from_url;
+    use crate::utils::runtime::block_on;
+    use arrow::array::{ArrayRef, Int64Array, RecordBatch};
+    use object_store::{ObjectStoreExt, PutPayload};
+    use parquet::arrow::ArrowWriter;
+    use std::sync::Arc;
+
+    const NO_OPTIONS: [(&str, &str); 0] = [];
+
+    fn parquet_bytes(values: &[i64]) -> Vec<u8> {
+        let column: ArrayRef = Arc::new(Int64Array::from(values.to_vec()));
+        let batch = RecordBatch::try_from_iter([("x", column)]).unwrap();
+        let mut buffer = Vec::new();
+        let mut writer = ArrowWriter::try_new(&mut buffer, batch.schema(), None).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        buffer
+    }
+
+    fn num_rows(file: &ParquetFile) -> usize {
+        file.iter_row_batches(ReadOptions::default())
+            .unwrap()
+            .map(|batch| batch.unwrap().num_rows())
+            .sum()
+    }
+
+    #[test]
+    fn reads_from_bytes() {
+        let mut file = ParquetFile::from_bytes(parquet_bytes(&[1, 2, 3]), "<bytes>");
+        assert_eq!(file.path(), "<bytes>");
+        assert_eq!(num_rows(&file), 3);
+        let row_group = file
+            .read_row_group(0, None, ReadOptions::default())
+            .unwrap();
+        assert_eq!(row_group[0].num_rows(), 3);
+        file.populate_metadata_cache(None, None).unwrap();
+        assert_eq!(num_rows(&file), 3);
+        file.metadata().unwrap();
+    }
+
+    #[test]
+    fn invalid_bytes_are_an_error() {
+        let file = ParquetFile::from_bytes(b"not parquet".to_vec(), "<bytes>");
+        assert!(file.metadata().is_err());
+        assert!(file.iter_row_batches(ReadOptions::default()).is_err());
+    }
+
+    #[test]
+    fn reads_file_and_dataset_from_memory_url() {
+        let (store, _) = store_from_url("memory:///", NO_OPTIONS).unwrap();
+        block_on(async {
+            for (key, values) in [
+                ("core-test-ds/a.parquet", &[1_i64, 2][..]),
+                ("core-test-ds/b.parquet", &[3_i64][..]),
+            ] {
+                store
+                    .put(&key.into(), PutPayload::from(parquet_bytes(values)))
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let file = ParquetFile::from_url("memory:///core-test-ds/a.parquet", NO_OPTIONS).unwrap();
+        assert_eq!(file.path(), "memory:///core-test-ds/a.parquet");
+        assert_eq!(num_rows(&file), 2);
+
+        let dataset = ParquetDataset::from_url(
+            "memory:///core-test-ds",
+            NO_OPTIONS,
+            4,
+            None,
+            None,
+            DEFAULT_PREFETCH_FILES,
+            DEFAULT_READ_AHEAD_BATCHES,
+        )
+        .unwrap();
+        assert_eq!(dataset.num_files().unwrap(), 2);
+        assert_eq!(dataset.path(), "memory:///core-test-ds");
+        assert_eq!(
+            dataset.relative_files().unwrap(),
+            ["a.parquet", "b.parquet"]
+        );
+
+        let excluded = ParquetDataset::from_url(
+            "memory:///core-test-ds",
+            NO_OPTIONS,
+            4,
+            Some(vec!["a.parquet".to_owned()]),
+            None,
+            DEFAULT_PREFETCH_FILES,
+            DEFAULT_READ_AHEAD_BATCHES,
+        )
+        .unwrap();
+        assert_eq!(excluded.relative_files().unwrap(), ["b.parquet"]);
+        assert_eq!(excluded.exclude_files().unwrap(), ["a.parquet"]);
+    }
+
+    #[test]
+    fn dataset_over_http_is_rejected() {
+        let result = ParquetDataset::from_url(
+            "https://example.com/dataset/",
+            NO_OPTIONS,
+            4,
+            None,
+            None,
+            DEFAULT_PREFETCH_FILES,
+            DEFAULT_READ_AHEAD_BATCHES,
+        );
+        assert!(result.is_err());
     }
 }

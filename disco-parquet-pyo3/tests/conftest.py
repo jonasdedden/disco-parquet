@@ -17,7 +17,7 @@ from pyarrow import DataType
 from pyarrow.dataset import WrittenFile
 from pyarrow.lib import Schema
 
-from disco.parquet import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamExportable, S3Config
+from disco.parquet import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamExportable
 
 if TYPE_CHECKING:
     from typing_extensions import CapsuleType
@@ -470,12 +470,18 @@ class PyCapsuleArrowStreamAdapter(ArrowStreamExportable):
         return self.obj.__arrow_c_stream__(requested_schema)
 
 
-def s3_config(fixture: S3DatasetFixture) -> S3Config:
-    """Build an S3Config pointing at the moto test server for the given fixture."""
-    return S3Config(
-        bucket=fixture.bucket,
-        region=fixture.region,
-        endpoint=fixture.endpoint_url,
-        access_key_id="test",
-        secret_access_key="test",
-    )
+def s3_url(fixture: S3DatasetFixture, key: str = "") -> str:
+    """The URL of `key` in the fixture's bucket: a file, or a dataset's prefix."""
+    return f"s3://{fixture.bucket}/{key}"
+
+
+def s3_options(fixture: S3DatasetFixture) -> dict[str, str]:
+    """`storage_options` pointing at the moto test server for the given fixture."""
+    return {
+        "aws_endpoint": fixture.endpoint_url,
+        "aws_region": fixture.region,
+        "aws_allow_http": "true",
+        "aws_virtual_hosted_style_request": "false",
+        "aws_access_key_id": "test",
+        "aws_secret_access_key": "test",
+    }

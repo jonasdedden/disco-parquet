@@ -26,6 +26,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   long-shared-prefix values stop being compressed and the column degenerates to `PLAIN`. Sizing the
   dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
   restores the previous output size.
+- `ParquetFile(source)` and `ParquetDataset(source)` read from any object store by URL, given as
+  a `str` of the form `scheme://...`: `s3://`, `gs://`, `az://`/`abfs[s]://`, `http[s]://`
+  (single files only, as plain HTTP cannot list a dataset), `file://` and `memory://`. A new
+  keyword-only `storage_options` goes straight to `object_store`'s builder for the scheme (region,
+  endpoint, session token, service account, ...); credentials not given there come from the
+  environment. All `memory://` URLs share one in-memory store for the lifetime of the process.
+- `ParquetFile(source)` also accepts a file's contents as `bytes`, `bytearray`, `memoryview` or any
+  other buffer, and binary file-like objects such as `io.BytesIO` or a file opened in `"rb"` mode.
+  `bytes` are used in place, other buffers copied once. A seekable file-like object is read on
+  demand, like `pyarrow` does: only the footer and the column chunks a read needs, so it has to
+  stay open while the `ParquetFile` is used. One that cannot seek is read completely, at
+  construction. `source` is then `"<bytes>"` or `"<file-like>"`.
 
 ### Fixed
 
@@ -64,6 +76,21 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- A `bytes` argument to `ParquetFile(...)` is now read as the file's contents. Before, it was
+  taken as a path (via `os.fspath`); pass a `str` or `pathlib.Path` for that instead.
+- **Breaking change**: `ParquetFile.from_s3`, `ParquetDataset.from_s3` and `S3Config` are gone:
+  every source is opened by the constructor, an object store by URL. Instead of
+  `ParquetDataset.from_s3(S3Config(bucket, region=..., endpoint=...), prefix)` write
+  `ParquetDataset(f"s3://{bucket}/{prefix}", storage_options={"aws_region": ..., "aws_endpoint":
+  ...})`. The constructor's keyword arguments are now keyword-only, and the dataset takes
+  `prefetch_files` and `read_ahead_batches` for object stores as `from_s3` did.
+- **Breaking change**: a dataset's files are named relative to its `source`, locally and in object
+  stores alike: `exclude_files`, `metadata_sidecar_file` and the `files` and `exclude_files`
+  properties all use names like `"part-1.parquet"` or `"year=2024/part-1.parquet"`, with `/`
+  separators. A name starting with `/` is taken from the root of the filesystem or store instead.
+  `from_s3`'s `exclude_keys` and `metadata_sidecar_key` were full keys within the store; `files`
+  returned absolute paths. `source` of a file or dataset opened from an object store is its URL,
+  and so is what `str()` shows, instead of the key.
 - **Breaking change**: `disco.parquet` is one flat namespace, like `pyarrow.parquet`, and
   `disco.parquet.utils` is gone, along with its `div_ceil` helper and `concat` (see below). The API
   reference groups the namespace into sections (reading, row selection, writing, write options,

@@ -1,3 +1,4 @@
+use crate::utils::read_at::SharedReadAt;
 use backon::Retryable;
 use bytes::Bytes;
 use core::ops::Range;
@@ -120,6 +121,19 @@ pub fn get_metadata_for_file(path: PathBuf) -> Result<ParquetMetaData, DiscoParq
     reader
         .finish()
         .map_err(|_| DiscoParquetError::CouldNotReadMetadata(path))
+}
+
+/// Parse the Parquet metadata footer of a file read through `reader`. `name` is used in errors
+/// only.
+pub fn get_metadata_for_reader(
+    reader: &SharedReadAt,
+    name: &str,
+) -> Result<ParquetMetaData, DiscoParquetError> {
+    let mut metadata_reader = ParquetMetaDataReader::new();
+    metadata_reader.try_parse(reader)?;
+    metadata_reader
+        .finish()
+        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(PathBuf::from(name)))
 }
 
 pub fn derive_file_path_from_rowgroup_meta(
