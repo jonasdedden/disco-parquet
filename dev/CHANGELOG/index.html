@@ -2192,6 +2192,18 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   long-shared-prefix values stop being compressed and the column degenerates to <code>PLAIN</code>. Sizing the
   dictionary limit to hold the distinct values, or the page limit to exceed the largest single value,
   restores the previous output size.</li>
+<li><code>ParquetFile(source)</code> and <code>ParquetDataset(source)</code> read from any object store by URL, given as
+  a <code>str</code> of the form <code>scheme://...</code>: <code>s3://</code>, <code>gs://</code>, <code>az://</code>/<code>abfs[s]://</code>, <code>http[s]://</code>
+  (single files only, as plain HTTP cannot list a dataset), <code>file://</code> and <code>memory://</code>. A new
+  keyword-only <code>storage_options</code> goes straight to <code>object_store</code>'s builder for the scheme (region,
+  endpoint, session token, service account, ...); credentials not given there come from the
+  environment. All <code>memory://</code> URLs share one in-memory store for the lifetime of the process.</li>
+<li><code>ParquetFile(source)</code> also accepts a file's contents as <code>bytes</code>, <code>bytearray</code>, <code>memoryview</code> or any
+  other buffer, and binary file-like objects such as <code>io.BytesIO</code> or a file opened in <code>"rb"</code> mode.
+  <code>bytes</code> are used in place, other buffers copied once. A seekable file-like object is read on
+  demand, like <code>pyarrow</code> does: only the footer and the column chunks a read needs, so it has to
+  stay open while the <code>ParquetFile</code> is used. One that cannot seek is read completely, at
+  construction. <code>source</code> is then <code>"&lt;bytes&gt;"</code> or <code>"&lt;file-like&gt;"</code>.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2230,6 +2242,21 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>A <code>bytes</code> argument to <code>ParquetFile(...)</code> is now read as the file's contents. Before, it was
+  taken as a path (via <code>os.fspath</code>); pass a <code>str</code> or <code>pathlib.Path</code> for that instead.</li>
+<li><strong>Breaking change</strong>: <code>ParquetFile.from_s3</code>, <code>ParquetDataset.from_s3</code> and <code>S3Config</code> are gone:
+  every source is opened by the constructor, an object store by URL. Instead of
+  <code>ParquetDataset.from_s3(S3Config(bucket, region=..., endpoint=...), prefix)</code> write
+  <code>ParquetDataset(f"s3://{bucket}/{prefix}", storage_options={"aws_region": ..., "aws_endpoint":
+  ...})</code>. The constructor's keyword arguments are now keyword-only, and the dataset takes
+  <code>prefetch_files</code> and <code>read_ahead_batches</code> for object stores as <code>from_s3</code> did.</li>
+<li><strong>Breaking change</strong>: a dataset's files are named relative to its <code>source</code>, locally and in object
+  stores alike: <code>exclude_files</code>, <code>metadata_sidecar_file</code> and the <code>files</code> and <code>exclude_files</code>
+  properties all use names like <code>"part-1.parquet"</code> or <code>"year=2024/part-1.parquet"</code>, with <code>/</code>
+  separators. A name starting with <code>/</code> is taken from the root of the filesystem or store instead.
+  <code>from_s3</code>'s <code>exclude_keys</code> and <code>metadata_sidecar_key</code> were full keys within the store; <code>files</code>
+  returned absolute paths. <code>source</code> of a file or dataset opened from an object store is its URL,
+  and so is what <code>str()</code> shows, instead of the key.</li>
 <li><strong>Breaking change</strong>: <code>disco.parquet</code> is one flat namespace, like <code>pyarrow.parquet</code>, and
   <code>disco.parquet.utils</code> is gone, along with its <code>div_ceil</code> helper and <code>concat</code> (see below). The API
   reference groups the namespace into sections (reading, row selection, writing, write options,

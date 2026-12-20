@@ -627,17 +627,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#disco.parquet.ParquetFile.from_s3" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;from_s3
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#disco.parquet.ParquetFile.metadata" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -758,17 +747,6 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;source
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#disco.parquet.ParquetDataset.from_s3" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;from_s3
       
     </span>
   </a>
@@ -1580,34 +1558,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#storage" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Storage
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Storage">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#disco.parquet.S3Config" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;S3Config
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#arrow-pycapsule-protocols" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1732,7 +1682,7 @@ implementing the Arrow PyCapsule interface (see <code>disco.parquet.protocols</c
 
 
 <a href="#disco.parquet.ParquetFile" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetFile</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">])</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetFile</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Buffer" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Buffer">Buffer</a></span> <span class="o">|</span> <span class="n"><span title="_typeshed.SupportsRead">SupportsRead</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#bytes">bytes</a></span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">storage_options</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -1772,15 +1722,45 @@ implementing the Arrow PyCapsule interface (see <code>disco.parquet.protocols</c
                 <code>source</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | <a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>]</code>
+                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | <a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | <a class="autorefs autorefs-external" title="collections.abc.Buffer" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Buffer">Buffer</a> | <span title="_typeshed.SupportsRead">SupportsRead</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#bytes">bytes</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>Path</code> or <code>str</code> pointing to a local Parquet file.</p>
+                <p>A <code>Path</code> or <code>str</code> pointing to a local Parquet file; a URL (<code>s3://bucket/key</code>,
+<code>gs://bucket/key</code>, <code>az://container/key</code>, also <code>abfs[s]://</code>, <code>http[s]://host/path</code>,
+<code>file:///absolute/path</code> or <code>memory:///key</code>, all <code>memory://</code> URLs sharing one in-memory
+store for the lifetime of the process); the file's contents as <code>bytes</code>,
+<code>bytearray</code>, <code>memoryview</code> or any other object supporting the buffer protocol; or a
+binary file-like object such as <code>io.BytesIO</code> or a file opened in <code>"rb"</code> mode. <code>bytes</code>
+are used in place; other buffers, which could change later, are copied once, here. A
+seekable file-like object is read on demand, as <code>pyarrow</code> reads one: only the footer
+and the column chunks a read needs, so it must stay open while the <code>ParquetFile</code> is
+used, and its position is moved by every read. A file-like object that cannot seek
+is read completely, here, from its start.</p>
               </div>
             </td>
             <td>
                 <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>storage_options</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Options for the object store of a URL <code>source</code>, passed to
+<code>object_store</code>'s builder for its scheme, e.g. <code>{"aws_region": "eu-west-1",
+"aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}</code>,
+<code>{"aws_session_token": ...}</code> or <code>{"google_service_account": ...}</code>. Credentials not
+given here are read from the environment. Not allowed for any other <code>source</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
             </td>
           </tr>
       </tbody>
@@ -1822,8 +1802,8 @@ implementing the Arrow PyCapsule interface (see <code>disco.parquet.protocols</c
 
     <div class="doc doc-contents ">
 
-        <p>The source location of the ParquetFile.
-For local files this is the filesystem path; for remote files it is the object store key.</p>
+        <p>The source the file was opened from: its path, its URL, or <code>"&lt;bytes&gt;"</code> or
+<code>"&lt;file-like&gt;"</code>.</p>
 
     </div>
 
@@ -1846,77 +1826,6 @@ For local files this is the filesystem path; for remote files it is the object s
     <div class="doc doc-contents ">
 
         <p>Experimental: Clear the metadata cache populated with <code>.populate_metadata_cache()</code>.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="disco.parquet.ParquetFile.from_s3" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">from_s3</span>
-
-
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-staticmethod"><code>staticmethod</code></small>
-  </span>
-
-<a href="#disco.parquet.ParquetFile.from_s3" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">from_s3</span><span class="p">(</span><span class="n">config</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.S3Config (disco.parquet._lib.S3Config)" href="#disco.parquet.S3Config">S3Config</a></span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.ParquetFile (disco.parquet._lib.ParquetFile)" href="#disco.parquet.ParquetFile">ParquetFile</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Open a Parquet file stored in S3 (or an S3-compatible store).</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th>Description</th>
-          <th>Default</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                <code>config</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.S3Config (disco.parquet._lib.S3Config)" href="#disco.parquet.S3Config">S3Config</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An <code>S3Config</code> describing the bucket and credentials.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>path</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The object key within the bucket, e.g. <code>"prefix/part-0.parquet"</code>.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-      </tbody>
-    </table>
 
 
     </div>
@@ -2327,7 +2236,7 @@ during execution.</p>
 
 
 <a href="#disco.parquet.ParquetDataset" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetDataset</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">],</span> <span class="n">metadata_sidecar_file</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">max_concurrent_io_ops</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">exclude_files</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetDataset</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">storage_options</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">metadata_sidecar_file</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">exclude_files</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">max_concurrent_io_ops</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">prefetch_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">read_ahead_batches</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -2347,6 +2256,9 @@ during execution.</p>
 </code></pre></div>
         <hr />
 <p><code>__init__</code>: Initialize a <code>ParquetDataset</code> reader.</p>
+<p>Files are named relative to <code>source</code> (<code>"part-1.parquet"</code>, <code>"year=2024/part-1.parquet"</code>), in
+<code>exclude_files</code>, <code>metadata_sidecar_file</code> and <code>files</code> alike. A name starting with <code>/</code> is taken
+from the root of the filesystem, or of the object store, instead.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2369,11 +2281,35 @@ during execution.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>Path</code> or <code>str</code> pointing to a Parquet dataset.</p>
+                <p>The dataset: a local directory as a <code>Path</code> or <code>str</code>, or a URL whose path is the
+prefix shared by its files: <code>s3://bucket/prefix/</code>, <code>gs://bucket/prefix/</code>,
+<code>az://container/prefix/</code> (also <code>abfs[s]://</code>), <code>file:///absolute/directory/</code> or
+<code>memory:///prefix/</code>. All <code>memory://</code> URLs share one in-memory store for the lifetime of
+the process. <code>http[s]://</code> is not supported, as plain HTTP cannot list a dataset's files.</p>
               </div>
             </td>
             <td>
                 <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>storage_options</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Options for the object store of a URL <code>source</code>, passed to
+<code>object_store</code>'s builder for its scheme, e.g. <code>{"aws_region": "eu-west-1",
+"aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}</code>,
+<code>{"aws_session_token": ...}</code> or <code>{"google_service_account": ...}</code>. Credentials not
+given here are read from the environment. Not allowed for a local <code>source</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -2385,33 +2321,10 @@ during execution.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p><code>bool</code> or <code>string</code>/<code>Path</code> value. Provide a filename or <code>True</code> to use
-a single metadata sidecar file when computing metadata for a multi-file dataset. Using
-this setting makes sense if the parquet directory contains many files and the filesystem
-has slow file access (for example, MooseFS). In that case, using this setting may result
-in faster computation of multi-file metadata (like number of row groups per file), at
-the cost of greater memory consumption (the full <code>_metadata</code> file will be loaded into
-memory). Provide <code>True</code> as a value to use the metadata sidecar file at the default
-location <code>_metadata</code>, and provide an explicit string or <code>Path</code> to specify a non-default
-name of the metadata file.</p>
-              </div>
-            </td>
-            <td>
-                  <code>...</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>max_concurrent_io_ops</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>How many concurrent IO operations to do at maximum. Can be used to
-stabilize concurrent async operations on filesystems which easily overload (network
-filesystems for example).</p>
+                <p>Read the dataset's metadata from a single <code>_metadata</code> sidecar file
+instead of every file's footer: <code>True</code> for <code>_metadata</code>, or the sidecar's name. This
+pays off for datasets of many files on storage with slow access, at the cost of
+holding the whole sidecar in memory.</p>
               </div>
             </td>
             <td>
@@ -2427,12 +2340,63 @@ filesystems for example).</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Files to exclude from the dataset, either relative to the dataset <code>source</code>
-or absolute.</p>
+                <p>Files to leave out of the dataset.</p>
               </div>
             </td>
             <td>
                   <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>max_concurrent_io_ops</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>How many IO operations to run concurrently at most, e.g. footer
+reads. Lower it for storage that is easily overloaded, such as network filesystems.</p>
+              </div>
+            </td>
+            <td>
+                  <code>...</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>prefetch_files</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>For a URL <code>source</code>: how many files to open and start fetching ahead of the
+one being read, hiding the latency of opening each. Defaults to 0.</p>
+              </div>
+            </td>
+            <td>
+                  <code>...</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>read_ahead_batches</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>For a URL <code>source</code>: how many decoded batches to buffer per open file
+ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
+Defaults to 1.</p>
+              </div>
+            </td>
+            <td>
+                  <code>...</code>
             </td>
           </tr>
       </tbody>
@@ -2470,12 +2434,13 @@ or absolute.</p>
   </span>
 
 <a href="#disco.parquet.ParquetDataset.exclude_files" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="n">exclude_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" title="pathlib.Path" href="https://docs.python.org/3/library/pathlib.html#pathlib.Path">Path</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">exclude_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Files to exclude from the dataset, either relative to the dataset <code>source</code> or absolute</p>
+        <p>Files left out of the dataset, relative to <code>source</code> as <code>files</code> names them (or from the
+root, starting with <code>/</code>, if outside of it).</p>
 
     </div>
 
@@ -2494,13 +2459,13 @@ or absolute.</p>
   </span>
 
 <a href="#disco.parquet.ParquetDataset.files" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="n">files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" title="pathlib.Path" href="https://docs.python.org/3/library/pathlib.html#pathlib.Path">Path</a></span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Return all parquet data files that the dataset consists of. Its underlying implementation is
-cached.</p>
+        <p>The dataset's Parquet files, relative to <code>source</code> and with <code>/</code> separators, as
+<code>exclude_files</code> takes them. Listed once, then cached.</p>
 
     </div>
 
@@ -2549,9 +2514,7 @@ cached.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Optional sidecar metadata file/key.
-For local datasets: filename relative to the dataset directory.
-For remote datasets: full object key.</p>
+        <p>The metadata sidecar file, relative to <code>source</code> (or from the root if it starts with <code>/</code>).</p>
 
     </div>
 
@@ -2599,8 +2562,7 @@ For remote datasets: full object key.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The source location of the ParquetDataset.
-For local datasets this is the directory path; for remote datasets it is the key prefix.</p>
+        <p>The source the dataset was opened from: its directory, or its URL.</p>
 
     </div>
 
@@ -2608,167 +2570,6 @@ For local datasets this is the directory path; for remote datasets it is the key
 
 
 
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="disco.parquet.ParquetDataset.from_s3" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">from_s3</span>
-
-
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-staticmethod"><code>staticmethod</code></small>
-  </span>
-
-<a href="#disco.parquet.ParquetDataset.from_s3" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">from_s3</span><span class="p">(</span><span class="n">config</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.S3Config (disco.parquet._lib.S3Config)" href="#disco.parquet.S3Config">S3Config</a></span><span class="p">,</span> <span class="n">prefix</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n">max_concurrent_io_ops</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">exclude_keys</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">metadata_sidecar_key</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">prefetch_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">read_ahead_batches</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            disco.parquet.ParquetDataset (disco.parquet._lib.ParquetDataset)" href="#disco.parquet.ParquetDataset">ParquetDataset</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Open a Parquet dataset stored in S3 (or an S3-compatible store).</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th>Description</th>
-          <th>Default</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                <code>config</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.S3Config (disco.parquet._lib.S3Config)" href="#disco.parquet.S3Config">S3Config</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An <code>S3Config</code> describing the bucket and credentials.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>prefix</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The key prefix shared by all objects in the dataset, e.g.
-<code>"datasets/my-dataset/"</code>.  Must end in <code>"/"</code> if non-empty.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>max_concurrent_io_ops</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Maximum number of concurrent S3 requests.</p>
-              </div>
-            </td>
-            <td>
-                  <code>...</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>exclude_keys</code>
-            </td>
-            <td>
-                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Optional list of full object keys to exclude from the
-dataset (exact match).</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>metadata_sidecar_key</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Full object key of a <code>_metadata</code> sidecar file, e.g.
-<code>"datasets/my-dataset/_metadata"</code>.  When set, metadata is read from this
-single object instead of scanning all file footers.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>prefetch_files</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Number of additional files to open and start fetching concurrently
-ahead of the file currently being consumed. Setting this to 1 or more causes
-the next file's tokio download task to start while the current file is still
-being decoded, hiding per-file startup latency. Defaults to 0 (no prefetch).</p>
-              </div>
-            </td>
-            <td>
-                  <code>...</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>read_ahead_batches</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Number of decoded batches to buffer between the async fetch
-task and the Python consumer for each open file. A value of 1 (the default)
-gives one batch of overlap between decoding and consumption. Increase this to
-smooth out decoding stalls at the cost of higher peak RSS.</p>
-              </div>
-            </td>
-            <td>
-                  <code>...</code>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-    </div>
-
-</div>
 
 <div class="doc doc-object doc-function">
 
@@ -5535,151 +5336,6 @@ dataset this is an object-store key, which has no filesystem-path semantics.</p>
     </div>
 
 </div>
-
-
-
-
-
-
-  </div>
-
-    </div>
-
-</div><h2 id="storage">Storage<a class="headerlink" href="#storage" title="Permanent link">&para;</a></h2>
-
-
-<div class="doc doc-object doc-class">
-
-
-
-<h3 id="disco.parquet.S3Config" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">disco.parquet.S3Config</span>
-
-
-<a href="#disco.parquet.S3Config" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">S3Config</span><span class="p">(</span><span class="n">bucket</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n">region</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">endpoint</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">access_key_id</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">secret_access_key</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span>
-</code></pre></div>
-
-    <div class="doc doc-contents first">
-
-
-
-        <p>S3-compatible storage configuration.</p>
-<p>Credentials can be provided explicitly or picked up from the environment
-(AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN).</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th>Description</th>
-          <th>Default</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                <code>bucket</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The S3 bucket name.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>region</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>AWS region, e.g. <code>"eu-west-1"</code>. Falls back to <code>AWS_REGION</code> env var.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>endpoint</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Optional custom endpoint URL (for MinIO or other S3-compatible stores).</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>access_key_id</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Optional AWS access key.  Falls back to <code>AWS_ACCESS_KEY_ID</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>secret_access_key</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Optional AWS secret key.  Falls back to <code>AWS_SECRET_ACCESS_KEY</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-children">
-
-
-
-
-
-
 
 
 
