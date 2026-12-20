@@ -12,7 +12,7 @@ use object_store::ObjectStore;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Where a `ParquetFile` reads from.
 ///
@@ -43,6 +43,9 @@ pub enum FileSource {
 pub struct ParquetFile {
     pub source: FileSource,
     pub(crate) cached_metadata: Option<ArrowReaderMetadata>,
+    /// The footer, without page indexes, once something read it: reading it again for every
+    /// `metadata()` and every read would cost a request each for a remote file.
+    footer: OnceLock<ArrowReaderMetadata>,
     /// The URL the file was opened from, if it was, to show as its source.
     url: Option<String>,
 }
@@ -57,6 +60,7 @@ impl ParquetFile {
         Ok(Self {
             source: FileSource::Local(source),
             cached_metadata: None,
+            footer: OnceLock::new(),
             url: None,
         })
     }
@@ -70,6 +74,7 @@ impl ParquetFile {
                 content_length: remote.content_length,
             },
             cached_metadata: None,
+            footer: OnceLock::new(),
             url: None,
         }
     }
@@ -107,6 +112,7 @@ impl ParquetFile {
                 name: name.into(),
             },
             cached_metadata: None,
+            footer: OnceLock::new(),
             url: None,
         }
     }
@@ -153,6 +159,36 @@ impl ParquetFile {
 
     pub fn clear_metadata_cache(&mut self) {
         self.cached_metadata = None;
+        self.footer = OnceLock::new();
+    }
+
+    /// The footer as the readers need it: the one `populate_metadata_cache` cached, otherwise the
+    /// one read before, otherwise read now and kept.
+    ///
+    /// # Errors
+    /// When the footer cannot be read.
+    pub fn reader_metadata(&self) -> Result<ArrowReaderMetadata, DiscoParquetError> {
+        if let Some(meta) = self.known_metadata() {
+            return Ok(meta);
+        }
+        let raw_meta = match &self.source {
+            FileSource::Local(path) => crate::utils::metadata::get_metadata_for_file(path.clone())?,
+            FileSource::Reader { reader, .. } => read_footer(reader)?,
+            FileSource::Remote { store, path, .. } => {
+                block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
+            }
+        };
+        let meta = ArrowReaderMetadata::try_new(Arc::new(raw_meta), ArrowReaderOptions::default())?;
+        // Another thread may have read it meanwhile; either copy will do.
+        Ok(self.footer.get_or_init(|| meta).clone())
+    }
+
+    /// The footer if it is known without reading it: cached by `populate_metadata_cache`, or read
+    /// before.
+    pub fn known_metadata(&self) -> Option<ArrowReaderMetadata> {
+        self.cached_metadata
+            .clone()
+            .or_else(|| self.footer.get().cloned())
     }
 
     pub fn iter_row_batches(

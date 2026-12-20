@@ -18,10 +18,7 @@ use crate::{
         parquet_file::FileSource,
         parquet_file::ParquetFile,
     },
-    utils::metadata::{
-        derive_file_path_from_rowgroup_meta, get_metadata_for_file, get_metadata_for_path_async,
-        read_footer,
-    },
+    utils::metadata::derive_file_path_from_rowgroup_meta,
     utils::runtime::block_on,
 };
 
@@ -301,26 +298,14 @@ impl ParquetDataset {
 impl ParquetFile {
     /// Metadata read from this file's footer. Always exact.
     pub fn get_metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
-        let (raw_meta, path_buf) = match &self.source {
-            FileSource::Local(path) => {
-                let meta = get_metadata_for_file(path.clone())?;
-                (meta, path.clone())
-            }
-            FileSource::Reader { reader, name } => {
-                let meta = read_footer(reader)?;
-                (meta, PathBuf::from(name))
-            }
-            FileSource::Remote { store, path, .. } => {
-                let meta = block_on(get_metadata_for_path_async(
-                    std::sync::Arc::clone(store),
-                    path,
-                    None,
-                ))?;
-                (meta, PathBuf::from(path))
-            }
+        let path_buf = match &self.source {
+            FileSource::Local(path) => path.clone(),
+            FileSource::Reader { name, .. } => PathBuf::from(name),
+            FileSource::Remote { path, .. } => PathBuf::from(path),
         };
+        let metadata = self.reader_metadata()?;
         ParquetMetadataBuilder::new(path_buf.clone())
-            .append_file_footer_metadata(&raw_meta, Some(&path_buf))?
+            .append_file_footer_metadata(metadata.metadata(), Some(&path_buf))?
             .build()
     }
 }

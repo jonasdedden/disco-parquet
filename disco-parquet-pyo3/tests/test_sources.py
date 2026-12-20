@@ -124,6 +124,18 @@ def test_file_like_is_read_in_few_large_reads() -> None:
     assert stream.reads == 1 + 10
 
 
+def test_footer_is_read_once() -> None:
+    """A `ParquetFile` keeps the footer it read: `metadata()` and every read after it reuse it."""
+    stream = _CountingReader(_parquet_bytes_large())
+    file = ParquetFile(stream)
+    assert file.metadata().num_row_groups == 10
+    assert stream.reads == 1
+    assert file.read_row_group(3).num_rows == 1_000
+    assert file.metadata().num_rows == 10_000
+    assert sum(batch.num_rows for batch in file.read_row_batches(row_group_ids=[4])) == 1_000
+    assert stream.reads == 1 + 1 + 1
+
+
 def test_file_like_is_read_on_demand() -> None:
     """Only the footer and the column chunks a read needs come from the stream, not the whole file."""
     data = _parquet_bytes_large()

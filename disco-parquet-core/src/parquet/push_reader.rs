@@ -12,9 +12,15 @@ use crate::errors::DiscoParquetError;
 use crate::utils::read_at::SharedReadAt;
 use arrow::array::RecordBatch;
 use bytes::Bytes;
+use object_store::ObjectStore;
+use object_store::path::Path as ObjectStorePath;
 use parquet::DecodeResult;
-use parquet::arrow::push_decoder::ParquetPushDecoder;
+use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
+use std::collections::VecDeque;
+use std::iter::Peekable;
 use std::ops::Range;
+use std::sync::Arc;
+use tokio::task::JoinHandle;
 
 /// Ranges at most this far apart are read in one go, the gap included.
 ///
@@ -118,6 +124,167 @@ impl Iterator for PushReader {
             self.done = true;
         }
         result
+    }
+}
+
+/// How many bytes of upcoming row groups [`ReadAhead`] fetches before the decoder asks for them, at
+/// most. It always fetches the next row group, however large.
+pub const READ_AHEAD_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How many row groups [`ReadAhead`] fetches at once, at most, the one being decoded included.
+pub const READ_AHEAD_ROW_GROUPS: usize = 8;
+
+/// The data of one row group, fetched from the store in the background.
+struct Fetch {
+    /// Sorted and non-overlapping: the planned ranges of the row group, merged where adjacent.
+    ranges: Vec<Range<u64>>,
+    bytes: u64,
+    data: FetchState,
+}
+
+enum FetchState {
+    Pending(JoinHandle<object_store::Result<Vec<Bytes>>>),
+    Ready(Vec<Bytes>),
+}
+
+impl Fetch {
+    /// The bytes of `range`, if it lies within one of the fetched ranges, once fetched.
+    async fn slice(&mut self, range: &Range<u64>) -> Result<Option<Bytes>, DiscoParquetError> {
+        let Some(index) = self
+            .ranges
+            .iter()
+            .position(|fetched| fetched.start <= range.start && range.end <= fetched.end)
+        else {
+            return Ok(None);
+        };
+        if let FetchState::Pending(handle) = &mut self.data {
+            self.data = FetchState::Ready(handle.await??);
+        }
+        let FetchState::Ready(data) = &self.data else {
+            unreachable!("just made ready")
+        };
+        let offset = usize::try_from(range.start - self.ranges[index].start).expect("in range");
+        let length = usize::try_from(range.end - range.start).expect("in range");
+        Ok(Some(data[index].slice(offset..offset + length)))
+    }
+}
+
+impl Drop for Fetch {
+    fn drop(&mut self) {
+        if let FetchState::Pending(handle) = &self.data {
+            handle.abort();
+        }
+    }
+}
+
+/// Fetches what a push decoder of a remote file will ask for before it asks, so that the next row
+/// groups arrive while the current one is decoded.
+///
+/// Without it, every row group costs a round trip to the store on top of its transfer: a file of
+/// 16 row groups at 20 ms of latency waits a third of a second for nothing. `ReadAhead` follows the
+/// decoder's [`ScanPlan`] and keeps up to [`READ_AHEAD_ROW_GROUPS`] row groups and
+/// [`READ_AHEAD_BYTES`] in flight, each row group with one `get_ranges` call, which coalesces
+/// nearby ranges and fetches the rest concurrently.
+pub struct ReadAhead {
+    store: Arc<dyn ObjectStore>,
+    path: ObjectStorePath,
+    plan: Peekable<ScanPlan>,
+    /// In the order the decoder reads them; the first is the one being decoded.
+    fetches: VecDeque<Fetch>,
+}
+
+impl ReadAhead {
+    /// Start fetching the first row groups `decoder` will read.
+    pub fn new(
+        store: Arc<dyn ObjectStore>,
+        path: ObjectStorePath,
+        decoder: &ParquetPushDecoder,
+    ) -> Self {
+        let mut read_ahead = Self {
+            store,
+            path,
+            plan: decoder.scan_plan().peekable(),
+            fetches: VecDeque::new(),
+        };
+        read_ahead.top_up();
+        read_ahead
+    }
+
+    /// Start fetching more row groups, as far as the limits allow.
+    fn top_up(&mut self) {
+        loop {
+            let in_flight: u64 = self.fetches.iter().map(|fetch| fetch.bytes).sum();
+            let room = self.fetches.len() < 2
+                || (self.fetches.len() < READ_AHEAD_ROW_GROUPS && in_flight < READ_AHEAD_BYTES);
+            if !room {
+                return;
+            }
+            let Some(first) = self.plan.next() else {
+                return;
+            };
+            let row_group = first.row_group;
+            let mut planned = vec![first.range];
+            while let Some(next) = self.plan.next_if(|next| next.row_group == row_group) {
+                planned.push(next.range);
+            }
+            let ranges = coalesce_ranges(&planned, 0);
+            let store = Arc::clone(&self.store);
+            let path = self.path.clone();
+            let request = ranges.clone();
+            let handle = tokio::spawn(async move { store.get_ranges(&path, &request).await });
+            self.fetches.push_back(Fetch {
+                bytes: ranges.iter().map(|range| range.end - range.start).sum(),
+                ranges,
+                data: FetchState::Pending(handle),
+            });
+        }
+    }
+
+    /// The data of `requested`, the ranges of one `NeedsData` of the decoder.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub async fn get(&mut self, requested: &[Range<u64>]) -> Result<Vec<Bytes>, DiscoParquetError> {
+        // The fetch the request falls into; those before it are of row groups decoded already.
+        if let Some(first) = requested.iter().find(|range| !range.is_empty())
+            && let Some(index) = self.fetches.iter().position(|fetch| {
+                fetch
+                    .ranges
+                    .iter()
+                    .any(|fetched| fetched.start <= first.start && first.end <= fetched.end)
+            })
+        {
+            self.fetches.drain(..index);
+        }
+        let mut data = Vec::with_capacity(requested.len());
+        let mut missing = Vec::new();
+        for (position, range) in requested.iter().enumerate() {
+            let mut found = None;
+            if range.is_empty() {
+                found = Some(Bytes::new());
+            }
+            for fetch in &mut self.fetches {
+                if found.is_some() {
+                    break;
+                }
+                found = fetch.slice(range).await?;
+            }
+            if found.is_none() {
+                missing.push(position);
+            }
+            data.push(found.unwrap_or_default());
+        }
+        // Not in the plan: fetch now. The plan covers everything the decoder reads, so this only
+        // happens if it does not.
+        if !missing.is_empty() {
+            let ranges: Vec<Range<u64>> = missing.iter().map(|&i| requested[i].clone()).collect();
+            let fetched = self.store.get_ranges(&self.path, &ranges).await?;
+            for (position, bytes) in missing.into_iter().zip(fetched) {
+                data[position] = bytes;
+            }
+        }
+        self.top_up();
+        Ok(data)
     }
 }
 
@@ -240,5 +407,45 @@ mod tests {
         let metadata = crate::utils::metadata::read_footer(&shared).unwrap();
         assert_eq!(metadata.num_row_groups(), 2000);
         assert_eq!(wide.reads.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn remote_row_groups_are_fetched_ahead() {
+        use crate::parquet::parquet_file::ParquetFile;
+        use crate::storage::RemoteFile;
+        use crate::utils::runtime::block_on;
+        use object_store::memory::InMemory;
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+        use object_store::{ObjectStoreExt, PutPayload};
+        use std::time::{Duration, Instant};
+
+        let data = parquet_file(8);
+        let length = data.len() as u64;
+        let memory = InMemory::new();
+        block_on(memory.put(&ObjectStorePath::from("f.parquet"), PutPayload::from(data))).unwrap();
+        let store = ThrottledStore::new(
+            memory,
+            ThrottleConfig {
+                wait_get_per_call: Duration::from_millis(100),
+                ..ThrottleConfig::default()
+            },
+        );
+        let file = ParquetFile::from_remote(RemoteFile {
+            store: Arc::new(store),
+            path: String::from("f.parquet"),
+            content_length: Some(length),
+        });
+
+        let start = Instant::now();
+        let read = file.read_all(ReadOptions::default()).unwrap();
+        let elapsed = start.elapsed();
+        let rows: usize = read.batches.iter().map(RecordBatch::num_rows).sum();
+        assert_eq!(rows, 8000);
+        // One after the other, the footer and the 8 row groups would take 900 ms at least; with
+        // the row groups fetched together, about 200 ms.
+        assert!(
+            elapsed < Duration::from_millis(600),
+            "the read took {elapsed:?}"
+        );
     }
 }

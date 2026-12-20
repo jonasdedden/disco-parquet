@@ -272,7 +272,11 @@ impl PyParquetFile {
             .into_py()
     }
 
-    /// Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
+    /// Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`, and
+    /// forget the footer read before.
+    ///
+    /// A `ParquetFile` reads its footer once and keeps it for `metadata()` and every read. Clear it
+    /// if the file was rewritten since.
     pub fn clear_metadata_cache(&mut self) {
         self.0.clear_metadata_cache()
     }
@@ -473,6 +477,8 @@ impl PyParquetFile {
     }
 
     /// Will read & parse the parquet file footer and store it in a queryable Python object.
+    ///
+    /// The footer is read once, by the first call or read, and kept.
     fn metadata(&self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
         py.detach(|| {
             self.0

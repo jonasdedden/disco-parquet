@@ -312,7 +312,7 @@ _GIL_SCRIPT = textwrap.dedent(
             start, end = 0, len(data) - 1
             if (spec := self.headers.get("Range")) is not None:
                 first, last = spec.removeprefix("bytes=").split("-")
-                start, end = (int(first), int(last)) if first else (len(data) - int(last), len(data) - 1)
+                start, end = (int(first), int(last)) if first else (max(len(data) - int(last), 0), len(data) - 1)
                 end = min(end, len(data) - 1)
                 self._headers(206, end - start + 1, f"bytes {start}-{end}/{len(data)}")
             else:

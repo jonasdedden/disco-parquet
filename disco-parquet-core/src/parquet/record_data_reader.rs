@@ -1,7 +1,7 @@
-use crate::parquet::push_reader::PushReader;
+use crate::parquet::push_reader::{PushReader, ReadAhead};
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
-use crate::utils::metadata::{get_metadata_for_file, get_metadata_for_path_async, read_footer};
+use crate::utils::metadata::read_footer;
 use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
@@ -16,14 +16,14 @@ use crate::{
 };
 use arrow::array::{RecordBatch, RecordBatchReader};
 use arrow::datatypes::{Schema, SchemaRef};
-use futures::StreamExt;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
+use parquet::DecodeResult;
 use parquet::arrow::arrow_reader::{
     ArrowReaderBuilder, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
-use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
+use parquet::arrow::async_reader::AsyncFileReader;
 use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
 use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
 use parquet::schema::types::SchemaDescriptor;
@@ -437,32 +437,52 @@ impl RemoteFileRecordBatchReader {
         runtime_handle().spawn(async move {
             let result: Result<(), DiscoParquetError> = async {
                 let object_path = ObjectStorePath::from(path.as_str());
-                let async_reader = ObjectStoreReader::new(store, object_path, content_length);
-
-                let builder = match cached_metadata {
-                    Some(meta) => {
-                        ParquetRecordBatchStreamBuilder::new_with_metadata(async_reader, meta)
-                    }
-                    None => ParquetRecordBatchStreamBuilder::new(async_reader).await?,
+                let metadata = if let Some(meta) = cached_metadata {
+                    meta
+                } else {
+                    let mut reader = ObjectStoreReader::new(
+                        Arc::clone(&store),
+                        object_path.clone(),
+                        content_length,
+                    );
+                    let options = ArrowReaderOptions::default();
+                    let footer = reader.get_metadata(Some(&options)).await?;
+                    ArrowReaderMetadata::try_new(footer, options)?
                 };
-                let builder = apply_read_options(builder, &options)?;
-
-                let mut stream = builder.build().map_err(DiscoParquetError::from)?;
-                let schema = Arc::clone(stream.schema());
+                let schema = read_output_schema(
+                    &metadata,
+                    &ReadOptions {
+                        schema: None,
+                        ..(*options).clone()
+                    },
+                )?;
+                let builder = apply_read_options(
+                    ParquetPushDecoderBuilder::new_with_metadata(metadata),
+                    &options,
+                )?;
+                let mut decoder = builder.build()?;
+                // Fetching starts here, while the consumer is still being told the schema.
+                let mut read_ahead = ReadAhead::new(store, object_path, &decoder);
                 if sender.send(RemoteMessage::Schema(schema)).await.is_err() {
                     return Ok(());
                 }
-                while let Some(result) = stream.next().await {
-                    let batch = result
-                        .map_err(DiscoParquetError::from)
-                        .and_then(|b| coerce_batch(b, options.schema.as_ref()));
+                loop {
+                    let batch = match decoder.try_decode()? {
+                        DecodeResult::Data(batch) => batch,
+                        DecodeResult::Finished => return Ok(()),
+                        DecodeResult::NeedsData(ranges) => {
+                            let data = read_ahead.get(&ranges).await?;
+                            decoder.push_ranges(ranges, data)?;
+                            continue;
+                        }
+                    };
+                    let batch = coerce_batch(batch, options.schema.as_ref());
                     // If the receiver has been dropped (consumer abandoned iteration),
                     // stop producing.
                     if sender.send(RemoteMessage::Batch(batch)).await.is_err() {
                         return Ok(());
                     }
                 }
-                Ok(())
             }
             .await;
 
@@ -582,12 +602,12 @@ impl ParquetFile {
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         match &self.source {
             FileSource::Local(path) => Ok(FileRecordBatchIterator::Local(
-                LocalFileRecordBatchReader::try_new(path, self.cached_metadata.clone(), options)?,
+                LocalFileRecordBatchReader::try_new(path, self.known_metadata(), options)?,
             )),
             FileSource::Reader { reader, .. } => Ok(FileRecordBatchIterator::Local(
                 LocalFileRecordBatchReader::try_from_reader(
                     reader.clone(),
-                    self.cached_metadata.clone(),
+                    self.known_metadata(),
                     options,
                 )?,
             )),
@@ -600,7 +620,7 @@ impl ParquetFile {
                     store,
                     path,
                     *content_length,
-                    self.cached_metadata.clone(),
+                    self.known_metadata(),
                     DEFAULT_READ_AHEAD_BATCHES,
                     options,
                 ),
@@ -700,25 +720,6 @@ fn table_batch_size(metadata: &ArrowReaderMetadata, row_group_ids: Option<&[usiz
 }
 
 impl ParquetFile {
-    /// The footer as the readers need it: the cached one if `populate_metadata_cache` ran,
-    /// otherwise read now.
-    fn reader_metadata(&self) -> Result<ArrowReaderMetadata, DiscoParquetError> {
-        if let Some(meta) = &self.cached_metadata {
-            return Ok(meta.clone());
-        }
-        let raw_meta = match &self.source {
-            FileSource::Local(path) => get_metadata_for_file(path.clone())?,
-            FileSource::Reader { reader, .. } => read_footer(reader)?,
-            FileSource::Remote { store, path, .. } => {
-                block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
-            }
-        };
-        Ok(ArrowReaderMetadata::try_new(
-            Arc::new(raw_meta),
-            ArrowReaderOptions::default(),
-        )?)
-    }
-
     /// Read everything `options` asks for at once, along with the schema of the result.
     ///
     /// The footer is read once, and both used for the schema (which the batches cannot provide
