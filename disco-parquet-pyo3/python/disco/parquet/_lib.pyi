@@ -144,6 +144,8 @@ class ParquetDataset:
         ```python
         dataset = ParquetDataset("dataset/")
 
+        table: pyarrow.Table = dataset.read()
+
         record_batch: pyarrow.RecordBatch
         for record_batch in dataset.read_row_batches():
             ...
@@ -223,6 +225,30 @@ class ParquetDataset:
     def num_files(self, /) -> int:
         """
         Determine how many files the dataset consists of. Its underlying implementation is cached.
+        """
+    def read(self, /, *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None) -> Table:
+        """
+        Read the whole dataset as one `pyarrow.Table`, like `pyarrow.parquet.ParquetDataset.read`.
+
+        Files are read in the order `files` lists them, skipping `exclude_files`. The table has
+        the schema of the selected columns (or `schema`) even if no row is read; a dataset without
+        any file yields `schema`, or a table without columns if none is given. Without `schema`,
+        all files have to have the same schema; pass one to read files whose schemas differ.
+        Each file's columns are split into chunks of at most as many rows as its largest row group
+        has.
+
+        Args:
+            column_names: An optional list of column names to load. Defaults to None, which means
+                every column is loaded.
+            schema: An optional schema to which to coerce the data, if possible. In the
+                case that the explicit schema differs in unresolvable ways from the contents of
+                the actual dataset's data, this will result in a SchemaCoercionError.
+            row_selection: An optional RowSelection to specify which rows to read. As with
+                `read_row_batches`, the selection is applied **per file**, with row indices
+                relative to the start of each file.
+
+        Returns:
+            All selected rows of the dataset as a `pyarrow.Table`.
         """
     def read_row_batches(self, /, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None) -> DatasetRecordBatchIterator:
         """
@@ -377,6 +403,8 @@ class ParquetFile:
         ```python
         file = ParquetFile("input.parquet")
 
+        table: pyarrow.Table = file.read()
+
         row_group: pyarrow.Table = file.read_row_group(0)
 
         record_batch: pyarrow.RecordBatch
@@ -436,6 +464,33 @@ class ParquetFile:
                 The `OffsetIndex` contains the locations and sizes of each page, which enables
                 efficient page-level skipping and random access within column chunks.
         """
+    def read(self, /, *, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
+        """
+        Read the whole file, or the parts of it that the arguments select, as one
+        `pyarrow.Table`, like `pyarrow.parquet.ParquetFile.read`.
+
+        The table has the schema of the selected columns (or `schema`) even if no row is read,
+        e.g. for a file without rows, an empty `row_group_ids` list or a `row_selection` that
+        selects nothing. Its columns are split into chunks of at most as many rows as the largest
+        row group read has, so there is about one chunk per row group.
+
+        Args:
+            row_group_ids: If given, only read the row groups with the specified ids.
+            column_names: An optional list of column names to load. Defaults to None, which means
+                every column is loaded.
+            schema: An optional schema to which to coerce the data, if possible. In the
+                case that the explicit schema differs in unresolvable ways from the contents of
+                the actual file's data, this will result in a SchemaCoercionError.
+            row_selection: An optional RowSelection to specify which rows to read. This allows
+                efficient skipping of rows during reading (applied before fetching column data).
+                As with `read_row_batches`, it applies to the concatenation of the row groups
+                selected by `row_group_ids`.
+            row_selection_policy: [Experimental] Configure how row selections should be materialised
+                during execution.
+
+        Returns:
+            All selected rows as a `pyarrow.Table`.
+        """
     def read_row_batches(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex] | None = None, batch_size: SupportsIndex | None = 1024, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> FileRecordBatchIterator:
         """
         Given a parquet file, return an iterator over RecordBatches.
@@ -489,6 +544,26 @@ class ParquetFile:
                 rows of your specified row group.
             row_selection_policy: [Experimental] Configure how row selections should be materialised
                 during execution.
+        """
+    def read_row_groups(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex], *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
+        """
+        Read the given row groups as one `pyarrow.Table`, like
+        `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
+
+        Args:
+            row_group_ids: The ids of the row groups to read, in the order to read them in.
+            column_names: An optional list of column names to load. Defaults to None, which means
+                every column is loaded.
+            schema: An optional schema to which to coerce the data, if possible. In the
+                case that the explicit schema differs in unresolvable ways from the contents of
+                the actual file's data, this will result in a SchemaCoercionError.
+            row_selection: An optional RowSelection to specify which rows to read, relative to the
+                concatenation of the row groups in `row_group_ids`.
+            row_selection_policy: [Experimental] Configure how row selections should be materialised
+                during execution.
+
+        Returns:
+            The rows of the given row groups as a `pyarrow.Table`.
         """
     @property
     def source(self, /) -> str:

@@ -1,12 +1,13 @@
 import itertools
 import os
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile
+from disco.parquet import ParquetDataset, ParquetFile, RowSelection
 from tests.conftest import (
     ParquetColumnRequestParams,
     ParquetDataRequest,
@@ -632,3 +633,32 @@ def test_parquet_file_read_row_group_with_explicit_schema(
         strict=False,  # only iterate til end of first row group
     ):
         assert_input_fields_unchanged(input_row, output_row)
+
+
+@pytest.mark.parametrize(
+    "parquet_data_request,target_schema",
+    TEST_CASES,
+    indirect=["parquet_data_request"],
+)
+@pytest.mark.parametrize("use_target_schema", [True, False])
+def test_read_matches_read_row_batches(
+    parquet_data_request: ParquetDataRequest, target_schema: pa.Schema, use_target_schema: bool
+) -> None:
+    path, _, _ = parquet_data_request
+    schema = target_schema if use_target_schema else None
+    dataset = ParquetDataset(path)
+    table = dataset.read(schema=schema)
+    assert table.equals(pa.Table.from_batches(list(dataset.read_row_batches(schema=schema))))
+    if use_target_schema:
+        assert table.schema == target_schema
+
+    # The schema a read derives from the footer when it has no batches to take it from is the
+    # schema its batches have.
+    for file in dataset.files:
+        empty = ParquetFile(Path(dataset.source) / file).read(
+            schema=schema, row_selection=RowSelection.from_indices([])
+        )
+        assert empty.num_rows == 0
+        assert empty.schema == table.schema
+    empty = dataset.read(schema=schema, row_selection=RowSelection.from_indices([]))
+    assert empty.schema == table.schema

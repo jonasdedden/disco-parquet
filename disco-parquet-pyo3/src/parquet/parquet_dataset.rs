@@ -1,5 +1,6 @@
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
+use arrow::pyarrow::Table;
 use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use disco_parquet_core::storage::is_url;
 use pyo3;
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::PyParquetMetadata;
+use crate::parquet::parquet_file::into_table;
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
@@ -26,6 +28,8 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 /// Examples:
 ///     ```python
 ///     dataset = ParquetDataset("dataset/")
+///
+///     table: pyarrow.Table = dataset.read()
 ///
 ///     record_batch: pyarrow.RecordBatch
 ///     for record_batch in dataset.read_row_batches():
@@ -195,18 +199,47 @@ impl PyParquetDataset {
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
+        let options = Self::read_options(batch_size, column_names, schema, row_selection);
         py.detach(|| {
             self.0
-                .read_row_batches(ReadOptions {
-                    batch_size,
-                    column_names,
-                    schema: schema.map(|py_schema| py_schema.0),
-                    row_selection: row_selection.map(|sel| sel.0),
-                    ..Default::default()
-                })
+                .read_row_batches(options)
                 .into_py()
                 .map(PyDatasetRecordBatchIterator)
         })
+    }
+
+    /// Read the whole dataset as one `pyarrow.Table`, like `pyarrow.parquet.ParquetDataset.read`.
+    ///
+    /// Files are read in the order `files` lists them, skipping `exclude_files`. The table has
+    /// the schema of the selected columns (or `schema`) even if no row is read; a dataset without
+    /// any file yields `schema`, or a table without columns if none is given. Without `schema`,
+    /// all files have to have the same schema; pass one to read files whose schemas differ.
+    /// Each file's columns are split into chunks of at most as many rows as its largest row group
+    /// has.
+    ///
+    /// Args:
+    ///     column_names: An optional list of column names to load. Defaults to None, which means
+    ///         every column is loaded.
+    ///     schema: An optional schema to which to coerce the data, if possible. In the
+    ///         case that the explicit schema differs in unresolvable ways from the contents of
+    ///         the actual dataset's data, this will result in a SchemaCoercionError.
+    ///     row_selection: An optional RowSelection to specify which rows to read. As with
+    ///         `read_row_batches`, the selection is applied **per file**, with row indices
+    ///         relative to the start of each file.
+    ///
+    /// Returns:
+    ///     All selected rows of the dataset as a `pyarrow.Table`.
+    #[pyo3(signature = (*, column_names=None, schema=None, row_selection=None))]
+    fn read(
+        &self,
+        py: Python<'_>,
+        column_names: Option<Vec<String>>,
+        schema: Option<PyArrow<Schema>>,
+        row_selection: Option<PyRowSelection>,
+    ) -> PyResult<PyArrow<Table>> {
+        // No `batch_size`: `read_all` then sizes the table's chunks by row group.
+        let options = Self::read_options(None, column_names, schema, row_selection);
+        py.detach(|| into_table(self.0.read_all(&options)))
     }
 
     /// Metadata for the dataset: read from the sidecar file if one is configured, otherwise
@@ -267,6 +300,27 @@ pub fn reject_storage_options(storage_options: Option<&HashMap<String, String>>)
         ));
     }
     Ok(())
+}
+
+impl PyParquetDataset {
+    /// The read request the reading methods' keyword arguments describe.
+    ///
+    /// Every reading method builds its `ReadOptions` here, so that an option is threaded through
+    /// in exactly one place.
+    fn read_options(
+        batch_size: Option<usize>,
+        column_names: Option<Vec<String>>,
+        schema: Option<PyArrow<Schema>>,
+        row_selection: Option<PyRowSelection>,
+    ) -> ReadOptions {
+        ReadOptions {
+            batch_size,
+            column_names,
+            schema: schema.map(|py_schema| py_schema.0),
+            row_selection: row_selection.map(|sel| sel.0),
+            ..Default::default()
+        }
+    }
 }
 
 /// `metadata_sidecar_file`: a path to the sidecar file, or whether to use the default one.

@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   demand, like `pyarrow` does: only the footer and the column chunks a read needs, so it has to
   stay open while the `ParquetFile` is used. One that cannot seek is read completely, at
   construction. `source` is then `"<bytes>"` or `"<file-like>"`.
+- `ParquetFile.read`, `ParquetFile.read_row_groups` and `ParquetDataset.read`, which read a whole
+  file or dataset (or the row groups, columns and rows selected by the same keyword arguments
+  `read_row_batches` takes, minus `batch_size`) into one `pyarrow.Table`, like their
+  `pyarrow.parquet` namesakes. The reading happens without the GIL. The table keeps its schema
+  even when no row is read, and its columns are chunked by row group: each chunk holds at most as
+  many rows as the largest row group read. Without `schema`, a dataset's files must all have the
+  same schema.
 
 ### Fixed
 
