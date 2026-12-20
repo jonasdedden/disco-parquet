@@ -1,5 +1,8 @@
 """The Arrow PyCapsule stream interface (`__arrow_c_stream__`) and `schema` of the batch iterators."""
 
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 
@@ -276,3 +279,104 @@ def test_s3_dataset_consume_on_other_thread(s3_dataset: S3DatasetFixture) -> Non
     thread.start()
     thread.join()
     assert result[0].to_pylist() == s3_dataset.data
+
+
+# Reads a Parquet file over HTTP from a server running on a thread of the same process. The read is
+# done by a tokio task, and the server needs the GIL to answer it: a pull that waited for the task
+# while holding the GIL would deadlock, so the script finishing proves the pull released it.
+_GIL_SCRIPT = textwrap.dedent(
+    """
+    import ctypes, http.server, io, sys, threading
+    import pyarrow, pyarrow.parquet
+    from disco.parquet import ParquetFile
+
+    sink = io.BytesIO()
+    table = pyarrow.table({"idx": list(range(10_000))})
+    pyarrow.parquet.write_table(table, sink, row_group_size=1_000)
+    data = sink.getvalue()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _headers(self, status, body_length, content_range=None):
+            self.send_response(status)
+            self.send_header("Content-Length", str(body_length))
+            self.send_header("Last-Modified", "Mon, 21 Dec 2026 00:00:00 GMT")
+            self.send_header("ETag", '"v1"')
+            if content_range:
+                self.send_header("Content-Range", content_range)
+            self.end_headers()
+
+        def do_HEAD(self):
+            self._headers(200, len(data))
+
+        def do_GET(self):
+            start, end = 0, len(data) - 1
+            if (spec := self.headers.get("Range")) is not None:
+                first, last = spec.removeprefix("bytes=").split("-")
+                start, end = (int(first), int(last)) if first else (len(data) - int(last), len(data) - 1)
+                end = min(end, len(data) - 1)
+                self._headers(206, end - start + 1, f"bytes {start}-{end}/{len(data)}")
+            else:
+                self._headers(200, len(data))
+            self.wfile.write(data[start : end + 1])
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/file.parquet"
+
+    def iterator():
+        return ParquetFile(url, storage_options={"allow_http": "true"}).read_row_batches(batch_size=100)
+
+    def pull_with_gil_held(stream_capsule):
+        # pyarrow drops the GIL before pulling; a ctypes PYFUNCTYPE call keeps it held, as a
+        # consumer written in C might.
+        class ArrowArrayStream(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_void_p) for name in ("get_schema", "get_next", "get_last_error", "release", "private_data")]
+
+        class ArrowArray(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_int64) for name in ("length", "null_count", "offset", "n_buffers", "n_children")] + [
+                (name, ctypes.c_void_p) for name in ("buffers", "children", "dictionary", "release", "private_data")
+            ]
+
+        get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+        get_pointer.restype, get_pointer.argtypes = ctypes.c_void_p, [ctypes.py_object, ctypes.c_char_p]
+        address = get_pointer(stream_capsule, b"arrow_array_stream")
+        stream = ArrowArrayStream.from_address(address)
+        get_next = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ArrowArray))(stream.get_next)
+        rows = 0
+        while True:
+            array = ArrowArray()
+            assert get_next(address, ctypes.byref(array)) == 0
+            if not array.release:
+                return rows
+            rows += array.length
+            ctypes.PYFUNCTYPE(None, ctypes.POINTER(ArrowArray))(array.release)(ctypes.byref(array))
+
+    scenario = sys.argv[1]
+    if scenario == "next":
+        rows = sum(batch.num_rows for batch in iterator())
+    elif scenario == "stream":
+        rows = pyarrow.table(iterator()).num_rows
+    elif scenario == "stream-gil-held":
+        rows = pull_with_gil_held(iterator().__arrow_c_stream__())
+    assert rows == 10_000, rows
+    print("ok")
+    """
+)
+
+
+@pytest.mark.parametrize("scenario", ["next", "stream", "stream-gil-held"])
+def test_pulling_releases_the_gil(tmp_path: Path, scenario: str) -> None:
+    """Waiting for a batch lets other Python threads run, whichever way the batches are pulled."""
+    script = tmp_path / "gil.py"
+    script.write_text(_GIL_SCRIPT)
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script), scenario], capture_output=True, text=True, timeout=60, check=False
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"{scenario}: the read deadlocked, so a pull held the GIL while waiting for a batch")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
