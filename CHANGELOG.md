@@ -107,9 +107,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
   20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
-  the change below), and over 8 files of 11 MiB from 634 ms to 250 ms.
-- A remote file smaller than 64 KiB is read with one request: the footer request returns all of
-  it, and the data is taken from there instead of being fetched again.
+  small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetched files
+  share a 64 MiB budget for speculative reads in addition to each file's current row group.
 - Remote files are decoded on as many threads as there are CPUs, rather than on 2, so that the
   files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
   40 ms.
@@ -120,8 +119,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `os.preadv` is about 15% slower.
 - `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
   `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
-  the other (#29). Files are decoded in parallel too. With 20 ms of added latency, reading 100
+  the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
+  speculative reads. Files are decoded in parallel too. With 20 ms of added latency, reading 100
   small files from S3 went from 13.9 s to 166 ms, and 8 files of 11 MiB from 1.67 s to 246 ms.
+- When the 64 KiB footer read returns a whole remote file or Python file-like object, both
+  `read()` and iteration use those bytes instead of fetching them again.
 - Remote files are read with fewer round trips (#28):
   - The next row groups are fetched while the current one is decoded: up to 8 row groups and
     64 MiB ahead, each row group with one `get_ranges` call, by following the scan plan of

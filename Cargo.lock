@@ -618,6 +618,7 @@ dependencies = [
  "parquet",
  "thiserror",
  "tokio",
+ "tokio-util",
  "url",
  "walkdir",
 ]
@@ -2329,6 +2330,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

@@ -261,15 +261,17 @@ impl PyParquetFile {
     #[pyo3(signature = (column_index_policy=None, offset_index_policy=None))]
     pub fn populate_metadata_cache(
         &mut self,
+        py: Python<'_>,
         column_index_policy: Option<PyPageIndexPolicy>,
         offset_index_policy: Option<PyPageIndexPolicy>,
     ) -> PyResult<()> {
-        self.0
-            .populate_metadata_cache(
+        py.detach(|| {
+            self.0.populate_metadata_cache(
                 column_index_policy.map(std::convert::Into::into),
                 offset_index_policy.map(std::convert::Into::into),
             )
-            .into_py()
+        })
+        .into_py()
     }
 
     /// Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`, and

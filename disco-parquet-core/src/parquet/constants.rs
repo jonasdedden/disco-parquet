@@ -7,10 +7,8 @@ pub const DEFAULT_PARQUET_FILE_EXTENSION: &str = "parquet";
 pub const DEFAULT_MAX_CONCURRENT_IO_OPS: usize = 100;
 pub const DEFAULT_BATCH_SIZE: usize = 1024;
 pub const DEFAULT_READ_AHEAD_BATCHES: usize = 1;
-/// How many files of a remote dataset iteration opens ahead of the one being read. Each costs at
-/// most one decoded batch and [`crate::parquet::push_reader::READ_AHEAD_BYTES`] of fetched data;
-/// for many small files on storage with latency, it is what keeps the reads from going one round
-/// trip after another.
+/// How many additional files a remote dataset iterator opens. Each needs its current row group;
+/// the files share the budget for speculative row groups.
 pub const DEFAULT_PREFETCH_FILES: usize = 4;
 pub const MAX_BATCH_SIZE: usize = usize::MAX;
 
