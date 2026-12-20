@@ -822,6 +822,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label=" FileRecordBatchIterator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.FileRecordBatchIterator.schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -832,6 +849,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label=" DatasetRecordBatchIterator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#disco.parquet.DatasetRecordBatchIterator.schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -3577,6 +3611,12 @@ the start of each file.</p>
 
 
         <p>Batched iterator over pyarrow RecordBatch objects for Parquet Files.</p>
+<p>Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
+(<code>__arrow_c_stream__</code>), so it can be handed directly to anything that consumes Arrow streams,
+e.g. <code>pyarrow.RecordBatchReader.from_stream(...)</code>, <code>pyarrow.table(...)</code> or
+<code>polars.from_arrow(...)</code>, without a Python-level loop. Exporting the stream consumes the
+iterator: the stream yields the batches not yet pulled with <code>next()</code>, and the iterator itself
+cannot be used anymore afterwards.</p>
 
 
 
@@ -3595,6 +3635,33 @@ the start of each file.</p>
 
 
 
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="disco.parquet.FileRecordBatchIterator.schema" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">schema</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#disco.parquet.FileRecordBatchIterator.schema" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">schema</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The schema of the batches this iterator yields, after column projection and <code>schema=</code>
+coercion.</p>
+<p>Available before the first batch is pulled; for a remote file without <code>schema=</code> this reads
+the footer if it is not cached yet.</p>
+
+    </div>
+
+</div>
 
 
 
@@ -3623,6 +3690,12 @@ the start of each file.</p>
 
 
         <p>Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.</p>
+<p>Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
+(<code>__arrow_c_stream__</code>), so it can be handed directly to anything that consumes Arrow streams,
+e.g. <code>pyarrow.RecordBatchReader.from_stream(...)</code>, <code>pyarrow.table(...)</code> or
+<code>polars.from_arrow(...)</code>, without a Python-level loop. Exporting the stream consumes the
+iterator: the stream yields the batches not yet pulled with <code>next()</code>, and the iterator itself
+cannot be used anymore afterwards.</p>
 
 
 
@@ -3641,6 +3714,34 @@ the start of each file.</p>
 
 
 
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="disco.parquet.DatasetRecordBatchIterator.schema" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">schema</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#disco.parquet.DatasetRecordBatchIterator.schema" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">schema</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The schema of the batches this iterator yields, after column projection and <code>schema=</code>
+coercion.</p>
+<p>Available before the first batch is pulled. Without <code>schema=</code>, this is the schema of the
+first file still to be read, which is the schema of every batch as long as the files of the
+dataset agree; a dataset without files has an empty schema.</p>
+
+    </div>
+
+</div>
 
 
 
