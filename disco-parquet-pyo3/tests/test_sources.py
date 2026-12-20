@@ -146,6 +146,46 @@ def test_non_seekable_file_like_is_read_whole() -> None:
     _assert_reads_fully(file)
 
 
+class _TrickleReader(_CountingReader):
+    """A raw stream handing out at most a few bytes per `read()`, as a pipe or socket may."""
+
+    def readinto(self, buffer: Any) -> int:
+        with memoryview(buffer) as view:
+            return super().readinto(view[:7])
+
+
+def test_short_reads_are_completed() -> None:
+    """A raw stream may return fewer bytes than asked for; every read is still completed."""
+    stream = _TrickleReader(_parquet_bytes())
+    file = ParquetFile(stream)
+    _assert_reads_fully(file)
+    assert stream.bytes_read > 0
+
+
+def test_duck_typed_stream_without_seek_is_read_whole() -> None:
+    """An object outside `io` that only has `read(size)` is read whole, in chunks."""
+
+    class Source:
+        def __init__(self, data: bytes) -> None:
+            self._inner = io.BytesIO(data)
+            self.sizes: list[int] = []
+
+        def read(self, size: int = -1, /) -> bytes:
+            self.sizes.append(size)
+            return self._inner.read(size)
+
+    source = Source(_parquet_bytes())
+    file = ParquetFile(source)
+    assert source.sizes
+    assert all(size > 0 for size in source.sizes)
+    _assert_reads_fully(file)
+
+
+def test_parquet_file_from_write_only_file_raises(tmp_path: Path) -> None:
+    with (tmp_path / "file.parquet").open("wb") as opened, pytest.raises(TypeError, match="readable"):
+        ParquetFile(opened)
+
+
 def test_bytearray_is_copied() -> None:
     """Unlike `bytes`, a `bytearray` can change after the call, which must not affect the file."""
     data = bytearray(_parquet_bytes())
