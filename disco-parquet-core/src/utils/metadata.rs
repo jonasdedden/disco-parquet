@@ -10,6 +10,7 @@ use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::async_reader::{AsyncFileReader as ArrowAsyncFileReader, MetadataFetch};
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
+use parquet::file::reader::Length;
 use std::collections::HashSet;
 use std::io;
 use std::io::SeekFrom;
@@ -123,17 +124,38 @@ pub fn get_metadata_for_file(path: PathBuf) -> Result<ParquetMetaData, DiscoParq
         .map_err(|_| DiscoParquetError::CouldNotReadMetadata(path))
 }
 
-/// Parse the Parquet metadata footer of a file read through `reader`. `name` is used in errors
-/// only.
-pub fn get_metadata_for_reader(
-    reader: &SharedReadAt,
-    name: &str,
-) -> Result<ParquetMetaData, DiscoParquetError> {
-    let mut metadata_reader = ParquetMetaDataReader::new();
-    metadata_reader.try_parse(reader)?;
-    metadata_reader
-        .finish()
-        .map_err(|_| DiscoParquetError::CouldNotReadMetadata(PathBuf::from(name)))
+/// How much of the end of a file [`read_footer`] reads at first: enough for the footer of all but
+/// very wide files, in one read.
+pub const FOOTER_PREFETCH: u64 = 64 * 1024;
+
+/// The footer of the file `reader` reads, usually in one read.
+///
+/// arrow-rs' synchronous parser reads the 8-byte tail first and the metadata it points to after,
+/// two reads where one would do; every read of a Python file object is a call into Python, and over
+/// a network a round trip. Reading the last [`FOOTER_PREFETCH`] bytes instead gets both at once;
+/// a larger footer costs one more read, of exactly the size the parser asks for.
+///
+/// # Errors
+/// When the source cannot be read, or holds no valid footer.
+pub fn read_footer(reader: &SharedReadAt) -> Result<ParquetMetaData, DiscoParquetError> {
+    let size = reader.len();
+    let mut fetch = FOOTER_PREFETCH.min(size);
+    loop {
+        let length = usize::try_from(fetch).map_err(|_| {
+            DiscoParquetError::InvalidParameters(format!("a footer of {fetch} bytes is too large"))
+        })?;
+        let tail = reader.bytes_at(size - fetch, length)?;
+        let mut parser = ParquetMetaDataReader::new();
+        match parser.try_parse_sized(&tail, size) {
+            Ok(()) => return Ok(parser.finish()?),
+            Err(ParquetError::NeedMoreData(needed))
+                if (needed as u64) > fetch && (needed as u64) <= size =>
+            {
+                fetch = needed as u64;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 pub fn derive_file_path_from_rowgroup_meta(

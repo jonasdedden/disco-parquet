@@ -82,6 +82,19 @@ impl SharedReadAt {
     pub fn new(source: impl ReadAt + 'static) -> Self {
         Self(Arc::new(source))
     }
+
+    /// Share a source that the caller keeps a handle to as well.
+    pub fn from_arc(source: Arc<dyn ReadAt>) -> Self {
+        Self(source)
+    }
+
+    /// Exactly `length` bytes starting at `offset`, see [`ReadAt::bytes_at`].
+    ///
+    /// # Errors
+    /// When the source cannot be read, or ends before `offset + length`.
+    pub fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
+        self.0.bytes_at(offset, length)
+    }
 }
 
 impl From<Bytes> for SharedReadAt {

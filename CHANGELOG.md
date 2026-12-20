@@ -105,6 +105,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Reading from a Python file object, or from a buffer, takes a few large reads instead of thousands
+  of small ones (#27). The data of a row group's column chunks is read with one call per run of
+  nearby ranges (within 1 MiB), and the footer with one call (the last 64 KiB), where arrow-rs'
+  synchronous reader read every page header and page body separately. Each read is a call into
+  Python, and for a file object backed by a network a round trip: reading a 90 MiB file of 16 row
+  groups from a file object that takes 1 ms per call went from 1966 calls and 2.5 s to 18 calls and
+  0.14 s. An error raised by the file object itself is now raised as is, rather than wrapped in an
+  `OSError` or a Parquet `ValueError`. The `bytes` each `read()` returns are kept as they are,
+  not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
+  subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
+  `read()`.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,

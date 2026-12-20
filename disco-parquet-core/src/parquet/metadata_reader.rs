@@ -20,7 +20,7 @@ use crate::{
     },
     utils::metadata::{
         derive_file_path_from_rowgroup_meta, get_metadata_for_file, get_metadata_for_path_async,
-        get_metadata_for_reader,
+        read_footer,
     },
     utils::runtime::block_on,
 };
@@ -307,7 +307,7 @@ impl ParquetFile {
                 (meta, path.clone())
             }
             FileSource::Reader { reader, name } => {
-                let meta = get_metadata_for_reader(reader, name)?;
+                let meta = read_footer(reader)?;
                 (meta, PathBuf::from(name))
             }
             FileSource::Remote { store, path, .. } => {

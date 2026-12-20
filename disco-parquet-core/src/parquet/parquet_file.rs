@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
-use crate::utils::metadata::{get_metadata_for_path_async, get_metadata_for_reader};
+use crate::utils::metadata::{get_metadata_for_path_async, read_footer};
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::block_on;
 use arrow::array::RecordBatch;
@@ -138,7 +138,7 @@ impl ParquetFile {
 
         let raw_meta = match &self.source {
             FileSource::Local(path) => crate::utils::metadata::get_metadata_for_file(path.clone())?,
-            FileSource::Reader { reader, name } => get_metadata_for_reader(reader, name)?,
+            FileSource::Reader { reader, .. } => read_footer(reader)?,
             FileSource::Remote { store, path, .. } => {
                 block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
             }

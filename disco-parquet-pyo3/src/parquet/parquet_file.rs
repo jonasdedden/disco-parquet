@@ -157,16 +157,19 @@ impl ReadAt for PyFileLikeReadAt {
     }
 
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
-        let mut data = vec![0; length];
-        self.read_from(offset, |file| file.read_exact(&mut data))
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::UnexpectedEof => io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    format!("expected {length} bytes at offset {offset}, the file ended before"),
-                ),
-                _ => err,
-            })?;
-        Ok(data.into())
+        // Keep the `bytes` Python returns (or that a readinto-only file-like filled) instead of
+        // copying it into a zeroed Vec.
+        self.read_from(offset, |file| {
+            let data = file.read_bytes_exact(length)?;
+            Ok(Bytes::from_owner(PyBackedBytes::from(data)))
+        })
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::UnexpectedEof => io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("expected {length} bytes at offset {offset}, the file ended before"),
+            ),
+            _ => err,
+        })
     }
 }
 
