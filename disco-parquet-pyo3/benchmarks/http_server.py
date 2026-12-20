@@ -6,6 +6,7 @@ Answers HEAD and GET (whole file or a single `Range`), sending file bodies with 
 
 import email.utils
 import os
+import socket
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +15,13 @@ from pathlib import Path
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # keep-alive: without it every request would open a new connection
     root: Path
+
+    def setup(self) -> None:
+        super().setup()
+        # Headers and body go out as separate writes. With Nagle's algorithm on, a small body then
+        # waits for the client's delayed ACK of the headers, about 40 ms per request. Real servers
+        # set TCP_NODELAY; without it, a client that reads more small ranges is punished unfairly.
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def _resolve(self) -> Path | None:
         path = (self.root / self.path.split("?", 1)[0].lstrip("/")).resolve()
