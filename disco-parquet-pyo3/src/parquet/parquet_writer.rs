@@ -1,10 +1,12 @@
-use crate::errors::IntoPyResult;
+use crate::errors::{DiscoParquetError, IntoPyResult};
 use crate::parquet::write_options::{
     PyColumnPath, PyCompression, PyEnabledStatistics, PyWriterVersion,
 };
 use crate::utils::pyarrow::PyArrow;
-use arrow::array::RecordBatch;
+use arrow::array::{RecordBatch, RecordBatchReader};
 use arrow::datatypes::{Schema, SchemaRef};
+use arrow::ffi_stream::RecordBatchStreamReader;
+use arrow::pyarrow::FromPyArrow;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_NUM_ROWS_PER_FILE,
     DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
@@ -16,7 +18,10 @@ use either::Either;
 use fs_err::File;
 #[cfg(feature = "experimental-inspect")]
 use pyo3::inspect::PyStaticExpr;
-use pyo3::{Borrowed, FromPyObject, Py, PyAny, PyErr, PyResult, Python, pyclass, pymethods};
+use pyo3::types::PyAnyMethods;
+use pyo3::{
+    Borrowed, FromPyObject, Py, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods,
+};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::PyBinaryWrite;
@@ -93,6 +98,87 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyFileWriterInput {
         // has been written.
         Ok(Self::FileLike(PyBinaryWrite::py_new(obj.to_owned())?))
     }
+}
+
+/// An Arrow stream, imported through `__arrow_c_stream__` (or pyarrow's `_export_to_c` for a
+/// `pyarrow.RecordBatchReader` that predates the PyCapsule interface).
+///
+/// No `requested_schema` is passed: like a batch given to `write_batch`, every batch is checked
+/// against the writer's schema by the writer itself, so both paths fail the same way.
+pub struct PyArrowStream(RecordBatchStreamReader);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyArrowStream {
+    type Error = PyErr;
+
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: PyStaticExpr = type_hint_union!(
+        type_hint_identifier!("pyarrow", "Table"),
+        type_hint_identifier!("disco.parquet.protocols", "ArrowStreamExportable")
+    );
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        Ok(Self(RecordBatchStreamReader::from_pyarrow_bound(&obj)?))
+    }
+}
+
+/// Anything `write` accepts: an Arrow stream, or a single record batch.
+///
+/// An object exporting both `__arrow_c_stream__` and `__arrow_c_array__` (a `pyarrow.RecordBatch`,
+/// for one) is read as a stream, which yields the same rows.
+pub enum PyWriteData {
+    Stream(RecordBatchStreamReader),
+    Batch(RecordBatch),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyWriteData {
+    type Error = PyErr;
+
+    #[cfg(feature = "experimental-inspect")]
+    const INPUT_TYPE: PyStaticExpr = type_hint_union!(
+        type_hint_identifier!("pyarrow", "RecordBatch"),
+        type_hint_identifier!("pyarrow", "Table"),
+        type_hint_identifier!("disco.parquet.protocols", "ArrowArrayExportable"),
+        type_hint_identifier!("disco.parquet.protocols", "ArrowStreamExportable")
+    );
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if obj.hasattr(intern!(obj.py(), "__arrow_c_stream__"))? {
+            Ok(Self::Stream(RecordBatchStreamReader::from_pyarrow_bound(
+                &obj,
+            )?))
+        } else {
+            Ok(Self::Batch(RecordBatch::from_pyarrow_bound(&obj)?))
+        }
+    }
+}
+
+/// Write every batch of `stream` with `write_batch`, the very function a single `write_batch`
+/// call goes through, so batches are validated, split and written exactly as they are there.
+///
+/// Meant to run detached from the GIL. A producer backed by Python objects (a
+/// `pyarrow.RecordBatchReader` over a generator, say) takes the GIL itself inside its callback, so
+/// pulling from it needs no GIL here, and other Python threads can run while batches are encoded.
+///
+/// If the stream itself fails part-way, `abandon` leaves the writer exactly as a failed
+/// `write_batch` does: the rows already written must not be finalised as if they were complete.
+fn write_stream(
+    stream: RecordBatchStreamReader,
+    check_schema: impl FnOnce(&Schema) -> Result<(), DiscoParquetError>,
+    write_batch: impl Fn(&RecordBatch) -> Result<(), DiscoParquetError>,
+    abandon: impl FnOnce() -> Result<(), DiscoParquetError>,
+) -> Result<(), DiscoParquetError> {
+    // Up front, so that a stream of the wrong shape fails even when it has no batches.
+    check_schema(&stream.schema())?;
+    for batch in stream {
+        match batch {
+            Ok(batch) => write_batch(&batch)?,
+            Err(err) => {
+                abandon()?;
+                return Err(err.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Writer interface for a single Parquet file.
@@ -264,6 +350,48 @@ impl PyParquetFileWriter {
     #[pyo3(name = "write_batch")]
     fn write_batch_py(&self, py: Python<'_>, batch: PyArrow<RecordBatch>) -> PyResult<()> {
         py.detach(|| self.0.write_batch(&batch.0).into_py())
+    }
+
+    /// Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet file.
+    ///
+    /// The stream is consumed batch by batch, each written as `write_batch` would write it, so
+    /// it never has to fit into memory as a whole. An empty stream writes nothing.
+    ///
+    /// The stream's columns have to be the writer's, by name and position, even when it is empty;
+    /// otherwise a `ValueError` is raised before anything is written.
+    ///
+    /// If the stream itself raises part-way, a `ValueError` carrying its message is raised here
+    /// (the original exception type does not survive the Arrow C stream interface), and the writer
+    /// is left as after a failed `write_batch`: it refuses further writes, and the rows written so
+    /// far are not finalised.
+    ///
+    /// Args:
+    ///     table: The Table, or any object implementing `__arrow_c_stream__` (e.g. a
+    ///         `pyarrow.RecordBatchReader` or a polars DataFrame), to write.
+    fn write_table(&self, py: Python<'_>, table: PyArrowStream) -> PyResult<()> {
+        py.detach(|| {
+            write_stream(
+                table.0,
+                |schema| self.0.check_schema(schema),
+                |batch| self.0.write_batch(batch),
+                || self.0.abandon(),
+            )
+            .into_py()
+        })
+    }
+
+    /// Write a RecordBatch, a Table or any other Arrow data to the Parquet file.
+    ///
+    /// An object implementing `__arrow_c_stream__` is written as `write_table` does, otherwise one
+    /// implementing `__arrow_c_array__` is written as `write_batch` does.
+    ///
+    /// Args:
+    ///     data: The data to write.
+    fn write(&self, py: Python<'_>, data: PyWriteData) -> PyResult<()> {
+        match data {
+            PyWriteData::Stream(stream) => self.write_table(py, PyArrowStream(stream)),
+            PyWriteData::Batch(batch) => self.write_batch_py(py, PyArrow(batch)),
+        }
     }
 }
 
@@ -451,5 +579,47 @@ impl PyParquetDatasetWriter {
     #[pyo3(name = "write_batch")]
     fn write_batch_py(&self, py: Python<'_>, batch: PyArrow<RecordBatch>) -> PyResult<()> {
         py.detach(|| self.0.write_batch(&batch.0).into_py())
+    }
+
+    /// Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet dataset.
+    ///
+    /// The stream is consumed batch by batch, each written as `write_batch` would write it, so
+    /// it never has to fit into memory as a whole. An empty stream writes nothing.
+    ///
+    /// The stream's columns have to be the writer's, by name and position, even when it is empty;
+    /// otherwise a `ValueError` is raised before anything is written.
+    ///
+    /// If the stream itself raises part-way, a `ValueError` carrying its message is raised here
+    /// (the original exception type does not survive the Arrow C stream interface), and the writer
+    /// is left as after a failed `write_batch`: it refuses further writes, and the rows written so
+    /// far are not finalised.
+    ///
+    /// Args:
+    ///     table: The Table, or any object implementing `__arrow_c_stream__` (e.g. a
+    ///         `pyarrow.RecordBatchReader` or a polars DataFrame), to write.
+    fn write_table(&self, py: Python<'_>, table: PyArrowStream) -> PyResult<()> {
+        py.detach(|| {
+            write_stream(
+                table.0,
+                |schema| self.0.check_schema(schema),
+                |batch| self.0.write_batch(batch),
+                || self.0.abandon(),
+            )
+            .into_py()
+        })
+    }
+
+    /// Write a RecordBatch, a Table or any other Arrow data to the Parquet dataset.
+    ///
+    /// An object implementing `__arrow_c_stream__` is written as `write_table` does, otherwise one
+    /// implementing `__arrow_c_array__` is written as `write_batch` does.
+    ///
+    /// Args:
+    ///     data: The data to write.
+    fn write(&self, py: Python<'_>, data: PyWriteData) -> PyResult<()> {
+        match data {
+            PyWriteData::Stream(stream) => self.write_table(py, PyArrowStream(stream)),
+            PyWriteData::Batch(batch) => self.write_batch_py(py, PyArrow(batch)),
+        }
     }
 }

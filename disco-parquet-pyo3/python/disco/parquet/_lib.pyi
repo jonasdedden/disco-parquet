@@ -15,7 +15,7 @@ are `numpy`, `pandas`, `polars` and others) without having to do a roundtrip thr
 
 from _typeshed import SupportsGetItem, SupportsRead, SupportsWrite
 from collections.abc import Buffer, Sequence
-from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable
+from disco.parquet.protocols import ArrowArrayExportable, ArrowSchemaExportable, ArrowStreamExportable
 from os import PathLike
 from pyarrow import RecordBatch, Schema, Table
 from typing import Any, Final, SupportsIndex, final
@@ -384,12 +384,41 @@ class ParquetDatasetWriter:
         """
         Returns True if the dataset writer has already been closed.
         """
+    def write(self, /, data: RecordBatch | Table | ArrowArrayExportable | ArrowStreamExportable) -> None:
+        """
+        Write a RecordBatch, a Table or any other Arrow data to the Parquet dataset.
+
+        An object implementing `__arrow_c_stream__` is written as `write_table` does, otherwise one
+        implementing `__arrow_c_array__` is written as `write_batch` does.
+
+        Args:
+            data: The data to write.
+        """
     def write_batch(self, /, batch: RecordBatch | ArrowArrayExportable) -> None:
         """
         Write a single RecordBatch to the Parquet dataset.
 
         Args:
             batch: The RecordBatch to write.
+        """
+    def write_table(self, /, table: Table | ArrowStreamExportable) -> None:
+        """
+        Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet dataset.
+
+        The stream is consumed batch by batch, each written as `write_batch` would write it, so
+        it never has to fit into memory as a whole. An empty stream writes nothing.
+
+        The stream's columns have to be the writer's, by name and position, even when it is empty;
+        otherwise a `ValueError` is raised before anything is written.
+
+        If the stream itself raises part-way, a `ValueError` carrying its message is raised here
+        (the original exception type does not survive the Arrow C stream interface), and the writer
+        is left as after a failed `write_batch`: it refuses further writes, and the rows written so
+        far are not finalised.
+
+        Args:
+            table: The Table, or any object implementing `__arrow_c_stream__` (e.g. a
+                `pyarrow.RecordBatchReader` or a polars DataFrame), to write.
         """
 
 @disjoint_base
@@ -665,12 +694,41 @@ class ParquetFileWriter:
         """
         Returns True if the file has already been closed.
         """
+    def write(self, /, data: RecordBatch | Table | ArrowArrayExportable | ArrowStreamExportable) -> None:
+        """
+        Write a RecordBatch, a Table or any other Arrow data to the Parquet file.
+
+        An object implementing `__arrow_c_stream__` is written as `write_table` does, otherwise one
+        implementing `__arrow_c_array__` is written as `write_batch` does.
+
+        Args:
+            data: The data to write.
+        """
     def write_batch(self, /, batch: RecordBatch | ArrowArrayExportable) -> None:
         """
         Write a single RecordBatch to the Parquet file.
 
         Args:
             batch: The RecordBatch to write.
+        """
+    def write_table(self, /, table: Table | ArrowStreamExportable) -> None:
+        """
+        Write every RecordBatch of a Table, or of any other Arrow stream, to the Parquet file.
+
+        The stream is consumed batch by batch, each written as `write_batch` would write it, so
+        it never has to fit into memory as a whole. An empty stream writes nothing.
+
+        The stream's columns have to be the writer's, by name and position, even when it is empty;
+        otherwise a `ValueError` is raised before anything is written.
+
+        If the stream itself raises part-way, a `ValueError` carrying its message is raised here
+        (the original exception type does not survive the Arrow C stream interface), and the writer
+        is left as after a failed `write_batch`: it refuses further writes, and the rows written so
+        far are not finalised.
+
+        Args:
+            table: The Table, or any object implementing `__arrow_c_stream__` (e.g. a
+                `pyarrow.RecordBatchReader` or a polars DataFrame), to write.
         """
 
 @final
