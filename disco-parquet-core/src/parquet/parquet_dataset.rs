@@ -26,6 +26,7 @@ use crate::utils::metadata::{
 use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::{block_on, num_runtime_workers};
 use backon::Retryable;
+use tokio_util::task::AbortOnDropHandle;
 
 pub struct LocalDatasetState {
     pub source: PathBuf,
@@ -401,19 +402,20 @@ impl ParquetDataset {
                     DatasetSource::Remote(state) => {
                         let key = key_from_path(path)?;
                         let relative = key.strip_prefix(&state.prefix).unwrap_or(key);
-                        let metadata =
-                            get_metadata_for_path_async(Arc::clone(&state.store), key, None)
-                                .await?;
+                        // A task each, so that footers are parsed in parallel.
+                        let read =
+                            get_metadata_for_path_async(Arc::clone(&state.store), key.into());
+                        let metadata = AbortOnDropHandle::new(tokio::spawn(read)).await??;
                         (PathBuf::from(relative), metadata)
                     }
                 };
                 Ok::<_, DiscoParquetError>((relative, metadata))
             })
-            .buffer_unordered(limit.max(1));
+            .buffer_unordered(limit);
         let mut builder = ParquetMetadataBuilder::new(source);
         while let Some(read) = reads.next().await {
             let (relative, metadata) = read?;
-            builder = builder.append_file_footer_metadata(&metadata, Some(&relative))?;
+            builder = builder.append_file_footer_metadata(metadata, Some(&relative))?;
         }
         builder.build()
     }

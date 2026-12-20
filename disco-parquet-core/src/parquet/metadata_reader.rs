@@ -122,15 +122,16 @@ impl ParquetMetadataBuilder {
 
     pub fn append_sidecar_metadata(
         mut self,
-        sidecar_meta: &UpstreamParquetMetadata,
+        sidecar_meta: UpstreamParquetMetadata,
     ) -> Result<Self, DiscoParquetError> {
         self = self.append_file_footer_metadata(sidecar_meta, None)?;
         Ok(self)
     }
 
+    /// Takes the footer to move its row groups into the dataset's rather than copying them.
     pub fn append_file_footer_metadata(
         mut self,
-        single_file_meta: &UpstreamParquetMetadata,
+        single_file_meta: UpstreamParquetMetadata,
         file_path: Option<&PathBuf>,
     ) -> Result<Self, DiscoParquetError> {
         let file_metadata = single_file_meta.file_metadata();
@@ -160,7 +161,8 @@ impl ParquetMetadataBuilder {
             });
         }
 
-        self.update_row_groups(row_group_metadata, file_path)?;
+        let row_groups = single_file_meta.into_builder().take_row_groups();
+        self.update_row_groups(row_groups, file_path)?;
         Ok(self)
     }
 
@@ -209,7 +211,7 @@ impl ParquetMetadataBuilder {
 
     fn update_row_groups(
         &mut self,
-        row_group_metadata: &[UpstreamRowGroupMetaData],
+        row_group_metadata: Vec<UpstreamRowGroupMetaData>,
         file_path: Option<&PathBuf>,
     ) -> Result<(), DiscoParquetError> {
         let groups = self.row_groups.get_or_insert_default();
@@ -218,13 +220,13 @@ impl ParquetMetadataBuilder {
             groups.push(RowGroupMetadata {
                 file_name: match file_path {
                     Some(path) => path.clone(),
-                    None => derive_file_path_from_rowgroup_meta(rg)?,
+                    None => derive_file_path_from_rowgroup_meta(&rg)?,
                 },
                 num_rows: rg.num_rows(),
                 total_byte_size: rg.total_byte_size(),
                 file_offset: rg.file_offset(),
                 ordinal: rg.ordinal(),
-                row_group: Arc::new(rg.clone()),
+                row_group: Arc::new(rg),
             });
         }
         Ok(())
@@ -278,7 +280,7 @@ impl ParquetDataset {
             };
             let sidecar = self.find_metadata_in_sidecar_file()?;
             ParquetMetadataBuilder::new(source_path)
-                .append_sidecar_metadata(&sidecar)?
+                .append_sidecar_metadata(sidecar)?
                 .build()?
         } else {
             block_on(self.gather_metadata_from_file_footers())?
@@ -299,7 +301,10 @@ impl ParquetFile {
         };
         let metadata = self.reader_metadata()?;
         ParquetMetadataBuilder::new(path_buf.clone())
-            .append_file_footer_metadata(metadata.metadata(), Some(&path_buf))?
+            .append_file_footer_metadata(
+                UpstreamParquetMetadata::clone(metadata.metadata()),
+                Some(&path_buf),
+            )?
             .build()
     }
 }
