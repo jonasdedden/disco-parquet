@@ -1626,7 +1626,7 @@ dependencies = [
 [[package]]
 name = "pyo3-io"
 version = "0.1.0"
-source = "git+https://github.com/jonasdedden/pyo3-io?rev=c1978ab310fceb02c7a65f2c834a08475ff6ed7d#c1978ab310fceb02c7a65f2c834a08475ff6ed7d"
+source = "git+https://github.com/jonasdedden/pyo3-io?rev=e33b0d263af194b5179dec352213f55a8a583970#e33b0d263af194b5179dec352213f55a8a583970"
 dependencies = [
  "libc",
  "pyo3",
