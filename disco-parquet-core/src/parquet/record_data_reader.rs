@@ -1,4 +1,8 @@
+use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
+use crate::utils::metadata::{
+    get_metadata_for_file, get_metadata_for_path_async, get_metadata_for_reader,
+};
 use crate::utils::object_store_reader::ObjectStoreReader;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
@@ -12,16 +16,16 @@ use crate::{
     },
 };
 use arrow::array::RecordBatch;
-use arrow::datatypes::Schema;
+use arrow::datatypes::{Schema, SchemaRef};
 use futures::StreamExt;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
-use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
-    ArrowReaderBuilder, ArrowReaderMetadata, ParquetRecordBatchReader,
+    ArrowReaderBuilder, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder, RowSelection, RowSelectionPolicy,
 };
 use parquet::arrow::async_reader::ParquetRecordBatchStreamBuilder;
+use parquet::arrow::{ProjectionMask, parquet_to_arrow_schema_by_columns};
 use parquet::file::reader::ChunkReader;
 use parquet::schema::types::SchemaDescriptor;
 use std::collections::VecDeque;
@@ -98,6 +102,19 @@ fn apply_read_options<T>(
     options: &ReadOptions,
 ) -> Result<ArrowReaderBuilder<T>, DiscoParquetError> {
     builder = builder.with_batch_size(options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE));
+
+    // arrow-rs indexes the footer with these unchecked, so an out-of-range id would panic.
+    let num_row_groups = builder.metadata().num_row_groups();
+    if let Some(bad) = options
+        .row_group_ids
+        .iter()
+        .flatten()
+        .find(|&&id| id >= num_row_groups)
+    {
+        return Err(DiscoParquetError::InvalidParameters(format!(
+            "row group {bad} does not exist, the file has {num_row_groups} row group(s)"
+        )));
+    }
 
     if let Some(ids) = &options.row_group_ids {
         builder = builder.with_row_groups(ids.clone());
@@ -476,7 +493,184 @@ impl ParquetFile {
     }
 }
 
+/// Everything a read collected at once: the batches, and the schema they all share.
+///
+/// The schema is carried separately because a read can yield no batches at all (an empty file, a
+/// row selection that selects nothing, zero row groups) and still has to say what it would have
+/// returned.
+pub struct ReadBatches {
+    pub schema: SchemaRef,
+    pub batches: Vec<RecordBatch>,
+}
+
+/// The schema a read with `options` produces from a file with `metadata`, without reading data.
+///
+/// This is the projection of the file schema the reader itself would decode (file order, with the
+/// file's embedded Arrow schema as the hint, and like the reader without schema-level metadata),
+/// then pushed through the same coercion as every batch, so that it matches the batches exactly.
+fn read_output_schema(
+    metadata: &ArrowReaderMetadata,
+    options: &ReadOptions,
+) -> Result<SchemaRef, DiscoParquetError> {
+    let parquet_schema = metadata.parquet_schema();
+    let mask = match &options.column_names {
+        Some(names) => column_projection_mask(parquet_schema, metadata.schema(), names)?,
+        None => ProjectionMask::all(),
+    };
+    let projected = parquet_to_arrow_schema_by_columns(
+        parquet_schema,
+        mask,
+        metadata.metadata().file_metadata().key_value_metadata(),
+    )?;
+    let projected = Schema::new(projected.fields().clone());
+    let empty = coerce_batch(
+        RecordBatch::new_empty(Arc::new(projected)),
+        options.schema.as_ref(),
+    )?;
+    Ok(empty.schema())
+}
+
+/// Rows per batch when reading a whole file into one table: the row count of the largest row group
+/// read, so the table ends up with about one chunk per row group, as `pyarrow.parquet` produces.
+///
+/// One batch for the whole file would be fewer chunks, but a single array that large can overflow
+/// the 32-bit offsets of string and list columns, which a row group (the writer's own unit of
+/// size) does not.
+fn table_batch_size(metadata: &ArrowReaderMetadata, row_group_ids: Option<&[usize]>) -> usize {
+    let row_groups = metadata.metadata().row_groups();
+    let num_rows = |idx: &usize| {
+        row_groups
+            .get(*idx)
+            .map_or(0, |rg| usize::try_from(rg.num_rows()).unwrap_or(0))
+    };
+    let largest = match row_group_ids {
+        Some(ids) => ids.iter().map(num_rows).max(),
+        None => (0..row_groups.len()).map(|idx| num_rows(&idx)).max(),
+    };
+    largest.unwrap_or(0).max(1)
+}
+
+impl ParquetFile {
+    /// The footer as the readers need it: the cached one if `populate_metadata_cache` ran,
+    /// otherwise read now.
+    fn reader_metadata(&self) -> Result<ArrowReaderMetadata, DiscoParquetError> {
+        if let Some(meta) = &self.cached_metadata {
+            return Ok(meta.clone());
+        }
+        let raw_meta = match &self.source {
+            FileSource::Local(path) => get_metadata_for_file(path.clone())?,
+            FileSource::Reader { reader, name } => get_metadata_for_reader(reader, name)?,
+            FileSource::Remote { store, path, .. } => {
+                block_on(get_metadata_for_path_async(Arc::clone(store), path, None))?
+            }
+        };
+        Ok(ArrowReaderMetadata::try_new(
+            Arc::new(raw_meta),
+            ArrowReaderOptions::default(),
+        )?)
+    }
+
+    /// Read everything `options` asks for at once, along with the schema of the result.
+    ///
+    /// The footer is read once, and both used for the schema (which the batches cannot provide
+    /// when there are none) and handed to the reader. If `options.batch_size` is `None`, batches
+    /// are as large as the largest row group read, see [`table_batch_size`].
+    pub fn read_all(&self, options: ReadOptions) -> Result<ReadBatches, DiscoParquetError> {
+        self.read_all_with_read_ahead(DEFAULT_READ_AHEAD_BATCHES, options)
+    }
+
+    /// [`Self::read_all`], buffering `read_ahead_batches` decoded batches if the file is remote.
+    fn read_all_with_read_ahead(
+        &self,
+        read_ahead_batches: usize,
+        mut options: ReadOptions,
+    ) -> Result<ReadBatches, DiscoParquetError> {
+        let metadata = self.reader_metadata()?;
+        let schema = read_output_schema(&metadata, &options)?;
+        if options.batch_size.is_none() {
+            options.batch_size = Some(table_batch_size(
+                &metadata,
+                options.row_group_ids.as_deref(),
+            ));
+        }
+        let options = Arc::new(options);
+        let reader = match &self.source {
+            FileSource::Local(path) => FileRecordBatchIterator::Local(
+                LocalFileRecordBatchReader::try_new(path, Some(metadata), options)?,
+            ),
+            FileSource::Reader { reader, .. } => {
+                FileRecordBatchIterator::Local(LocalFileRecordBatchReader::try_from_reader(
+                    reader.clone(),
+                    Some(metadata),
+                    options,
+                )?)
+            }
+            FileSource::Remote {
+                store,
+                path,
+                content_length,
+            } => FileRecordBatchIterator::Remote(RemoteFileRecordBatchReader::new(
+                store,
+                path,
+                *content_length,
+                Some(metadata),
+                read_ahead_batches,
+                options,
+            )),
+        };
+        let batches = reader.collect::<Result<Vec<_>, _>>()?;
+        // The batches are what the table is made of, so their schema is authoritative; the one
+        // derived from the footer stands in only when there are none.
+        let schema = batches.first().map_or(schema, RecordBatch::schema);
+        Ok(ReadBatches { schema, batches })
+    }
+}
+
 impl ParquetDataset {
+    /// Read every file of the dataset (in the order `files()` lists them) at once.
+    ///
+    /// Files are read one after the other, each as [`ParquetFile::read_all`] does. All of them must
+    /// produce the same schema, which they do whenever `options.schema` is given; otherwise a file
+    /// that differs is an error that suggests passing one. A dataset without files yields no
+    /// batches and `options.schema`, or an empty schema without one.
+    pub fn read_all(&self, options: &ReadOptions) -> Result<ReadBatches, DiscoParquetError> {
+        let read_ahead_batches = match &self.source {
+            DatasetSource::Local(_) => DEFAULT_READ_AHEAD_BATCHES,
+            DatasetSource::Remote(s) => s.read_ahead_batches,
+        };
+        let mut schema: Option<SchemaRef> = None;
+        let mut batches = Vec::new();
+        for path in self.traverse()?.iter() {
+            let file = match &self.source {
+                DatasetSource::Local(_) => ParquetFile::new(path.clone())?,
+                DatasetSource::Remote(s) => ParquetFile::from_remote(RemoteFile {
+                    store: Arc::clone(&s.store),
+                    path: key_from_path(path)?.to_owned(),
+                    content_length: None,
+                }),
+            };
+            let read = file.read_all_with_read_ahead(read_ahead_batches, options.clone())?;
+            match &schema {
+                None => schema = Some(read.schema),
+                Some(expected) if *expected != read.schema => {
+                    return Err(DiscoParquetError::SchemaCoercionError {
+                        message: format!(
+                            "File {} has a different schema than the files before it; pass \
+                             `schema` to read them all as one. Expected {expected:?}, found {:?}",
+                            path.display(),
+                            read.schema,
+                        ),
+                    });
+                }
+                Some(_) => {}
+            }
+            batches.extend(read.batches);
+        }
+        let schema = schema
+            .unwrap_or_else(|| Arc::new(options.schema.clone().unwrap_or_else(Schema::empty)));
+        Ok(ReadBatches { schema, batches })
+    }
+
     pub fn try_init_row_batch_iterator(
         &self,
         options: ReadOptions,

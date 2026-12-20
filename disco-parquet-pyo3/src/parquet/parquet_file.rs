@@ -10,7 +10,7 @@ use arrow::pyarrow::Table;
 use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
-use disco_parquet_core::parquet::record_data_reader::ReadOptions;
+use disco_parquet_core::parquet::record_data_reader::{ReadBatches, ReadOptions};
 use disco_parquet_core::storage::is_url;
 use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
 use pyo3::exceptions::PyTypeError;
@@ -178,6 +178,8 @@ impl ReadAt for PyFileLikeReadAt {
 ///     ```python
 ///     file = ParquetFile("input.parquet")
 ///
+///     table: pyarrow.Table = file.read()
+///
 ///     row_group: pyarrow.Table = file.read_row_group(0)
 ///
 ///     record_batch: pyarrow.RecordBatch
@@ -315,19 +317,103 @@ impl PyParquetFile {
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyFileRecordBatchIterator> {
+        let options = Self::read_options(
+            row_group_ids,
+            batch_size,
+            column_names,
+            schema,
+            row_selection,
+            row_selection_policy,
+        );
         py.detach(|| {
             self.0
-                .iter_row_batches(ReadOptions {
-                    row_group_ids,
-                    batch_size,
-                    column_names,
-                    schema: schema.map(|py_schema| py_schema.0),
-                    row_selection: row_selection.map(|sel| sel.0),
-                    row_selection_policy: row_selection_policy.map(std::convert::Into::into),
-                })
+                .iter_row_batches(options)
                 .into_py()
                 .map(PyFileRecordBatchIterator)
         })
+    }
+
+    /// Read the whole file, or the parts of it that the arguments select, as one
+    /// `pyarrow.Table`, like `pyarrow.parquet.ParquetFile.read`.
+    ///
+    /// The table has the schema of the selected columns (or `schema`) even if no row is read,
+    /// e.g. for a file without rows, an empty `row_group_ids` list or a `row_selection` that
+    /// selects nothing. Its columns are split into chunks of at most as many rows as the largest
+    /// row group read has, so there is about one chunk per row group.
+    ///
+    /// Args:
+    ///     row_group_ids: If given, only read the row groups with the specified ids.
+    ///     column_names: An optional list of column names to load. Defaults to None, which means
+    ///         every column is loaded.
+    ///     schema: An optional schema to which to coerce the data, if possible. In the
+    ///         case that the explicit schema differs in unresolvable ways from the contents of
+    ///         the actual file's data, this will result in a SchemaCoercionError.
+    ///     row_selection: An optional RowSelection to specify which rows to read. This allows
+    ///         efficient skipping of rows during reading (applied before fetching column data).
+    ///         As with `read_row_batches`, it applies to the concatenation of the row groups
+    ///         selected by `row_group_ids`.
+    ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
+    ///         during execution.
+    ///
+    /// Returns:
+    ///     All selected rows as a `pyarrow.Table`.
+    #[pyo3(signature = (*, row_group_ids=None, column_names=None, schema=None, row_selection=None, row_selection_policy=None))]
+    fn read(
+        &self,
+        py: Python<'_>,
+        row_group_ids: Option<Vec<usize>>,
+        column_names: Option<Vec<String>>,
+        schema: Option<PyArrow<Schema>>,
+        row_selection: Option<PyRowSelection>,
+        row_selection_policy: Option<PyRowSelectionPolicy>,
+    ) -> PyResult<PyArrow<Table>> {
+        // No `batch_size`: `read_all` then sizes the table's chunks by row group.
+        let options = Self::read_options(
+            row_group_ids,
+            None,
+            column_names,
+            schema,
+            row_selection,
+            row_selection_policy,
+        );
+        py.detach(|| into_table(self.0.read_all(options)))
+    }
+
+    /// Read the given row groups as one `pyarrow.Table`, like
+    /// `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
+    ///
+    /// Args:
+    ///     row_group_ids: The ids of the row groups to read, in the order to read them in.
+    ///     column_names: An optional list of column names to load. Defaults to None, which means
+    ///         every column is loaded.
+    ///     schema: An optional schema to which to coerce the data, if possible. In the
+    ///         case that the explicit schema differs in unresolvable ways from the contents of
+    ///         the actual file's data, this will result in a SchemaCoercionError.
+    ///     row_selection: An optional RowSelection to specify which rows to read, relative to the
+    ///         concatenation of the row groups in `row_group_ids`.
+    ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
+    ///         during execution.
+    ///
+    /// Returns:
+    ///     The rows of the given row groups as a `pyarrow.Table`.
+    #[pyo3(signature = (row_group_ids, *, column_names=None, schema=None, row_selection=None, row_selection_policy=None))]
+    fn read_row_groups(
+        &self,
+        py: Python<'_>,
+        row_group_ids: Vec<usize>,
+        column_names: Option<Vec<String>>,
+        schema: Option<PyArrow<Schema>>,
+        row_selection: Option<PyRowSelection>,
+        row_selection_policy: Option<PyRowSelectionPolicy>,
+    ) -> PyResult<PyArrow<Table>> {
+        self.read(
+            py,
+            Some(row_group_ids),
+            column_names,
+            schema,
+            row_selection,
+            row_selection_policy,
+        )
     }
 
     /// Read all rows of a single row group as a `pyarrow.Table`, like
@@ -362,20 +448,19 @@ impl PyParquetFile {
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyArrow<Table>> {
+        // `read_row_group` sets the row group and the batch size itself.
+        let options = Self::read_options(
+            None,
+            None,
+            column_names,
+            schema,
+            row_selection,
+            row_selection_policy,
+        );
         py.detach(|| {
             let batches = self
                 .0
-                .read_row_group(
-                    row_group_id,
-                    table_batch_size,
-                    ReadOptions {
-                        column_names,
-                        schema: schema.map(|py_schema| py_schema.0),
-                        row_selection: row_selection.map(|py_selection| py_selection.0),
-                        row_selection_policy: row_selection_policy.map(std::convert::Into::into),
-                        ..Default::default()
-                    },
-                )
+                .read_row_group(row_group_id, table_batch_size, options)
                 .into_py()?;
             // `read_row_group` never returns an empty `Vec`, so `batches[0]` exists.
             let schema = batches[0].schema();
@@ -409,4 +494,38 @@ impl PyParquetFile {
     fn __repr__(&self) -> String {
         self.__str__()
     }
+}
+
+impl PyParquetFile {
+    /// The read request the reading methods' keyword arguments describe.
+    ///
+    /// Every reading method builds its `ReadOptions` here, so that an option is threaded through
+    /// in exactly one place.
+    fn read_options(
+        row_group_ids: Option<Vec<usize>>,
+        batch_size: Option<usize>,
+        column_names: Option<Vec<String>>,
+        schema: Option<PyArrow<Schema>>,
+        row_selection: Option<PyRowSelection>,
+        row_selection_policy: Option<PyRowSelectionPolicy>,
+    ) -> ReadOptions {
+        ReadOptions {
+            row_group_ids,
+            batch_size,
+            column_names,
+            schema: schema.map(|py_schema| py_schema.0),
+            row_selection: row_selection.map(|sel| sel.0),
+            row_selection_policy: row_selection_policy.map(std::convert::Into::into),
+        }
+    }
+}
+
+/// Turn the result of a whole-table read into a `pyarrow.Table`.
+pub fn into_table(read: Result<ReadBatches, DiscoParquetError>) -> PyResult<PyArrow<Table>> {
+    let ReadBatches { schema, batches } = read.into_py()?;
+    Ok(PyArrow(
+        Table::try_new(batches, schema)
+            .map_err(DiscoParquetError::from)
+            .into_py()?,
+    ))
 }
