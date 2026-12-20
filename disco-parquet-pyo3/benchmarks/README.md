@@ -1,0 +1,99 @@
+# Benchmarks: disco-parquet vs. pyarrow vs. arro3
+
+`python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
+writing Parquet with disco-parquet, [pyarrow](https://arrow.apache.org/docs/python/parquet.html) and
+[arro3](https://kylebarron.dev/arro3/) on several kinds of storage, and writes a Markdown report and
+the raw measurements to `benchmarks/results/`.
+
+```sh
+just bench                                   # everything, with the defaults below
+just bench --rows 500000 --repeat 3          # smaller and quicker
+just bench --filter 's3\+' --rtt-ms 5,50     # only S3 behind latency, at two round-trip times
+just bench --operations read_file,write_file --libraries disco-parquet,pyarrow
+just bench --list                            # the cases, without running them
+```
+
+`tests/test_benchmarks.py` runs every case once on a tiny table and checks what it read or wrote
+against pyarrow, so the libraries are known to do the same work.
+
+## What is measured
+
+Every case runs in a fresh process: one untimed warm-up run, then `--repeat` timed runs (fewer once
+a case has used up `--max-seconds`). The report shows the median wall-clock time. The measurements
+also include:
+
+- the time to the first batch for streaming reads
+- CPU time, where above 1× wall time means several threads were busy
+- peak memory, as the growth of the resident set during a run
+- the number of calls made on a Python file-like
+
+The data is a table of 8 columns of mixed types: integers, floats, booleans, timestamps, two string
+columns and a float column with nulls. pyarrow writes it, snappy-compressed, as:
+
+- one file holding the whole table
+- a dataset of `--dataset-files` files
+- a dataset of `--small-files` small files, where per-file overhead dominates
+
+### Operations
+
+| operation | what it does |
+|---|---|
+| `read_file` | read a whole file into a table |
+| `stream_file` | iterate over a file's record batches; also the time to the first batch |
+| `read_metadata` | open a file and read its footer |
+| `read_columns` | read 2 of the 8 columns |
+| `read_row_group` | read the last row group |
+| `read_dataset` | read the dataset of large files into one table |
+| `read_small_files` | read the dataset of small files into one table |
+| `write_file` | write the table to one file |
+| `write_dataset` | write the table as `--dataset-files` files |
+
+### Storage
+
+| storage | what it is |
+|---|---|
+| `local` | a file path |
+| `memory` | the file's bytes, already in memory (`bytes` / `pyarrow.BufferReader`) |
+| `bytesio` | an `io.BytesIO` |
+| `pyfile` | a file object implemented in Python, so every read or write runs Python code |
+| `pyfile+Nms` | the same, sleeping N ms per call, like a file-like over a network (`--pyfile-delay-ms`) |
+| `http` | a local HTTP server with range requests and keep-alive |
+| `s3` | a local S3 server: [versitygw](https://github.com/versity/versitygw) in a container if podman or docker is available, otherwise moto (`--s3`) |
+| `http+Nms`, `s3+Nms` | the same behind a proxy adding N ms of round-trip time (`--rtt-ms`) |
+
+The proxy delays every chunk of data by half the round-trip time in each direction, without limiting
+bandwidth, and makes a new connection wait one round trip, like a TCP handshake. Real networks also
+limit bandwidth and lose packets, which this doesn't simulate.
+
+## How each library is used
+
+Each library is used the way its documentation suggests, with the same settings where it has them:
+snappy compression, row groups of `--row-group-size` rows and batches of `--batch-size` rows.
+
+- **pyarrow:**
+  - `pyarrow.parquet.read_table` / `ParquetFile` / `write_table`, and `pyarrow.dataset.write_dataset`.
+  - S3 goes through `pyarrow.fs.S3FileSystem`.
+  - HTTP goes through fsspec's `HTTPFileSystem`, which is what pyarrow's documentation points to,
+    since pyarrow has no HTTP filesystem of its own.
+- **arro3:**
+  - `arro3.io.read_parquet` / `write_parquet`, and `read_parquet_async` with an `arro3.io.store`
+    store for whole files from HTTP and S3.
+  - arro3 can only stream from a store through a file-like, so streaming from HTTP/S3 and opening a
+    remote file use `obstore.open_reader`. Writing to S3 uses `obstore.open_writer`.
+  - arro3 has no datasets: it reads a dataset file by file locally and concurrently from a store, and
+    writes one by slicing the table.
+  - It has no column selection and no row group access, so those operations are left out for it.
+- **disco-parquet:**
+  - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
+    `storage_options` for HTTP and S3.
+
+## Caveats
+
+- Everything runs on one machine.
+  - The local servers are fast but not free. The HTTP server is Python's `http.server` (using
+    `sendfile`), and the latency proxy is a Python asyncio process, so throughput through the proxy
+    is bounded by it.
+  - Compare the libraries against each other, not the absolute numbers against a real network.
+- Local reads come from the page cache after the warm-up run.
+- pyarrow sometimes aborts at interpreter exit after reading from a Python file object ("terminate
+  called without an active exception"), so the worker process exits without interpreter teardown.

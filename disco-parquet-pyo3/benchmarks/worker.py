@@ -1,0 +1,95 @@
+"""Runs one benchmark case in a fresh process: `python -m benchmarks.worker CASE ENV_FILE REPEAT MAX_SECONDS`.
+
+Prints one JSON object: the measurements of every timed run, or the error. A fresh process per case
+keeps one case's caches, allocations and threads from distorting the next.
+"""
+
+import gc
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+from benchmarks.cases import Case, Unsupported
+from benchmarks.env import Env
+
+_STATUS = Path("/proc/self/status")
+_CLEAR_REFS = Path("/proc/self/clear_refs")
+
+
+def _memory_kib(field: str) -> int | None:
+    try:
+        for line in _STATUS.read_text().splitlines():
+            if line.startswith(f"{field}:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
+def _reset_peak() -> bool:
+    """Reset the peak resident set size of this process to its current size (Linux only)."""
+    try:
+        _CLEAR_REFS.write_text("5")
+        return True
+    except OSError:
+        return False
+
+
+def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, Any]:
+    prepared = case.prepare(env)
+    runs: list[dict[str, Any]] = []
+    budget_start = time.perf_counter()
+    # One untimed warm-up run: imports, page cache, connection pools of the library.
+    for index in range(repeat + 1):
+        if prepared.reset is not None:
+            prepared.reset()
+        gc.collect()
+        tracks_peak = _reset_peak()
+        rss_before = _memory_kib("VmRSS")
+        wall_start, cpu_start = time.perf_counter(), time.process_time()
+        outcome = prepared.run()
+        wall, cpu = time.perf_counter() - wall_start, time.process_time() - cpu_start
+        peak = _memory_kib("VmHWM") if tracks_peak else None
+        rows = outcome.rows
+        outcome.data = None
+        if index == 0:
+            continue
+        runs.append(
+            {
+                "wall_s": wall,
+                "cpu_s": cpu,
+                "first_batch_s": outcome.first_batch_s,
+                "peak_mib": (peak - rss_before) / 1024 if peak is not None and rss_before is not None else None,
+                "calls": outcome.calls,
+                "rows": rows,
+            }
+        )
+        if len(runs) >= 2 and time.perf_counter() - budget_start > max_seconds:
+            break
+    return {"case": case.id, "runs": runs}
+
+
+def main() -> None:
+    case_id, env_file, repeat, max_seconds = sys.argv[1:5]
+    case = Case.parse(case_id)
+    env = Env.from_json(Path(env_file).read_text())
+    try:
+        result = measure(case, env, int(repeat), float(max_seconds))
+    except Unsupported as error:
+        result = {"case": case_id, "unsupported": str(error)}
+    except Exception:
+        result = {"case": case_id, "error": traceback.format_exc(limit=8)}
+    sys.stdout.write(json.dumps(result) + "\n")
+    sys.stdout.flush()
+    # Skip interpreter teardown: pyarrow occasionally aborts in it ("terminate called without an
+    # active exception") after a read from a Python file object, which would turn a measured case
+    # into a failed one.
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

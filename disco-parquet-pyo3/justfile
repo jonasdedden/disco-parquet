@@ -120,7 +120,7 @@ lock:
 # Checks the Python package for type errors.
 [group('linting - Python')]
 @mypy: base-install
-    just run_grp lint -- mypy python tests
+    just run_grp lint -- mypy python tests benchmarks
 
 # Checks the type stubs against the actual runtime API of the built extension.
 #
@@ -133,27 +133,34 @@ lock:
 # Lints the Python package, tries to fix errors.
 [group('linting - Python')]
 @ruff: base-install
-    just run_grp lint -- ruff check python tests scripts --fix
+    just run_grp lint -- ruff check python tests scripts benchmarks --fix
 
 # Lints the Python package.
 [group('linting - Python')]
 @ruff-check: base-install
-    just run_grp lint -- ruff check python tests scripts --no-fix
+    just run_grp lint -- ruff check python tests scripts benchmarks --no-fix
 
 # Formats the Python package.
 [group('linting - Python')]
 @ruff-format: base-install
-    just run_grp lint -- ruff format python tests scripts
+    just run_grp lint -- ruff format python tests scripts benchmarks
 
 # Checks the Python package for formatting errors.
 [group('linting - Python')]
 @ruff-format-check: base-install
-    just run_grp lint -- ruff format python tests scripts --check
+    just run_grp lint -- ruff format python tests scripts benchmarks --check
 
 # Runs specified tests. Defaults to all.
 [group('testing')]
 @test *args="": base-install develop
     just run_grp test -- pytest {{args}}
+
+# Compares disco-parquet with pyarrow and arro3 on local files, memory, Python file-likes, HTTP and S3,
+# with and without added latency, and writes a report to 'benchmarks/results/'. Builds in release mode
+# first. See 'benchmarks/README.md' for the options, e.g. `just bench --rows 500000 --filter s3`.
+[group('benchmarks')]
+@bench *args="": base-install develop-release
+    just run_grp bench -- python -m benchmarks {{args}}
 
 # Run specified tests on given wheel (CI mode). Defaults to all.
 [group('testing')]
