@@ -35,12 +35,11 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 /// Where a `ParquetFileWriter` writes to: a local file or object store upload, or a binary Python
-/// file-like object. Neither is buffered here: arrow-rs wraps every sink in a `BufWriter` of its
-/// own (`TrackedWrite`), so each write to a file-like object is one buffer's worth, written under
-/// a single attach to Python however many `write()` calls it takes.
+/// file-like object. Arrow's 8 KiB buffer is fine for local files, but still sends thousands of
+/// writes across the Python boundary. Batch only those writes, up to a typical Parquet page.
 enum PyFileWriter {
     Sink(OutputSink),
-    FileLike(PyBinaryWrite),
+    FileLike(std::io::BufWriter<PyBinaryWrite>),
 }
 
 impl Write for PyFileWriter {
@@ -70,8 +69,16 @@ impl FinishWrite for PyFileWriter {
     fn finish(self) -> Result<(), DiscoParquetError> {
         match self {
             Self::Sink(sink) => sink.finish(),
-            // Closing the file-like object is up to its owner, as before.
-            Self::FileLike(_) => Ok(()),
+            // Drain the Rust buffer and propagate errors without closing the caller's file. On an
+            // error, `into_parts` drops the buffer without trying to write it a second time.
+            Self::FileLike(file) => match file.into_inner() {
+                Ok(_) => Ok(()),
+                Err(err) => {
+                    let (err, file) = err.into_parts();
+                    drop(file.into_parts());
+                    Err(err.into())
+                }
+            },
         }
     }
 
@@ -389,7 +396,9 @@ impl PyParquetFileWriter {
                 PyFileWriterInput::Path(path) => {
                     PyFileWriter::Sink(OutputSink::create_local(path).into_py()?)
                 }
-                PyFileWriterInput::FileLike(file) => PyFileWriter::FileLike(file),
+                PyFileWriterInput::FileLike(file) => {
+                    PyFileWriter::FileLike(std::io::BufWriter::with_capacity(1024 * 1024, file))
+                }
             }
         };
         Ok(Self(

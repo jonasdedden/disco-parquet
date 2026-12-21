@@ -1,69 +1,24 @@
+use crate::utils::fileutils::FileReader;
 use crate::utils::read_at::SharedReadAt;
 use backon::Retryable;
 use bytes::Bytes;
-use core::ops::Range;
-use fs_err::File;
-use fs_err::tokio::File as AsyncFile;
-use futures::{FutureExt, future::BoxFuture};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
-use parquet::arrow::async_reader::MetadataFetch;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use parquet::file::reader::Length;
-use std::collections::HashSet;
-use std::io;
-use std::io::SeekFrom;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::sync::Semaphore;
 
 use crate::errors::DiscoParquetError;
 use crate::parquet::push_reader::read_remote_footer;
-use crate::utils::retry::{NON_RETRYABLE_IO_ERRORS, retry_builder, retry_store_error};
-
-struct AsyncFileMetadata {
-    file: AsyncFile,
-}
-
-impl MetadataFetch for AsyncFileMetadata {
-    fn fetch(&mut self, range: Range<u64>) -> BoxFuture<'_, Result<Bytes, ParquetError>> {
-        async move {
-            let mut buf = vec![0; (range.end - range.start) as usize];
-            self.file.seek(SeekFrom::Start(range.start)).await?;
-            self.file.read_exact(&mut buf).await?;
-            Ok(Bytes::from(buf))
-        }
-        .boxed()
-    }
-}
-
-/// Acquire a concurrency-limiting permit.
-///
-/// Acquisition only fails if the semaphore has been closed, which nothing in this crate does, but
-/// surfacing that as an error beats panicking on it.
-async fn acquire_permit(
-    semaphore: Arc<Semaphore>,
-) -> Result<tokio::sync::OwnedSemaphorePermit, DiscoParquetError> {
-    semaphore.acquire_owned().await.map_err(|err| {
-        DiscoParquetError::IOError(io::Error::other(format!(
-            "Could not acquire a concurrency permit: {err}"
-        )))
-    })
-}
+use crate::utils::retry::{retry_builder, retry_store_error};
 
 pub async fn get_metadata_for_path_async(
     store: Arc<dyn ObjectStore>,
-    path: &str,
-    semaphore: Option<Arc<Semaphore>>,
+    path: ObjectStorePath,
 ) -> Result<ParquetMetaData, DiscoParquetError> {
-    let _permit = match semaphore {
-        Some(semaphore) => Some(acquire_permit(semaphore).await?),
-        None => None,
-    };
-    let path = ObjectStorePath::from(path);
     let options = ArrowReaderOptions::default();
     (|| read_remote_footer(&store, &path, None, &options))
         .retry(retry_builder())
@@ -72,42 +27,20 @@ pub async fn get_metadata_for_path_async(
         .map(|(metadata, _)| metadata)
 }
 
-async fn try_get_metadata_for_file_async(
-    path: &PathBuf,
-) -> Result<ParquetMetaData, DiscoParquetError> {
-    let file = AsyncFile::open(path).await?;
-    let file_size = file.metadata().await?.len();
-    let metadata_reader = ParquetMetaDataReader::new();
-    Ok(metadata_reader
-        .load_and_finish(AsyncFileMetadata { file }, file_size)
-        .await?)
-}
-
-/// Asynchronously read Parquet metadata for a local file path, retrying on transient IO errors.
-pub async fn get_metadata_for_file_async(
-    path: PathBuf,
-    semaphore: Arc<Semaphore>,
-) -> Result<(PathBuf, ParquetMetaData), DiscoParquetError> {
-    let permit = acquire_permit(semaphore).await?;
-    let try_fetch = || async { try_get_metadata_for_file_async(&path).await };
-    let metadata = try_fetch
-        .retry(retry_builder())
-        .when(|e: &DiscoParquetError| match e {
-            DiscoParquetError::IOError(io_err) => !NON_RETRYABLE_IO_ERRORS.contains(&io_err.kind()),
-            _ => false,
-        })
-        .await?;
-    drop(permit);
-    Ok((path, metadata))
+/// Read a local file's footer on a blocking thread, as one dispatch.
+pub(crate) async fn read_local_metadata(path: &Path) -> Result<ParquetMetaData, DiscoParquetError> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || get_metadata_for_file(path)).await?
 }
 
 /// Synchronously read the Parquet metadata footer for a local file.
 ///
 /// Used by `ParquetDataset` (sidecar path) and tests.
 pub fn get_metadata_for_file(path: PathBuf) -> Result<ParquetMetaData, DiscoParquetError> {
-    let open_file = File::open(&path)?.into_file();
+    // Positioned reads from one descriptor, where `std::fs::File` duplicates it for every read.
+    let file = FileReader::new(path.clone())?;
     let mut reader = ParquetMetaDataReader::new();
-    reader.try_parse(&open_file)?;
+    reader.try_parse(&file)?;
     reader
         .finish()
         .map_err(|_| DiscoParquetError::CouldNotReadMetadata(path))
@@ -162,24 +95,15 @@ pub(crate) fn footer_parser(options: &ArrowReaderOptions) -> ParquetMetaDataRead
 pub fn derive_file_path_from_rowgroup_meta(
     row_group_metadata: &RowGroupMetaData,
 ) -> Result<PathBuf, DiscoParquetError> {
-    /*
-    File path for each row group is stored at ColumnChunkMetaData.file_path.
-    Check that each ColumnChunkMetaData object inside the RowGroupMetaData
-    points to the same file for the row group. If one single file path is found,
-    return it. Else, fail, because it is not clear how to resolve inconsistencies.
-    */
-    let file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
+    // All named column chunks must point to the same file.
+    let mut paths = row_group_metadata
         .columns()
         .iter()
-        .filter_map(|column| column.file_path())
-        .collect();
-
-    let num_paths = file_paths_in_rowgroup.len();
-    let mut paths = file_paths_in_rowgroup.into_iter();
-    match (paths.next(), paths.next()) {
-        (Some(file_path), None) => Ok(PathBuf::from(file_path)),
-        _ => Err(DiscoParquetError::InvalidMetadata(format!(
-            "Expected each row group to span exactly one file, but metadata named {num_paths}"
+        .filter_map(|column| column.file_path());
+    match paths.next() {
+        Some(path) if paths.all(|other| other == path) => Ok(PathBuf::from(path)),
+        _ => Err(DiscoParquetError::InvalidMetadata(String::from(
+            "Expected each row group to span exactly one file",
         ))),
     }
 }

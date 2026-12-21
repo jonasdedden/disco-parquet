@@ -211,6 +211,19 @@ def test_disco_written_file_matches_pyarrow(tmp_path: Path, writer_kwargs: dict[
     assert_file_matches_pyarrow(path)
 
 
+def test_column_survives_footer_cache_reset(tmp_path: Path) -> None:
+    path = tmp_path / "data.parquet"
+    pyarrow.parquet.write_table(pyarrow.table({"a": [1, 2]}), path, row_group_size=1)
+    file = ParquetFile(path)
+    column = file.metadata().row_groups[1].column(0)
+    file.clear_metadata_cache()
+    pyarrow.parquet.write_table(pyarrow.table({"a": [3]}), path)
+    assert file.metadata().num_row_groups == 1
+    stats = column.statistics
+    assert stats is not None
+    assert stats.min == 2
+
+
 def test_decoded_values(tmp_path: Path) -> None:
     """The decoded values themselves, not only that they agree with pyarrow."""
     path = tmp_path / "file.parquet"

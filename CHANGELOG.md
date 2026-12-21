@@ -105,6 +105,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
+  one blocking operation per file, with up to eight in flight.
+- Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
 - Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
   20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
   small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetching starts with
@@ -314,8 +317,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   - Reading: column data is fetched exactly, so read-ahead only serves the small structural reads
     (footer length, page headers). Any read-ahead of 32 bytes or more already reached the minimum
     number of reads, and above that it only over-read. Local files now always get a fixed 8 KiB.
-  - Writing: arrow-rs already buffers every output itself, and since arrow-rs 60 an extra buffer of
-    any size up to 1 MiB left the number of writes unchanged. Files are now written without one.
+  - Writing local paths: arrow-rs already buffers the output itself, and since arrow-rs 60 an
+    extra buffer of any size up to 1 MiB left the number of writes unchanged. Local files are
+    now written without one.
 - `max_concurrent_io_ops=0` is rejected at construction. It previously became a semaphore with no
   permits, so any metadata read hung forever.
 - Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several
