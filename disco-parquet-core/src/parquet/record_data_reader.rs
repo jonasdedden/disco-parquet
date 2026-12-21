@@ -755,37 +755,6 @@ impl ParquetFile {
             )),
         }
     }
-
-    /// Read one row group as a non-empty series of batches of at most `batch_size` rows each
-    /// (as few as possible when `None`).
-    ///
-    /// Overrides `row_group_ids` and `batch_size` on the supplied options; the rest of the request
-    /// (projection, target schema, row selection) is honoured as given.
-    pub fn read_single_row_group(
-        &self,
-        row_group_id: usize,
-        batch_size: Option<usize>,
-        mut options: ReadOptions,
-    ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        options.row_group_ids = Some(vec![row_group_id]);
-        options.batch_size = batch_size;
-        let batches = self.read_all(options)?.batches;
-
-        if batches.is_empty() {
-            let path_buf = match &self.source {
-                FileSource::Local(p) => p.clone(),
-                FileSource::Reader { name: path, .. } | FileSource::Remote { path, .. } => {
-                    PathBuf::from(path)
-                }
-            };
-            return Err(DiscoParquetError::UnexpectedParquetDataState {
-                path: path_buf,
-                message: String::from("No data found"),
-            });
-        }
-
-        Ok(batches)
-    }
 }
 
 /// Everything a read collected at once: the batches, and the schema they all share.

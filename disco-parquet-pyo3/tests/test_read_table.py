@@ -145,6 +145,7 @@ def test_file_read_empty_selection_keeps_schema(parquet_data_request: ParquetDat
         file.read(row_selection=RowSelection.from_indices([])),
         file.read(row_group_ids=[]),
         file.read_row_groups([]),
+        file.read_row_group(0, row_selection=RowSelection.from_indices([])),
     ):
         assert table.num_rows == 0
         assert table.schema == schema

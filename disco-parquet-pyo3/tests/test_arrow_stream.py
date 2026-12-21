@@ -182,7 +182,7 @@ def test_consume_on_other_thread(parquet_dataset: Path) -> None:
 
 @pytest.mark.parametrize("export", [False, True])
 def test_iterate_on_other_thread(parquet_file: Path, parquet_dataset: Path, export: bool) -> None:
-    iterators = [
+    iterators: list[FileRecordBatchIterator | DatasetRecordBatchIterator] = [
         ParquetFile(parquet_file).read_row_batches(batch_size=5),
         ParquetDataset(parquet_dataset).read_row_batches(batch_size=5),
     ]

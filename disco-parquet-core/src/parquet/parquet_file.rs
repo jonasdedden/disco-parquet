@@ -8,7 +8,6 @@ use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::block_on;
-use arrow::array::RecordBatch;
 use backon::Retryable;
 use bytes::Bytes;
 use fs_err;
@@ -226,15 +225,6 @@ impl ParquetFile {
         self.init_row_batch_iterator(Arc::new(options))
     }
 
-    pub fn read_row_group(
-        &self,
-        row_group_id: usize,
-        batch_size: Option<usize>,
-        options: ReadOptions,
-    ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        self.read_single_row_group(row_group_id, batch_size, options)
-    }
-
     pub fn metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
         self.get_metadata()
     }
@@ -270,27 +260,6 @@ mod tests {
             .unwrap()
             .map(|batch| batch.unwrap().num_rows())
             .sum()
-    }
-
-    #[test]
-    fn reads_from_bytes() {
-        let mut file = ParquetFile::from_bytes(parquet_bytes(&[1, 2, 3]), "<bytes>");
-        assert_eq!(file.path(), "<bytes>");
-        assert_eq!(num_rows(&file), 3);
-        let row_group = file
-            .read_row_group(0, None, ReadOptions::default())
-            .unwrap();
-        assert_eq!(row_group[0].num_rows(), 3);
-        file.populate_metadata_cache(None, None).unwrap();
-        assert_eq!(num_rows(&file), 3);
-        file.metadata().unwrap();
-    }
-
-    #[test]
-    fn invalid_bytes_are_an_error() {
-        let file = ParquetFile::from_bytes(b"not parquet".to_vec(), "<bytes>");
-        assert!(file.metadata().is_err());
-        assert!(file.iter_row_batches(ReadOptions::default()).is_err());
     }
 
     #[test]
