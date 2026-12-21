@@ -8,11 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 thiserror = "2.0.19"
-arrow = { workspace = true, features = [] }
-parquet = { workspace = true, features = ["async"] }
-fs-err = { workspace = true, features = ["tokio"] }
+arrow = { workspace = true }
+parquet = { workspace = true }
+fs-err = { workspace = true }
 log = { workspace = true }
-tokio = { version = "1.53.1", features = ["rt", "rt-multi-thread", "fs", "io-util", "sync"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-util", "sync"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }
 alphanumeric-sort = "1.5.8"
 
