@@ -2,9 +2,12 @@
 // but everything has to be moved instead
 #![allow(clippy::needless_pass_by_value)]
 
+// Opt-in, see the `mimalloc` feature in Cargo.toml.
+#[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[cfg(feature = "mimalloc")]
 unsafe extern "C" {
     /// mimalloc's: frees what other threads freed into this thread's heap, and returns memory
     /// that has stayed unused to the operating system.
@@ -13,6 +16,7 @@ unsafe extern "C" {
 
 /// Run by a runtime thread out of work. Without it, an idle thread keeps the memory it allocated
 /// and others freed (a decoded row group, a fetched range) until it next allocates.
+#[cfg(feature = "mimalloc")]
 fn collect_idle_thread() {
     // SAFETY: mi_collect only touches the calling thread's own heap.
     unsafe { mi_collect(false) }
@@ -74,6 +78,7 @@ mod _lib {
     #[pymodule_init]
     fn init() -> PyResult<()> {
         pyo3_log::init();
+        #[cfg(feature = "mimalloc")]
         disco_parquet_core::utils::runtime::set_idle_hook(crate::collect_idle_thread);
         Ok(())
     }

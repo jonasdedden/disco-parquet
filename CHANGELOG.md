@@ -119,9 +119,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
-- Idle runtime threads return the memory other threads freed into their allocator heaps, instead
-  of keeping it until they next allocate. Reading and streaming from object stores peaks 10–33%
-  lower, at the same speed.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.
@@ -159,11 +156,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Remote files are decoded on as many threads as there are CPUs (or `TOKIO_WORKER_THREADS`),
   rather than on 2, so that the files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
   40 ms.
-- The extension allocates with mimalloc. With glibc's allocator, memory allocated on one thread
-  and freed on another spread over per-thread arenas: reading one 90 MiB file from S3 on more
-  threads took 145 ms and 148 MiB at peak, with mimalloc 97 ms and 24 MiB. Most local reads are
-  faster too, column reads by half; reading through a Python file-like whose `readinto` calls
-  `os.preadv` is about 15% slower.
+- Built with the `mimalloc` feature (`maturin build --release --features mimalloc`), the extension
+  allocates with mimalloc rather than the system allocator. Reading a whole file locally takes up
+  to a quarter less time, column reads from S3 a sixth; streaming, writing and reading over high
+  latency take about the same. Peak memory is 1.5 to 2.5 times higher, as mimalloc keeps freed
+  memory around for reuse: reading a file locally 258 → 413 MiB, writing one 28 → 70 MiB.
+  Idle runtime threads hand the memory others freed into their mimalloc heaps back, rather than
+  keeping it until they next allocate. Published wheels keep the system allocator.
 - `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
   `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
   the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
