@@ -7,18 +7,15 @@ resolver = "3"
 
 [workspace.dependencies]
 # Upstream release version
-# arrow = { version = "60.2.0", features = [] }
-# parquet = { version = "60.2.0", features = ["async"] }
+# arrow = { version = "60.2.0", default-features = false }
+# parquet = "60.2.0"
 # Upstream git version: arrow-rs `main` + apache/arrow-rs#11692 (pyo3 0.29 -> 0.30). No arrow-rs
 # release depends on pyo3 0.30 yet, and Cargo links exactly one pyo3. Go back to a crates.io version
 # as soon as one with pyo3 0.30 is out (expected to be arrow 61, since the bump is semver-major).
-arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", features = [] }
-parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", features = ["async"] }
-fs-err = { version = "3.3.1", features = ["tokio"] }
+arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", default-features = false }
+parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d" }
+fs-err = "3.3.1"
 log = { version = "0.4.33" }
-# Must match the version `parquet` depends on. A different one resolves two copies of the crate, and
-# the `Arc<dyn ObjectStore>` we hand to `ParquetObjectReader` is then a different trait than the one
-# it expects.
 object_store = { version = "0.14.1", features = ["aws", "gcp", "azure", "http"] }
 url = { version = "2.5.8" }
 

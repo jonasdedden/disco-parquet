@@ -14,7 +14,7 @@ pub enum DiscoParquetError {
     #[error("{0} is not a single parquet file")]
     InvalidParquetFileSource(PathBuf),
     #[error("Could not read Parquet File: {0}")]
-    ParquetError(#[source] ParquetError),
+    ParquetError(#[from] ParquetError),
     #[error("IOError: {0}")]
     IOError(#[from] io::Error),
     #[error("Unable to read/write arrow data")]
@@ -39,22 +39,6 @@ pub enum DiscoParquetError {
     ObjectStoreError(#[from] ObjectStoreError),
     #[error("Writer is already closed")]
     WriterClosed,
-}
-
-/// An object store failure reaches us wrapped in `ParquetError::External`, because
-/// `AsyncFileReader` can only return a `ParquetError`. It is unwrapped back into
-/// [`DiscoParquetError::ObjectStoreError`], so that retries can tell transient failures from
-/// `NotFound` and `PermissionDenied`, and callers see it as the storage error it is.
-impl From<ParquetError> for DiscoParquetError {
-    fn from(err: ParquetError) -> Self {
-        match err {
-            ParquetError::External(inner) => match inner.downcast::<ObjectStoreError>() {
-                Ok(store_err) => Self::ObjectStoreError(*store_err),
-                Err(inner) => Self::ParquetError(ParquetError::External(inner)),
-            },
-            err => Self::ParquetError(err),
-        }
-    }
 }
 
 impl<T> From<PoisonError<T>> for DiscoParquetError {
