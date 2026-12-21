@@ -22,7 +22,7 @@ pub enum OutputSink {
         path: PathBuf,
         finished: bool,
     },
-    /// An object store upload: a single `PUT` up to 10 MiB, a multipart upload beyond. Visible
+    /// An object store upload: a single `PUT` below 10 MiB, multipart from 10 MiB on. Visible
     /// only once finished; aborted when dropped unfinished, so no partial object ever appears.
     Remote {
         /// `None` once finished or aborted.

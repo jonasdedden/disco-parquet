@@ -172,7 +172,7 @@ impl ParquetFileWriter {
             return Err(DiscoParquetError::WriterClosed);
         };
         // Nothing was written yet, so the writer stays usable.
-        check_column_names(&self.schema, &batch.schema())?;
+        check_column_names(&self.schema, batch.schema_ref())?;
         if let Err(err) = file.write(batch) {
             // A failed write can leave the file partially written, so drop the writer: later
             // writes then refuse instead of appending onto it, and finalising it would produce a
@@ -514,7 +514,7 @@ impl ParquetDatasetWriter {
 
     pub fn write_batch(&self, record_batch: &RecordBatch) -> Result<(), DiscoParquetError> {
         // Nothing was written yet, so the writer stays usable.
-        self.check_schema(&record_batch.schema())?;
+        self.check_schema(record_batch.schema_ref())?;
         // Hold the lock for the entirety of this call: two concurrent writers must not both decide
         // to roll over to a new file.
         let mut state = self.state.lock()?;
