@@ -366,6 +366,37 @@ class PyArrow(Library):
         return Prepared(run, reset)
 
 
+class PyArrowConfigured(PyArrow):
+    """pyarrow with another memory pool and CPU thread count, set before the case is prepared."""
+
+    pool = "mimalloc"
+    cpu_threads: int | None = None
+
+    def prepare(self, operation: str, storage: str, env: Env, verify: bool) -> Prepared:
+        pyarrow.set_memory_pool(getattr(pyarrow, f"{self.pool}_memory_pool")())
+        if self.cpu_threads is not None:
+            pyarrow.set_cpu_count(self.cpu_threads)
+        return super().prepare(operation, storage, env, verify)
+
+
+class PyArrowSystem(PyArrowConfigured):
+    name = "pyarrow-system"
+    pool = "system"
+
+
+class PyArrowJemalloc(PyArrowConfigured):
+    name = "pyarrow-jemalloc"
+    pool = "jemalloc"
+
+
+class PyArrowLowMemory(PyArrowConfigured):
+    """The system allocator and one CPU thread: pyarrow's least memory."""
+
+    name = "pyarrow-lowmem"
+    pool = "system"
+    cpu_threads = 1
+
+
 class Arro3(Library):
     name = "arro3"
 
@@ -583,6 +614,8 @@ class Arro3(Library):
 
 class Disco(Library):
     name = "disco-parquet"
+    # Extra constructor arguments, by class name.
+    options: dict[str, dict[str, Any]] = {}
 
     def _source(self, storage: str, env: Env, relative: str) -> Callable[[], tuple[Any, dict[str, str] | None]]:
         """A function opening the source anew for each run, with the `storage_options` it needs."""
@@ -614,7 +647,7 @@ class Disco(Library):
 
         def open_file() -> tuple[Any, Any]:
             source, options = open_source()
-            return ParquetFile(source, storage_options=options), source
+            return ParquetFile(source, storage_options=options, **self.options.get("ParquetFile", {})), source
 
         return open_file
 
@@ -679,7 +712,7 @@ class Disco(Library):
             source, options = f"s3://{env.bucket}/{relative}/", env.s3_options(storage)
 
         def run() -> Outcome:
-            table = ParquetDataset(source, storage_options=options).read()
+            table = ParquetDataset(source, storage_options=options, **self.options.get("ParquetDataset", {})).read()
             return Outcome(table.num_rows, table)
 
         return Prepared(run)
@@ -698,7 +731,13 @@ class Disco(Library):
         options: dict[str, Any] = {"compression": "snappy", "target_rows_per_row_group": env.row_group_size}
 
         def write(sink: Any, storage_options: dict[str, str] | None = None) -> None:
-            with ParquetFileWriter(sink, table.schema, storage_options=storage_options, **options) as writer:
+            with ParquetFileWriter(
+                sink,
+                table.schema,
+                storage_options=storage_options,
+                **options,
+                **self.options.get("ParquetFileWriter", {}),
+            ) as writer:
                 writer.write_table(table)
 
         if kind == "bytesio":
@@ -757,6 +796,7 @@ class Disco(Library):
                 compression="snappy",
                 target_rows_per_row_group=env.row_group_size,
                 target_rows_per_file=_rows_per_file(env),
+                **self.options.get("ParquetDatasetWriter", {}),
             ) as writer:
                 writer.write_table(table)
             return Outcome(table.num_rows, written=written)
@@ -764,7 +804,35 @@ class Disco(Library):
         return Prepared(run, reset)
 
 
-LIBRARIES: dict[str, Library] = {library.name: library for library in (PyArrow(), Arro3(), Disco())}
+class DiscoLowMemory(Disco):
+    """disco-parquet with every argument that trades speed for memory at its lowest."""
+
+    name = "disco-parquet-lowmem"
+    options = {
+        "ParquetFile": {"max_concurrent_io_ops": 1, "read_ahead_batches": 0, "read_ahead_bytes": 0},
+        "ParquetDataset": {
+            "max_concurrent_io_ops": 1,
+            "prefetch_files": 0,
+            "read_ahead_batches": 0,
+            "read_ahead_bytes": 0,
+        },
+        "ParquetFileWriter": {"max_concurrent_io_ops": 1},
+        "ParquetDatasetWriter": {"max_concurrent_files": 1, "max_concurrent_io_ops": 1},
+    }
+
+
+LIBRARIES: dict[str, Library] = {
+    library.name: library
+    for library in (
+        PyArrow(),
+        PyArrowSystem(),
+        PyArrowJemalloc(),
+        PyArrowLowMemory(),
+        Arro3(),
+        Disco(),
+        DiscoLowMemory(),
+    )
+}
 
 
 @dataclass(frozen=True)

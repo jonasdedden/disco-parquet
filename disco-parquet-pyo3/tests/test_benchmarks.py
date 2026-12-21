@@ -66,4 +66,12 @@ def test_every_operation_and_library_is_covered() -> None:
         "write_file",
         "write_dataset",
     }
-    assert {case.library for case in CASES} == {"pyarrow", "arro3", "disco-parquet"}
+    assert {case.library for case in CASES} == {
+        "pyarrow",
+        "pyarrow-system",
+        "pyarrow-jemalloc",
+        "pyarrow-lowmem",
+        "arro3",
+        "disco-parquet",
+        "disco-parquet-lowmem",
+    }

@@ -24,7 +24,9 @@ also include:
 
 - the time to the first batch for streaming reads
 - CPU time, where above 1× wall time means several threads were busy
-- peak memory, as the growth of the resident set during a run
+- peak memory: the highest resident set over the warm-up and every timed run, above the process
+  after importing every library and preparing the case. Memory an allocator kept from preparing the
+  case (reading the table to write, say) and reuses isn't counted.
 - the number of calls made on a Python file-like
 
 The data is a table of 8 columns of mixed types: integers, floats, booleans, timestamps, two string
@@ -86,6 +88,34 @@ snappy compression, row groups of `--row-group-size` rows and batches of `--batc
 - **disco-parquet:**
   - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
     `storage_options` for HTTP and S3.
+
+Besides each library's defaults, some other configurations are libraries of their own:
+
+| library | configuration |
+|---|---|
+| `pyarrow-system` | `pyarrow.set_memory_pool(pyarrow.system_memory_pool())` (the default pool is mimalloc) |
+| `pyarrow-jemalloc` | the jemalloc pool |
+| `pyarrow-lowmem` | the system pool and `pyarrow.set_cpu_count(1)` |
+| `disco-parquet-lowmem` | every argument that trades speed for memory at its lowest: one I/O operation and no read-ahead, one file encoded and one part uploaded at once |
+
+A build of disco-parquet with mimalloc (`maturin build --release --features mimalloc`) is measured
+by running the benchmarks with it as `disco-parquet` and relabelling the results (see below).
+
+## Plots
+
+`python -m benchmarks.plot OUT NAME=RESULTS_DIR[:FROM=TO] ...` (with matplotlib) draws, from one or
+more runs:
+
+- `frontier-memory.png` and `frontier-cpu.png`: wall time against peak memory and against CPU time,
+  per operation and storage, with the frontier as a line.
+- `summary.png`: every case as a multiple of the best configuration in it.
+- `row-group-size.png`: time and memory at 16k, 128k and 1M rows per row group (runs named
+  `rg16k`, `default` and `rg1M`).
+- `tables.md`: the numbers, best per metric in bold.
+
+Defaults are always shown. Another configuration is shown for a case only if it is clearly on the
+frontier: not within 5% of another on all three metrics, at least 25% better than its library's
+default on one, and at most twice as bad on any.
 
 ## Caveats
 

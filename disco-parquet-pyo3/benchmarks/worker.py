@@ -41,6 +41,13 @@ def _reset_peak() -> bool:
 
 def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, Any]:
     prepared = case.prepare(env)
+    # Import every library up front, so that the baseline below holds them and only what the case
+    # itself allocates counts.
+    import pyarrow.dataset  # noqa: F401, E401
+
+    gc.collect()
+    tracks_peak = _reset_peak()
+    baseline = _memory_kib("VmRSS")
     runs: list[dict[str, Any]] = []
     budget_start = time.perf_counter()
     # One untimed warm-up run: imports, page cache, connection pools of the library.
@@ -48,12 +55,9 @@ def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, 
         if prepared.reset is not None:
             prepared.reset()
         gc.collect()
-        tracks_peak = _reset_peak()
-        rss_before = _memory_kib("VmRSS")
         wall_start, cpu_start = time.perf_counter(), time.process_time()
         outcome = prepared.run()
         wall, cpu = time.perf_counter() - wall_start, time.process_time() - cpu_start
-        peak = _memory_kib("VmHWM") if tracks_peak else None
         rows = outcome.rows
         outcome.data = None
         if index == 0:
@@ -63,13 +67,18 @@ def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, 
                 "wall_s": wall,
                 "cpu_s": cpu,
                 "first_batch_s": outcome.first_batch_s,
-                "peak_mib": (peak - rss_before) / 1024 if peak is not None and rss_before is not None else None,
+                "peak_mib": None,
                 "calls": outcome.calls,
                 "rows": rows,
             }
         )
         if len(runs) >= 2 and time.perf_counter() - budget_start > max_seconds:
             break
+    # The highest resident set over the warm-up and every timed run, above the baseline: what the
+    # case needs at most, including memory the allocator kept from an earlier run.
+    peak = _memory_kib("VmHWM") if tracks_peak else None
+    for run in runs:
+        run["peak_mib"] = (peak - baseline) / 1024 if peak is not None and baseline is not None else None
     return {"case": case.id, "runs": runs}
 
 
