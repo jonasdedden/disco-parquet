@@ -3141,8 +3141,10 @@ easily overloaded, such as network filesystems.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>For a URL <code>source</code>: how many files to open and start fetching ahead of the
-one being read, hiding the latency of opening each. Defaults to 0.</p>
+                <p>For a URL <code>source</code>: how many files iterating opens and starts fetching
+ahead of the one being read. Defaults to 4; 0 reads one file after another. For both
+iteration and <code>read()</code>, open files share 64 MiB of row-group read-ahead, in addition
+to each file's current row group and decoded batches.</p>
               </div>
             </td>
             <td>
