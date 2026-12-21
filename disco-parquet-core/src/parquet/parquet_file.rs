@@ -356,4 +356,70 @@ mod tests {
         );
         assert!(result.is_err());
     }
+
+    /// A dataset of 20 small files on a store that delays every request by 100 ms. Each file takes
+    /// one request, its footer request returning all of it: one file after another, 2 s.
+    fn read_slow_dataset(max_concurrent_io_ops: usize) -> std::time::Duration {
+        use object_store::memory::InMemory;
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+        use std::time::{Duration, Instant};
+
+        let memory = InMemory::new();
+        block_on(async {
+            for index in 0..20_i64 {
+                let key = format!("slow/{index:02}.parquet");
+                let data = parquet_bytes(&[index, index]);
+                memory
+                    .put(&key.into(), PutPayload::from(data))
+                    .await
+                    .unwrap();
+            }
+        });
+        let store = ThrottledStore::new(
+            memory,
+            ThrottleConfig {
+                wait_get_per_call: Duration::from_millis(100),
+                ..ThrottleConfig::default()
+            },
+        );
+        let dataset = ParquetDataset::from_remote(
+            Arc::new(store),
+            String::from("slow/"),
+            max_concurrent_io_ops,
+            None,
+            None,
+            DEFAULT_PREFETCH_FILES,
+            DEFAULT_READ_AHEAD_BATCHES,
+        )
+        .unwrap();
+        let start = Instant::now();
+        let read = dataset.read_all(&ReadOptions::default()).unwrap();
+        let elapsed = start.elapsed();
+        let values: Vec<i64> = read
+            .batches
+            .iter()
+            .flat_map(|batch| {
+                let column = batch
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .unwrap();
+                column.values().to_vec()
+            })
+            .collect();
+        // In the order the files are listed, whatever order they were read in.
+        let expected: Vec<i64> = (0..20).flat_map(|index| [index, index]).collect();
+        assert_eq!(values, expected);
+        elapsed
+    }
+
+    #[test]
+    fn remote_dataset_files_are_read_concurrently_up_to_max_concurrent_io_ops() {
+        let one_second = std::time::Duration::from_millis(1000);
+        let elapsed = read_slow_dataset(100);
+        assert!(elapsed < one_second, "the read took {elapsed:?}");
+        // Two files at a time: 10 rounds of one request.
+        let elapsed = read_slow_dataset(2);
+        assert!(elapsed >= one_second, "the read took {elapsed:?}");
+    }
 }

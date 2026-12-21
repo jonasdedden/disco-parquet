@@ -1,5 +1,4 @@
 use crate::parquet::push_reader::{PushReader, READ_AHEAD_BYTES, ReadAhead};
-use crate::storage::RemoteFile;
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::metadata::read_footer;
 use crate::utils::read_at::SharedReadAt;
@@ -15,6 +14,7 @@ use crate::{
 };
 use arrow::array::{RecordBatch, RecordBatchReader};
 use arrow::datatypes::{Schema, SchemaRef};
+use futures::{StreamExt, stream};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
 use parquet::DecodeResult;
@@ -523,6 +523,12 @@ impl<'a> RemoteDecoder<'a> {
     }
 }
 
+/// Divide speculative reads among open files instead of multiplying 64 MiB by up to 100.
+/// Every active decoder can still fetch the row group it needs to make progress.
+fn read_ahead_budget(files: usize) -> u64 {
+    READ_AHEAD_BYTES / files.max(1) as u64
+}
+
 /// Read all of a remote file that `options` asks for, as [`ParquetFile::read_all`] does.
 async fn read_remote_file(
     store: Arc<dyn ObjectStore>,
@@ -861,23 +867,16 @@ impl ParquetFile {
 impl ParquetDataset {
     /// Read every file of the dataset (in the order `files()` lists them) at once.
     ///
-    /// Files are read one after the other, each as [`ParquetFile::read_all`] does. All of them must
+    /// Each file is read as [`ParquetFile::read_all`] does. All of them must
     /// produce the same schema, which they do whenever `options.schema` is given; otherwise a file
     /// that differs is an error that suggests passing one. A dataset without files yields no
     /// batches and `options.schema`, or an empty schema without one.
     pub fn read_all(&self, options: &ReadOptions) -> Result<ReadBatches, DiscoParquetError> {
+        let paths = self.traverse()?;
+        let options = Arc::new(options.clone());
         let mut schema: Option<SchemaRef> = None;
         let mut batches = Vec::new();
-        for path in self.traverse()?.iter() {
-            let file = match &self.source {
-                DatasetSource::Local(_) => ParquetFile::new(path.clone())?,
-                DatasetSource::Remote(s) => ParquetFile::from_remote(RemoteFile {
-                    store: Arc::clone(&s.store),
-                    path: key_from_path(path)?.to_owned(),
-                    content_length: None,
-                }),
-            };
-            let read = file.read_all(options.clone())?;
+        let mut append = |path: &Path, read: ReadBatches| {
             match &schema {
                 None => schema = Some(read.schema),
                 Some(expected) if *expected != read.schema => {
@@ -893,6 +892,40 @@ impl ParquetDataset {
                 Some(_) => {}
             }
             batches.extend(read.batches);
+            Ok(())
+        };
+        if let DatasetSource::Remote(s) = &self.source {
+            // Only spawn work inside the window. `buffered` yields in listing order, so errors
+            // and schema mismatches are deterministic and stop scheduling further reads.
+            let limit = self.max_concurrent_io_ops;
+            let budget = read_ahead_budget(limit.min(paths.len()));
+            let handle = runtime_handle();
+            let mut reads = stream::iter(paths.iter())
+                .map(|path| {
+                    let options = Arc::clone(&options);
+                    let store = Arc::clone(&s.store);
+                    let key = key_from_path(path).map(ObjectStorePath::from);
+                    let task = handle.spawn(async move {
+                        let key = key?;
+                        let footer =
+                            FileFooter::remote(&store, &key, None, ArrowReaderOptions::default())
+                                .await?;
+                        read_remote_file(store, key, &footer, &options, budget).await
+                    });
+                    AbortOnDropHandle::new(task)
+                })
+                .buffered(limit.max(1));
+            block_on(async {
+                for path in paths.iter() {
+                    let read = reads.next().await.expect("one task per path")??;
+                    append(path, read)?;
+                }
+                Ok::<_, DiscoParquetError>(())
+            })?;
+        } else {
+            for path in paths.iter() {
+                append(path, read_local_file(path, None, &options)?)?;
+            }
         }
         let schema = schema
             .unwrap_or_else(|| Arc::new(options.schema.clone().unwrap_or_else(Schema::empty)));

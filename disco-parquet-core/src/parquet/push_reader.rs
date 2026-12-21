@@ -709,6 +709,29 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_file_stops_scheduling_the_rest_of_the_dataset() {
+        use crate::parquet::parquet_dataset::ParquetDataset;
+        use crate::utils::runtime::block_on;
+        let (_, store) = counting_file(parquet_file(1));
+        for i in 0..10 {
+            let key = ObjectStorePath::from(format!("broken/{i}.parquet"));
+            block_on(store.put(&key, "not parquet".into())).unwrap();
+        }
+        let dataset = ParquetDataset::from_remote(
+            Arc::<CountingStore>::clone(&store),
+            "broken/".into(),
+            2,
+            None,
+            None,
+            0,
+            1,
+        )
+        .unwrap();
+        assert!(dataset.read_all(&ReadOptions::default()).is_err());
+        assert!((1..=2).contains(&store.gets.load(Ordering::SeqCst)));
+    }
+
+    #[test]
     fn page_indexes_are_read_from_every_source() {
         use crate::parquet::parquet_file::ParquetFile;
         use parquet::file::metadata::PageIndexPolicy;
