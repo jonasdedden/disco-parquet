@@ -422,5 +422,4 @@ mod tests {
         let elapsed = read_slow_dataset(2);
         assert!(elapsed >= one_second, "the read took {elapsed:?}");
     }
-
 }
