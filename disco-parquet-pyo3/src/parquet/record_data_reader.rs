@@ -13,6 +13,7 @@ use disco_parquet_core::parquet::schemas::coerce_record_batch_to_explicit_schema
 use pyo3::exceptions::PyValueError;
 #[cfg(feature = "experimental-inspect")]
 use pyo3::inspect::PyStaticExpr;
+use pyo3::sync::MutexExt;
 #[cfg(feature = "experimental-inspect")]
 use pyo3::type_hint_identifier;
 use pyo3::types::{PyCapsule, PyCapsuleMethods};
@@ -21,7 +22,7 @@ use pyo3::{
     pymethods,
 };
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A PyCapsule of the Arrow PyCapsule interface, typed as `typing_extensions.CapsuleType`.
 ///
@@ -74,59 +75,45 @@ impl BatchSource for DatasetRecordBatchIterator {
     }
 }
 
-/// The state shared by both Python iterator classes: the core iterator until it is exported as an
-/// Arrow stream, and its schema once it is known.
-struct BatchIteratorState<T> {
-    /// `None` once `__arrow_c_stream__` has handed the iterator over to a stream.
-    inner: Option<T>,
-    schema: Option<SchemaRef>,
+/// A Python iterator's core iterator, until `__arrow_c_stream__` hands it over to a stream.
+enum State<T> {
+    Active(T),
+    Exported(SchemaRef),
 }
 
-impl<T: BatchSource> BatchIteratorState<T> {
-    const fn new(inner: T) -> Self {
-        Self {
-            inner: Some(inner),
-            schema: None,
-        }
-    }
-
-    fn active(&mut self) -> PyResult<&mut T> {
-        self.inner.as_mut().ok_or_else(consumed_error)
-    }
-
-    /// Pull the next batch with the GIL released.
-    ///
-    /// The GIL is dropped for the duration of the (blocking) pull so that tokio worker threads,
-    /// which may need to acquire it via pyo3-log, can make progress.
+impl<T: BatchSource> State<T> {
+    /// Pull the next batch with the GIL released, so that tokio workers logging via pyo3-log run.
     fn next(&mut self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
-        let iter = self.active()?;
+        let Self::Active(iter) = self else {
+            return Err(consumed_error());
+        };
         py.detach(|| iter.next())
             .transpose()
             .into_py()
-            .map(|maybe_batch| maybe_batch.map(PyArrow))
+            .map(|b| b.map(PyArrow))
     }
 
     fn schema(&mut self, py: Python<'_>) -> PyResult<SchemaRef> {
-        if let Some(schema) = &self.schema {
-            return Ok(Arc::clone(schema));
+        match self {
+            Self::Active(iter) => py.detach(|| iter.batch_schema()).into_py(),
+            Self::Exported(schema) => Ok(Arc::clone(schema)),
         }
-        let iter = self.active()?;
-        let schema = py.detach(|| iter.batch_schema()).into_py()?;
-        self.schema = Some(Arc::clone(&schema));
-        Ok(schema)
     }
 
     fn export<'py>(
         &mut self,
         py: Python<'py>,
-        requested_schema: Option<&Bound<'py, PyCapsule>>,
+        requested_schema: Option<ArrowCapsule<'py>>,
     ) -> PyResult<ArrowCapsule<'py>> {
         let schema = self.schema(py)?;
         let target = requested_schema
-            .map(import_schema_capsule)
+            .map(|capsule| import_schema_capsule(&capsule.0))
             .transpose()?
             .filter(|target| **target != *schema);
-        let iter = self.inner.take().ok_or_else(consumed_error)?;
+        let Self::Active(iter) = std::mem::replace(self, Self::Exported(Arc::clone(&schema)))
+        else {
+            return Err(consumed_error());
+        };
         let reader: Box<dyn RecordBatchReader + Send> = Box::new(BatchStream {
             iter,
             schema,
@@ -241,132 +228,79 @@ impl<T: BatchSource> RecordBatchReader for BatchStream<T> {
     }
 }
 
-/// Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
-///
-/// Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-/// (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-/// e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-/// `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-/// iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-/// cannot be used anymore afterwards.
-#[pyclass(unsendable, module = "disco.parquet")]
-#[pyo3(name = "DatasetRecordBatchIterator")]
-pub struct PyDatasetRecordBatchIterator(BatchIteratorState<DatasetRecordBatchIterator>);
+/// Defines a Python batch iterator class around a core iterator. Besides being a Python iterator,
+/// it implements the Arrow PyCapsule stream interface, so it can be handed to anything consuming
+/// Arrow streams (`pyarrow.table(...)`, `polars.from_arrow(...)`) without a Python-level loop.
+/// It may be used from any thread; exporting consumes it.
+macro_rules! batch_iterator {
+    ($(#[$doc:meta])* $py_name:literal, $name:ident, $inner:ty) => {
+        $(#[$doc])*
+        #[pyclass(frozen, module = "disco.parquet", name = $py_name)]
+        pub struct $name(Mutex<State<$inner>>);
 
-impl PyDatasetRecordBatchIterator {
-    pub const fn new(iterator: DatasetRecordBatchIterator) -> Self {
-        Self(BatchIteratorState::new(iterator))
-    }
+        impl $name {
+            pub const fn new(iterator: $inner) -> Self {
+                Self(Mutex::new(State::Active(iterator)))
+            }
+
+            /// Lock the state, detached while waiting: the holder may need the GIL to finish.
+            fn state(&self, py: Python<'_>) -> MutexGuard<'_, State<$inner>> {
+                self.0.lock_py_attached(py).unwrap_or_else(PoisonError::into_inner)
+            }
+        }
+
+        #[pymethods]
+        impl $name {
+            fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+                slf
+            }
+
+            fn __next__(&self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
+                self.state(py).next(py)
+            }
+
+            /// The schema of the batches this iterator yields, after column projection and
+            /// `schema=` coercion, known before the first batch is pulled. For a dataset without
+            /// `schema=`, the schema of the first file still to be read (empty without files).
+            #[getter]
+            fn schema(&self, py: Python<'_>) -> PyResult<PyArrow<Schema>> {
+                Ok(PyArrow(self.state(py).schema(py)?.as_ref().clone()))
+            }
+
+            /// Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
+            ///
+            /// This consumes the iterator: afterwards, `next()` and a second export raise
+            /// `ValueError`. The stream may be read from any thread. Errors while reading, and a
+            /// dataset batch whose layout differs from `schema`, are raised by the consumer.
+            ///
+            /// Args:
+            ///     requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would
+            ///         like. If it differs from `schema`, every batch is coerced to it as `schema=`
+            ///         coerces them.
+            ///
+            /// Returns:
+            ///     An `arrow_array_stream` PyCapsule.
+            #[pyo3(signature = (requested_schema=None))]
+            fn __arrow_c_stream__<'py>(
+                &self,
+                py: Python<'py>,
+                requested_schema: Option<ArrowCapsule<'py>>,
+            ) -> PyResult<ArrowCapsule<'py>> {
+                self.state(py).export(py, requested_schema)
+            }
+        }
+    };
 }
 
-#[pymethods]
-impl PyDatasetRecordBatchIterator {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
-        self.0.next(py)
-    }
-
-    /// The schema of the batches this iterator yields, after column projection and `schema=`
-    /// coercion.
-    ///
-    /// Available before the first batch is pulled. Without `schema=`, this is the schema of the
-    /// first file still to be read, which is the schema of every batch as long as the files of the
-    /// dataset agree; a dataset without files has an empty schema.
-    #[getter]
-    fn schema(&mut self, py: Python<'_>) -> PyResult<PyArrow<Schema>> {
-        self.0
-            .schema(py)
-            .map(|schema| PyArrow(schema.as_ref().clone()))
-    }
-
-    /// Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
-    ///
-    /// This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-    /// The stream may be read from any thread. Errors while reading are raised by the consumer of
-    /// the stream, as is a batch whose layout differs from the stream schema (possible in a dataset
-    /// whose files disagree and no `schema=` was given).
-    ///
-    /// Args:
-    ///     requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-    ///         If it differs from `schema`, every batch is coerced to it the same way `schema=`
-    ///         coerces them, and a batch that cannot be coerced is an error of the stream.
-    ///
-    /// Returns:
-    ///     An `arrow_array_stream` PyCapsule.
-    #[pyo3(signature = (requested_schema=None))]
-    fn __arrow_c_stream__<'py>(
-        &mut self,
-        py: Python<'py>,
-        requested_schema: Option<ArrowCapsule<'py>>,
-    ) -> PyResult<ArrowCapsule<'py>> {
-        self.0
-            .export(py, requested_schema.as_ref().map(|capsule| &capsule.0))
-    }
-}
-
-/// Batched iterator over pyarrow RecordBatch objects for Parquet Files.
-///
-/// Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-/// (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-/// e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-/// `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-/// iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-/// cannot be used anymore afterwards.
-#[pyclass(unsendable, module = "disco.parquet")]
-#[pyo3(name = "FileRecordBatchIterator")]
-pub struct PyFileRecordBatchIterator(BatchIteratorState<FileRecordBatchIterator>);
-
-impl PyFileRecordBatchIterator {
-    pub const fn new(iterator: FileRecordBatchIterator) -> Self {
-        Self(BatchIteratorState::new(iterator))
-    }
-}
-
-#[pymethods]
-impl PyFileRecordBatchIterator {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
-        self.0.next(py)
-    }
-
-    /// The schema of the batches this iterator yields, after column projection and `schema=`
-    /// coercion.
-    ///
-    /// Available before the first batch is pulled; for a remote file without `schema=` this reads
-    /// the footer if it is not cached yet.
-    #[getter]
-    fn schema(&mut self, py: Python<'_>) -> PyResult<PyArrow<Schema>> {
-        self.0
-            .schema(py)
-            .map(|schema| PyArrow(schema.as_ref().clone()))
-    }
-
-    /// Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
-    ///
-    /// This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-    /// The stream may be read from any thread. Errors while reading are raised by the consumer of
-    /// the stream.
-    ///
-    /// Args:
-    ///     requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-    ///         If it differs from `schema`, every batch is coerced to it the same way `schema=`
-    ///         coerces them, and a batch that cannot be coerced is an error of the stream.
-    ///
-    /// Returns:
-    ///     An `arrow_array_stream` PyCapsule.
-    #[pyo3(signature = (requested_schema=None))]
-    fn __arrow_c_stream__<'py>(
-        &mut self,
-        py: Python<'py>,
-        requested_schema: Option<ArrowCapsule<'py>>,
-    ) -> PyResult<ArrowCapsule<'py>> {
-        self.0
-            .export(py, requested_schema.as_ref().map(|capsule| &capsule.0))
-    }
-}
+batch_iterator!(
+    /// Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
+    "DatasetRecordBatchIterator",
+    PyDatasetRecordBatchIterator,
+    DatasetRecordBatchIterator
+);
+batch_iterator!(
+    /// Batched iterator over pyarrow RecordBatch objects for Parquet Files.
+    "FileRecordBatchIterator",
+    PyFileRecordBatchIterator,
+    FileRecordBatchIterator
+);

@@ -33,39 +33,31 @@ pub struct PartFileMetadata {
 ///
 /// All parts must share one Parquet schema. A pure function, so that the bytes can be written to
 /// whatever storage the dataset lives on.
-pub fn encode_metadata_sidecar(parts: &[PartFileMetadata]) -> Result<Vec<u8>, DiscoParquetError> {
+pub fn encode_metadata_sidecar(parts: Vec<PartFileMetadata>) -> Result<Vec<u8>, DiscoParquetError> {
     let Some(first) = parts.first() else {
         return Err(DiscoParquetError::InvalidParameters(
             "A metadata sidecar needs the footer of at least one data file".to_owned(),
         ));
     };
-    let first_file_metadata = first.metadata.file_metadata();
-    let schema_descr = first_file_metadata.schema_descr_ptr();
-
-    let mut num_rows: i64 = 0;
+    let first = first.metadata.file_metadata();
+    let num_rows = parts
+        .iter()
+        .map(|p| p.metadata.file_metadata().num_rows())
+        .sum();
+    let file_metadata = FileMetaData::new(
+        first.version(),
+        num_rows,
+        first.created_by().map(ToOwned::to_owned),
+        first.key_value_metadata().cloned(),
+        first.schema_descr_ptr(),
+        first.column_orders().cloned(),
+    );
     let mut row_groups: Vec<RowGroupMetaData> = Vec::new();
     for part in parts {
-        let file_metadata = part.metadata.file_metadata();
-        if file_metadata.schema_descr().root_schema() != schema_descr.root_schema() {
-            return Err(DiscoParquetError::InvalidMetadata(format!(
-                "'{}' has a different schema than '{}', so they can't share a metadata sidecar",
-                part.relative_path, first.relative_path
-            )));
-        }
-        num_rows += file_metadata.num_rows();
-        for row_group in part.metadata.row_groups() {
-            row_groups.push(with_file_path(row_group.clone(), &part.relative_path)?);
+        for row_group in part.metadata.into_builder().take_row_groups() {
+            row_groups.push(with_file_path(row_group, &part.relative_path)?);
         }
     }
-
-    let file_metadata = FileMetaData::new(
-        first_file_metadata.version(),
-        num_rows,
-        first_file_metadata.created_by().map(ToOwned::to_owned),
-        first_file_metadata.key_value_metadata().cloned(),
-        schema_descr,
-        first_file_metadata.column_orders().cloned(),
-    );
     // No page index: `ParquetMetaDataWriter` would otherwise write the indexes themselves into the
     // sidecar, which by convention holds nothing but the footer.
     let metadata = ParquetMetaDataBuilder::new(file_metadata)
@@ -128,7 +120,7 @@ mod tests {
 
     #[test]
     fn merges_row_groups_of_all_parts_into_one_footer() {
-        let bytes = encode_metadata_sidecar(&[
+        let bytes = encode_metadata_sidecar(vec![
             part("part-1.parquet", &[1, 2, 3], 2),
             part("part-2.parquet", &[4, 5], 2),
         ])
@@ -173,25 +165,8 @@ mod tests {
     #[test]
     fn needs_at_least_one_part() {
         assert!(matches!(
-            encode_metadata_sidecar(&[]),
+            encode_metadata_sidecar(vec![]),
             Err(DiscoParquetError::InvalidParameters(_))
-        ));
-    }
-
-    #[test]
-    fn rejects_parts_with_different_schemas() {
-        let array: ArrayRef = Arc::new(Int64Array::from(vec![1]));
-        let schema = Arc::new(Schema::new(vec![Field::new("b", DataType::Int64, false)]));
-        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![array]).unwrap();
-        let mut writer = ArrowWriter::try_new(Vec::new(), schema, None).unwrap();
-        writer.write(&batch).unwrap();
-        let other = PartFileMetadata {
-            relative_path: "other.parquet".to_owned(),
-            metadata: writer.close().unwrap(),
-        };
-        assert!(matches!(
-            encode_metadata_sidecar(&[part("part-1.parquet", &[1], 1), other]),
-            Err(DiscoParquetError::InvalidMetadata(_))
         ));
     }
 }

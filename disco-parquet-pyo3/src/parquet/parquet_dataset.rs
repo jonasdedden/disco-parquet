@@ -12,14 +12,13 @@ use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::PyParquetMetadata;
-use crate::parquet::parquet_file::into_table;
+use crate::parquet::parquet_file::{into_table, read_options};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
-use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 
 /// Reader for a directory of parquet files (a parquet dataset).
 ///
@@ -208,7 +207,7 @@ impl PyParquetDataset {
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
-        let options = Self::read_options(batch_size, column_names, schema, row_selection);
+        let options = read_options(None, batch_size, column_names, schema, row_selection, None);
         py.detach(|| {
             self.0
                 .read_row_batches(options)
@@ -247,7 +246,7 @@ impl PyParquetDataset {
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyArrow<Table>> {
         // No `batch_size`: `read_all` then sizes the table's chunks by row group.
-        let options = Self::read_options(None, column_names, schema, row_selection);
+        let options = read_options(None, None, column_names, schema, row_selection, None);
         py.detach(|| into_table(self.0.read_all(&options)))
     }
 
@@ -305,31 +304,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyDatasetSource {
 pub fn reject_storage_options(storage_options: Option<&HashMap<String, String>>) -> PyResult<()> {
     if storage_options.is_some_and(|options| !options.is_empty()) {
         return Err(PyValueError::new_err(
-            "`storage_options` only apply to a URL source, not to a local path",
+            "`storage_options` only apply to a URL source",
         ));
     }
     Ok(())
-}
-
-impl PyParquetDataset {
-    /// The read request the reading methods' keyword arguments describe.
-    ///
-    /// Every reading method builds its `ReadOptions` here, so that an option is threaded through
-    /// in exactly one place.
-    fn read_options(
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<PyArrow<Schema>>,
-        row_selection: Option<PyRowSelection>,
-    ) -> ReadOptions {
-        ReadOptions {
-            batch_size,
-            column_names,
-            schema: schema.map(|py_schema| py_schema.0),
-            row_selection: row_selection.map(|sel| sel.0),
-            ..Default::default()
-        }
-    }
 }
 
 /// `metadata_sidecar_file`: a path to the sidecar file, or whether to use the default one.

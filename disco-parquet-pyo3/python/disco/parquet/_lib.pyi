@@ -44,13 +44,9 @@ class ColumnChunkMetadata:
     @property
     def compression(self, /) -> str:
         """
-        Compression codec of the column chunk, spelled as pyarrow spells it: `"UNCOMPRESSED"`,
-        `"SNAPPY"`, `"GZIP"`, `"LZO"`, `"BROTLI"`, `"LZ4"` (the `LZ4_RAW` codec), `"ZSTD"`, or
-        `"LZ4_LEGACY"` for the deprecated Hadoop-framed `LZ4` codec, which pyarrow calls
-        `"UNKNOWN"`.
-
-        Unlike `ParquetMetadata.column_compression`, which names codecs as `Compression` does
-        (lowercase, `"uncompressed"`, `"lz4"`, `"lz4_legacy"`, ...).
+        Compression codec of the column chunk, spelled as pyarrow spells it (`"SNAPPY"`, `"LZ4"`
+        for `LZ4_RAW`, ...), except for the deprecated Hadoop-framed `LZ4`: `"LZ4_LEGACY"`, where
+        pyarrow says `"UNKNOWN"`. The names of `Compression`, in upper case.
         """
     @property
     def data_page_offset(self, /) -> int:
@@ -182,27 +178,19 @@ class Compression:
 class DatasetRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
-
-    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-    cannot be used anymore afterwards.
     """
     def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
         """
         Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
 
-        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-        The stream may be read from any thread. Errors while reading are raised by the consumer of
-        the stream, as is a batch whose layout differs from the stream schema (possible in a dataset
-        whose files disagree and no `schema=` was given).
+        This consumes the iterator: afterwards, `next()` and a second export raise
+        `ValueError`. The stream may be read from any thread. Errors while reading, and a
+        dataset batch whose layout differs from `schema`, are raised by the consumer.
 
         Args:
-            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-                If it differs from `schema`, every batch is coerced to it the same way `schema=`
-                coerces them, and a batch that cannot be coerced is an error of the stream.
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would
+                like. If it differs from `schema`, every batch is coerced to it as `schema=`
+                coerces them.
 
         Returns:
             An `arrow_array_stream` PyCapsule.
@@ -212,12 +200,9 @@ class DatasetRecordBatchIterator:
     @property
     def schema(self, /) -> Schema:
         """
-        The schema of the batches this iterator yields, after column projection and `schema=`
-        coercion.
-
-        Available before the first batch is pulled. Without `schema=`, this is the schema of the
-        first file still to be read, which is the schema of every batch as long as the files of the
-        dataset agree; a dataset without files has an empty schema.
+        The schema of the batches this iterator yields, after column projection and
+        `schema=` coercion, known before the first batch is pulled. For a dataset without
+        `schema=`, the schema of the first file still to be read (empty without files).
         """
 
 @final
@@ -246,26 +231,19 @@ class EnabledStatistics:
 class FileRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Files.
-
-    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-    cannot be used anymore afterwards.
     """
     def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
         """
         Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
 
-        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-        The stream may be read from any thread. Errors while reading are raised by the consumer of
-        the stream.
+        This consumes the iterator: afterwards, `next()` and a second export raise
+        `ValueError`. The stream may be read from any thread. Errors while reading, and a
+        dataset batch whose layout differs from `schema`, are raised by the consumer.
 
         Args:
-            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-                If it differs from `schema`, every batch is coerced to it the same way `schema=`
-                coerces them, and a batch that cannot be coerced is an error of the stream.
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would
+                like. If it differs from `schema`, every batch is coerced to it as `schema=`
+                coerces them.
 
         Returns:
             An `arrow_array_stream` PyCapsule.
@@ -275,11 +253,9 @@ class FileRecordBatchIterator:
     @property
     def schema(self, /) -> Schema:
         """
-        The schema of the batches this iterator yields, after column projection and `schema=`
-        coercion.
-
-        Available before the first batch is pulled; for a remote file without `schema=` this reads
-        the footer if it is not cached yet.
+        The schema of the batches this iterator yields, after column projection and
+        `schema=` coercion, known before the first batch is pulled. For a dataset without
+        `schema=`, the schema of the first file still to be read (empty without files).
         """
 
 @final
@@ -662,7 +638,7 @@ class ParquetFile:
             seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
             and the column chunks a read needs, so it must stay open while the `ParquetFile` is
             used, and its position is moved by every read. A file-like object that cannot seek
-            is read completely, here, from its start. A text-mode stream or one that cannot be
+            is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
             `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
@@ -789,19 +765,11 @@ class ParquetFile:
     def read_row_groups(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex], *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
         """
         Read the given row groups as one `pyarrow.Table`, like
-        `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
+        `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`; see
+        `read` for the other arguments.
 
         Args:
             row_group_ids: The ids of the row groups to read, in the order to read them in.
-            column_names: An optional list of column names to load. Defaults to None, which means
-                every column is loaded.
-            schema: An optional schema to which to coerce the data, if possible. In the
-                case that the explicit schema differs in unresolvable ways from the contents of
-                the actual file's data, this will result in a SchemaCoercionError.
-            row_selection: An optional RowSelection to specify which rows to read, relative to the
-                concatenation of the row groups in `row_group_ids`.
-            row_selection_policy: [Experimental] Configure how row selections should be materialised
-                during execution.
 
         Returns:
             The rows of the given row groups as a `pyarrow.Table`.

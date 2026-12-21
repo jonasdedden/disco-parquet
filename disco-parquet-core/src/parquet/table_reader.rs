@@ -153,7 +153,7 @@ impl FilePlan {
                 LocalFileRecordBatchReader::new(file.clone(), metadata, part)?.collect()
             }
             PartSource::Reader(reader) => {
-                LocalFileRecordBatchReader::try_from_reader(reader.clone(), Some(metadata), part)?
+                LocalFileRecordBatchReader::try_from_reader(Arc::clone(reader), metadata, part)?
                     .collect()
             }
             PartSource::Remote { .. } => unreachable!("remote parts are read asynchronously"),
@@ -260,12 +260,7 @@ impl ParquetFile {
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
-                // A small file came whole with its footer.
-                let reader = footer
-                    .tail
-                    .as_ref()
-                    .map_or_else(|| reader.clone(), |tail| tail.data.clone().into());
-                let source = PartSource::Reader(reader);
+                let source = PartSource::Reader(footer.source(reader));
                 (
                     source,
                     footer.metadata.clone(),
@@ -384,7 +379,8 @@ impl ParquetDataset {
             Ok(())
         })?;
         let schema = schema
-            .unwrap_or_else(|| Arc::new(options.schema.clone().unwrap_or_else(Schema::empty)));
+            .or_else(|| options.schema.clone())
+            .unwrap_or_else(|| Arc::new(Schema::empty()));
         Ok(ReadBatches { schema, batches })
     }
 }

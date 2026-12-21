@@ -7,7 +7,6 @@ use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
-use parquet::file::reader::Length;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -65,7 +64,7 @@ pub(crate) fn read_footer(
     reader: &SharedReadAt,
     options: &ArrowReaderOptions,
 ) -> Result<(ParquetMetaData, Option<Bytes>), DiscoParquetError> {
-    let size = reader.len();
+    let size = reader.size();
     let mut fetch = FOOTER_PREFETCH.min(size);
     loop {
         let length = usize::try_from(fetch).map_err(|_| {

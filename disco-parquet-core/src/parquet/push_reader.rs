@@ -34,11 +34,6 @@ use tokio_util::task::AbortOnDropHandle;
 /// fixed.
 pub const MAX_COALESCE_GAP: u64 = object_store::OBJECT_STORE_COALESCE_DEFAULT;
 
-/// `ranges`, sorted and merged where they overlap or are at most `max_gap` apart.
-pub fn coalesce_ranges(ranges: &[Range<u64>], max_gap: u64) -> Vec<Range<u64>> {
-    merge_ranges(ranges.to_vec(), max_gap)
-}
-
 fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64) -> Vec<Range<u64>> {
     sorted.retain(|r| !r.is_empty());
     sorted.sort_unstable_by_key(|r| r.start);
@@ -54,35 +49,15 @@ fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64) -> Vec<Range<u64>> {
 
 /// Read `ranges` from `source`, one read per run of nearby ranges, and return each range's bytes
 /// (slices of the runs read, not copies).
-pub fn read_ranges(
-    source: &SharedReadAt,
-    ranges: &[Range<u64>],
-) -> Result<Vec<Bytes>, DiscoParquetError> {
-    let runs = coalesce_ranges(ranges, MAX_COALESCE_GAP);
-    let fetched = runs
-        .iter()
-        .map(|run| {
-            let length = usize::try_from(run.end - run.start).map_err(|_| {
-                DiscoParquetError::InvalidParameters(format!("range {run:?} is too large"))
-            })?;
-            Ok((run.start, source.bytes_at(run.start, length)?))
-        })
-        .collect::<Result<Vec<(u64, Bytes)>, DiscoParquetError>>()?;
-    Ok(ranges
-        .iter()
-        .map(|range| {
-            if range.is_empty() {
-                return Bytes::new();
-            }
-            // Every non-empty range lies within exactly one run: the runs cover all ranges and are
-            // separated by gaps.
-            let index = fetched.partition_point(|(start, _)| *start <= range.start);
-            let (start, data) = &fetched[index - 1];
-            let offset = usize::try_from(range.start - start).expect("within a run");
-            let length = usize::try_from(range.end - range.start).expect("within a run");
-            data.slice(offset..offset + length)
-        })
-        .collect())
+fn read_ranges(source: &SharedReadAt, ranges: &[Range<u64>]) -> std::io::Result<Vec<Bytes>> {
+    let read = |run: Range<u64>| {
+        std::future::ready(source.bytes_at(run.start, (run.end - run.start) as usize))
+    };
+    futures::executor::block_on(object_store::coalesce_ranges(
+        ranges,
+        read,
+        MAX_COALESCE_GAP,
+    ))
 }
 
 /// Decodes record batches with a [`ParquetPushDecoder`], reading the data it asks for from a
@@ -389,7 +364,7 @@ impl ReadAhead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parquet::record_data_reader::{LocalFileRecordBatchReader, ReadOptions};
+    use crate::parquet::record_data_reader::ReadOptions;
     use crate::utils::read_at::ReadAt;
     use arrow::array::{Int64Array, StringArray};
     use arrow::datatypes::{DataType, Field, Schema};
@@ -402,12 +377,12 @@ mod tests {
     #[test]
     fn coalescing_merges_close_and_overlapping_ranges() {
         assert_eq!(
-            coalesce_ranges(&[20..30, 0..10, 12..15, 100..110, 5..8, 40..40], 2),
+            merge_ranges(vec![20..30, 0..10, 12..15, 100..110, 5..8, 40..40], 2),
             vec![0..15, 20..30, 100..110]
         );
-        assert_eq!(coalesce_ranges(&[0..10, 11..20], 0), vec![0..10, 11..20]);
-        assert_eq!(coalesce_ranges(&[0..10, 10..20], 0), vec![0..20]);
-        assert!(coalesce_ranges(&[], 5).is_empty());
+        assert_eq!(merge_ranges(vec![0..10, 11..20], 0), vec![0..10, 11..20]);
+        assert_eq!(merge_ranges(vec![0..10, 10..20], 0), vec![0..20]);
+        assert!(merge_ranges(vec![], 5).is_empty());
     }
 
     /// A source over a buffer that counts its reads.
@@ -421,9 +396,9 @@ mod tests {
             self.data.len() as u64
         }
 
-        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
             self.reads.fetch_add(1, Ordering::Relaxed);
-            self.data.read_at(offset, buf)
+            self.data.bytes_at(offset, length)
         }
     }
 
@@ -434,7 +409,7 @@ mod tests {
             data: data.clone(),
             reads: AtomicUsize::new(0),
         });
-        let shared = SharedReadAt::from_arc(Arc::<Counting>::clone(&source));
+        let shared = Arc::<Counting>::clone(&source) as SharedReadAt;
         let ranges = [100..200, 0..50, 210..300, 9_000..9_100, 150..160, 7..7];
         let got = read_ranges(&shared, &ranges).unwrap();
         for (range, bytes) in ranges.iter().zip(&got) {
@@ -473,12 +448,11 @@ mod tests {
             data: parquet_file(5),
             reads: AtomicUsize::new(0),
         });
-        let reader = LocalFileRecordBatchReader::try_from_reader(
-            SharedReadAt::from_arc(Arc::<Counting>::clone(&source)),
-            None,
-            Arc::new(ReadOptions::default()),
-        )
-        .unwrap();
+        let file = crate::parquet::parquet_file::ParquetFile::from_reader(
+            Arc::<Counting>::clone(&source),
+            "<counting>",
+        );
+        let reader = file.iter_row_batches(ReadOptions::default()).unwrap();
         let rows: usize = reader.map(|batch| batch.unwrap().num_rows()).sum();
         assert_eq!(rows, 5000);
         // Pages of 100 rows: the synchronous reader made two reads per page, 100 per column.
@@ -491,7 +465,7 @@ mod tests {
             data: parquet_file(1),
             reads: AtomicUsize::new(0),
         });
-        let shared = SharedReadAt::from_arc(Arc::<Counting>::clone(&source));
+        let shared = Arc::<Counting>::clone(&source) as SharedReadAt;
         let small = crate::utils::metadata::read_footer(&shared, &Default::default())
             .unwrap()
             .0;
@@ -503,7 +477,7 @@ mod tests {
             data: parquet_file(2000),
             reads: AtomicUsize::new(0),
         });
-        let shared = SharedReadAt::from_arc(Arc::<Counting>::clone(&wide));
+        let shared = Arc::<Counting>::clone(&wide) as SharedReadAt;
         let metadata = crate::utils::metadata::read_footer(&shared, &Default::default())
             .unwrap()
             .0;

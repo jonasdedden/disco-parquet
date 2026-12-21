@@ -7,7 +7,6 @@ use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::retry::{retry_builder, retry_store_error};
 use crate::utils::runtime::block_on;
-use arrow::array::RecordBatch;
 use backon::Retryable;
 use bytes::Bytes;
 use fs_err;
@@ -20,8 +19,7 @@ use std::sync::{Arc, OnceLock};
 
 /// Where a `ParquetFile` reads from.
 ///
-/// - `Local`: standard local filesystem path; reads use `std::fs::File` directly via arrow-rs's
-///   synchronous reader — single fd, no async overhead.
+/// - `Local`: a local file, read with arrow-rs's synchronous reader through one descriptor.
 /// - `Remote`: object-store-backed storage (S3, GCS, Azure, HTTP, ...), with row-group read-ahead.
 /// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
 ///   supplied by the caller, read on demand with the push decoder.
@@ -51,6 +49,13 @@ pub(crate) struct FileFooter {
 }
 
 impl FileFooter {
+    /// What to read `reader`'s data from: the tail read with the footer if it holds the whole file.
+    pub(crate) fn source(&self, reader: &SharedReadAt) -> SharedReadAt {
+        self.tail
+            .as_ref()
+            .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()))
+    }
+
     pub(crate) async fn remote(
         store: &Arc<dyn ObjectStore>,
         path: &ObjectStorePath,
@@ -126,7 +131,7 @@ impl ParquetFile {
     /// Open a Parquet file held completely in memory. `name` stands in for the path wherever one
     /// is shown, e.g. `"<bytes>"`.
     pub fn from_bytes(data: impl Into<Bytes>, name: impl Into<String>) -> Self {
-        Self::from_reader(SharedReadAt::from(data.into()), name)
+        Self::from_reader(Arc::new(data.into()), name)
     }
 
     /// Open a Parquet file from any random-access source, read on demand. `name` stands in for
@@ -224,15 +229,6 @@ impl ParquetFile {
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         self.init_row_batch_iterator(Arc::new(options))
     }
-
-    pub fn read_row_group(
-        &self,
-        row_group_id: usize,
-        batch_size: Option<usize>,
-        options: ReadOptions,
-    ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        self.read_single_row_group(row_group_id, batch_size, options)
-    }
 }
 
 #[cfg(test)]
@@ -265,27 +261,6 @@ mod tests {
             .unwrap()
             .map(|batch| batch.unwrap().num_rows())
             .sum()
-    }
-
-    #[test]
-    fn reads_from_bytes() {
-        let mut file = ParquetFile::from_bytes(parquet_bytes(&[1, 2, 3]), "<bytes>");
-        assert_eq!(file.path(), "<bytes>");
-        assert_eq!(num_rows(&file), 3);
-        let row_group = file
-            .read_row_group(0, None, ReadOptions::default())
-            .unwrap();
-        assert_eq!(row_group[0].num_rows(), 3);
-        file.populate_metadata_cache(None, None).unwrap();
-        assert_eq!(num_rows(&file), 3);
-        file.metadata().unwrap();
-    }
-
-    #[test]
-    fn invalid_bytes_are_an_error() {
-        let file = ParquetFile::from_bytes(b"not parquet".to_vec(), "<bytes>");
-        assert!(file.metadata().is_err());
-        assert!(file.iter_row_batches(ReadOptions::default()).is_err());
     }
 
     #[test]

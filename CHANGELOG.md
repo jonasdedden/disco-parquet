@@ -105,6 +105,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- The batch iterators of `read_row_batches()` can be iterated, and exported with
+  `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
+  panicked.
+- Footer statistics of string, binary and unsigned integer columns are no longer reported if they
+  are only in the deprecated `min`/`max` fields: old writers computed those with a signed
+  comparison, so they can be wrong. pyarrow withholds them as well. Decimal statistics wider than
+  128 bits are no longer truncated.
+- The `_metadata` sidecar writer no longer keeps every part file's page index in memory until
+  `close()`.
 - `ParquetFile.read()`, `ParquetFile.read_row_groups()` and `ParquetDataset.read()` decode the row
   groups of a file, and the files of a local dataset, in parallel (up to four at once locally,
   eight for a remote file), so that a single large file no longer decodes on one thread. Set
@@ -221,6 +230,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- `ParquetFile.read_row_group()` with a `row_selection` that selects no rows returns an empty table
+  with the file's schema, as `read()` does, instead of raising.
 - A `bytes` argument to `ParquetFile(...)` is now read as the file's contents. Before, it was
   taken as a path (via `os.fspath`); pass a `str` or `pathlib.Path` for that instead.
 - **Breaking change**: `ParquetFile.from_s3`, `ParquetDataset.from_s3` and `S3Config` are gone:

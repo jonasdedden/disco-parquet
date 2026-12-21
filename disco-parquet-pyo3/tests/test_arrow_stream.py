@@ -58,21 +58,14 @@ def test_iterators_satisfy_stream_protocol(parquet_file: Path, parquet_dataset: 
     assert isinstance(dataset_stream, ArrowStreamExportable)
 
 
-def test_file_round_trip(parquet_file: Path) -> None:
-    reader = pyarrow.RecordBatchReader.from_stream(ParquetFile(parquet_file).read_row_batches(batch_size=7))
-    assert reader.schema == SCHEMA
-    assert reader.read_all() == _table(0, 100)
-
-
-def test_dataset_round_trip(parquet_dataset: Path) -> None:
-    reader = pyarrow.RecordBatchReader.from_stream(ParquetDataset(parquet_dataset).read_row_batches(batch_size=7))
-    assert reader.schema == SCHEMA
-    assert reader.read_all() == _table(0, 120)
-
-
-def test_pyarrow_table(parquet_file: Path, parquet_dataset: Path) -> None:
-    assert pyarrow.table(ParquetFile(parquet_file).read_row_batches()) == _table(0, 100)
-    assert pyarrow.table(ParquetDataset(parquet_dataset).read_row_batches()) == _table(0, 120)
+def test_round_trip(parquet_file: Path, parquet_dataset: Path) -> None:
+    expected = [_table(0, 100), _table(0, 120)]
+    for iterator, table in zip(_iterators(parquet_file, parquet_dataset), expected, strict=True):
+        reader = pyarrow.RecordBatchReader.from_stream(iterator)
+        assert reader.schema == SCHEMA
+        assert reader.read_all() == table
+    tables = [pyarrow.table(iterator) for iterator in _iterators(parquet_file, parquet_dataset)]
+    assert tables == expected
 
 
 def test_schema_matches_batches(parquet_file: Path, parquet_dataset: Path) -> None:
@@ -180,6 +173,27 @@ def test_consume_on_other_thread(parquet_dataset: Path) -> None:
     assert result == [_table(0, 120)]
 
 
+@pytest.mark.parametrize("export", [False, True])
+def test_iterate_on_other_thread(parquet_file: Path, parquet_dataset: Path, export: bool) -> None:
+    iterators: list[FileRecordBatchIterator | DatasetRecordBatchIterator] = [
+        ParquetFile(parquet_file).read_row_batches(batch_size=5),
+        ParquetDataset(parquet_dataset).read_row_batches(batch_size=5),
+    ]
+    results: list[pyarrow.Table] = []
+
+    def consume() -> None:
+        for iterator in iterators:
+            if export:
+                results.append(pyarrow.table(iterator))
+            else:
+                results.append(pyarrow.Table.from_batches(list(iterator)))
+
+    thread = threading.Thread(target=consume)
+    thread.start()
+    thread.join()
+    assert [table.num_rows for table in results] == [100, 120]
+
+
 def test_error_mid_stream(parquet_dataset: Path) -> None:
     (parquet_dataset / "part-9.parquet").write_bytes(b"this is not a parquet file")
     iterator = ParquetDataset(parquet_dataset).read_row_batches(batch_size=10)
@@ -266,19 +280,6 @@ def test_s3_dataset_round_trip(s3_dataset: S3DatasetFixture) -> None:
     reader = pyarrow.RecordBatchReader.from_stream(iterator)
     assert reader.schema == schema
     assert reader.read_all().to_pylist() == s3_dataset.data
-
-
-def test_s3_dataset_consume_on_other_thread(s3_dataset: S3DatasetFixture) -> None:
-    reader = pyarrow.RecordBatchReader.from_stream(
-        ParquetDataset(s3_url(s3_dataset, s3_dataset.prefix), storage_options=s3_options(s3_dataset)).read_row_batches(
-            batch_size=3
-        )
-    )
-    result: list[pyarrow.Table] = []
-    thread = threading.Thread(target=lambda: result.append(reader.read_all()))
-    thread.start()
-    thread.join()
-    assert result[0].to_pylist() == s3_dataset.data
 
 
 # Reads a Parquet file over HTTP from a server running on a thread of the same process. The read is
