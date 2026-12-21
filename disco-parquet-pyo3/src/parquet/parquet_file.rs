@@ -61,12 +61,12 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
             return Ok(Self::Path(obj.extract()?));
         }
         if let Ok(data) = buffer_to_bytes(obj) {
-            return Ok(Self::Reader(data.into(), "<bytes>"));
+            return Ok(Self::Reader(Arc::new(data), "<bytes>"));
         }
         if obj.hasattr(intern!(py, "read"))? {
             return match PyBinaryReadSeek::py_new(obj.to_owned()) {
                 Ok(file) => Ok(Self::Reader(
-                    SharedReadAt::new(PyFileLikeReadAt::new(py, file)?),
+                    Arc::new(PyFileLikeReadAt::new(py, file)?),
                     "<file-like>",
                 )),
                 // A stream without random access (a pipe, a socket, a decompressing reader):
@@ -83,7 +83,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
                     PyBinaryRead::py_new(obj.to_owned())?
                         .into_bound(py)
                         .read_to_end(&mut data)?;
-                    Ok(Self::Reader(Bytes::from(data).into(), "<file-like>"))
+                    Ok(Self::Reader(Arc::new(Bytes::from(data)), "<file-like>"))
                 }
                 Err(err) => Err(err.into()),
             };
@@ -150,10 +150,6 @@ impl PyFileLikeReadAt {
 impl ReadAt for PyFileLikeReadAt {
     fn size(&self) -> u64 {
         self.size
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        self.read_from(offset, |file| file.read(buf))
     }
 
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {

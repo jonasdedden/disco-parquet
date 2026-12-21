@@ -180,6 +180,27 @@ def test_consume_on_other_thread(parquet_dataset: Path) -> None:
     assert result == [_table(0, 120)]
 
 
+@pytest.mark.parametrize("export", [False, True])
+def test_iterate_on_other_thread(parquet_file: Path, parquet_dataset: Path, export: bool) -> None:
+    iterators = [
+        ParquetFile(parquet_file).read_row_batches(batch_size=5),
+        ParquetDataset(parquet_dataset).read_row_batches(batch_size=5),
+    ]
+    results: list[pyarrow.Table] = []
+
+    def consume() -> None:
+        for iterator in iterators:
+            if export:
+                results.append(pyarrow.table(iterator))
+            else:
+                results.append(pyarrow.Table.from_batches(list(iterator)))
+
+    thread = threading.Thread(target=consume)
+    thread.start()
+    thread.join()
+    assert [table.num_rows for table in results] == [100, 120]
+
+
 def test_error_mid_stream(parquet_dataset: Path) -> None:
     (parquet_dataset / "part-9.parquet").write_bytes(b"this is not a parquet file")
     iterator = ParquetDataset(parquet_dataset).read_row_batches(batch_size=10)

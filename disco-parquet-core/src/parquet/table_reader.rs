@@ -150,10 +150,12 @@ impl FilePlan {
             PartSource::Local(file) => {
                 LocalFileRecordBatchReader::new(file.clone(), metadata, part)?.collect()
             }
-            PartSource::Reader(reader) => {
-                LocalFileRecordBatchReader::try_from_reader(reader.clone(), Some(metadata), part)?
-                    .collect()
-            }
+            PartSource::Reader(reader) => LocalFileRecordBatchReader::try_from_reader(
+                Arc::clone(reader),
+                Some(metadata),
+                part,
+            )?
+            .collect(),
             PartSource::Remote { .. } => unreachable!("remote parts are read asynchronously"),
         }
     }
@@ -262,7 +264,7 @@ impl ParquetFile {
                 let reader = footer
                     .tail
                     .as_ref()
-                    .map_or_else(|| reader.clone(), |tail| tail.data.clone().into());
+                    .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()));
                 let source = PartSource::Reader(reader);
                 (
                     source,

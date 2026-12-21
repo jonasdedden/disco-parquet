@@ -336,7 +336,7 @@ impl LocalFileRecordBatchReader {
             let (raw, file) = read_footer(&reader, &ArrowReaderOptions::default())?;
             let metadata =
                 ArrowReaderMetadata::try_new(Arc::new(raw), ArrowReaderOptions::default())?;
-            (file.map_or(reader, SharedReadAt::from), metadata)
+            (file.map_or(reader, |file| Arc::new(file)), metadata)
         };
         let schema = projected_schema(&metadata, &options)?;
         let builder = apply_read_options(
@@ -727,7 +727,7 @@ impl ParquetFile {
                 let source = footer
                     .tail
                     .as_ref()
-                    .map_or_else(|| reader.clone(), |tail| tail.data.clone().into());
+                    .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()));
                 Ok(FileRecordBatchIterator::Local(
                     LocalFileRecordBatchReader::try_from_reader(
                         source,

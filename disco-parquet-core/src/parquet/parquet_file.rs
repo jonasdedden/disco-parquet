@@ -127,7 +127,7 @@ impl ParquetFile {
     /// Open a Parquet file held completely in memory. `name` stands in for the path wherever one
     /// is shown, e.g. `"<bytes>"`.
     pub fn from_bytes(data: impl Into<Bytes>, name: impl Into<String>) -> Self {
-        Self::from_reader(SharedReadAt::from(data.into()), name)
+        Self::from_reader(Arc::new(data.into()), name)
     }
 
     /// Open a Parquet file from any random-access source, read on demand. `name` stands in for
