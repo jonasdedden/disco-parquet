@@ -5,8 +5,7 @@ use arrow::array::Array;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::ToPyArrow;
 use disco_parquet_core::parquet::column_statistics::{
-    decode_statistics_value, effective_logical_type, footer_statistics, has_min_max,
-    logical_type_name,
+    decode_statistics_value, footer_statistics, has_min_max, logical_type_name,
 };
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::RowGroupMetadata;
@@ -168,7 +167,7 @@ impl PyStatistics {
     /// `pyarrow.parquet.ParquetLogicalType.type` spells it, or `None` if the column has none.
     #[getter]
     fn logical_type(&self) -> Option<&'static str> {
-        logical_type_name(effective_logical_type(&self.descr).as_ref())
+        logical_type_name(&self.descr)
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {

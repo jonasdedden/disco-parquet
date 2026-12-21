@@ -17,16 +17,13 @@ use arrow::array::{
     UInt16Array, UInt32Array, UInt64Array,
 };
 use arrow::datatypes::i256;
-use parquet::basic::{ConvertedType, LogicalType, SortOrder, TimeUnit, Type as PhysicalType};
+use parquet::basic::{ConvertedType, LogicalType, SortOrder, Type as PhysicalType};
 use parquet::file::metadata::ColumnChunkMetaData;
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::ColumnDescriptor;
 use std::sync::Arc;
 
 use crate::errors::DiscoParquetError;
-
-/// The time zone a timestamp that is adjusted to UTC is decoded with, as Arrow C++ does.
-const UTC: &str = "UTC";
 
 /// The statistics of a column chunk, if the footer holds any that can be trusted.
 ///
@@ -48,66 +45,32 @@ pub fn has_min_max(statistics: &Statistics) -> bool {
     statistics.min_bytes_opt().is_some() && statistics.max_bytes_opt().is_some()
 }
 
-/// The logical type of a column, derived from its legacy converted type if the footer has no
-/// logical type, as Arrow C++ does for files written before logical types existed.
-pub fn effective_logical_type(descr: &ColumnDescriptor) -> Option<LogicalType> {
-    if let Some(logical_type) = descr.logical_type_ref() {
-        return Some(logical_type.clone());
-    }
-    let timestamp = |unit| LogicalType::timestamp(true, unit);
-    let time = |unit| LogicalType::time(true, unit);
-    match descr.converted_type() {
-        ConvertedType::UTF8 => Some(LogicalType::String),
-        ConvertedType::ENUM => Some(LogicalType::Enum),
-        ConvertedType::JSON => Some(LogicalType::Json),
-        ConvertedType::BSON => Some(LogicalType::Bson),
-        ConvertedType::DATE => Some(LogicalType::Date),
-        ConvertedType::DECIMAL => Some(LogicalType::decimal(
-            descr.type_scale(),
-            descr.type_precision(),
-        )),
-        ConvertedType::TIME_MILLIS => Some(time(TimeUnit::MILLIS)),
-        ConvertedType::TIME_MICROS => Some(time(TimeUnit::MICROS)),
-        ConvertedType::TIMESTAMP_MILLIS => Some(timestamp(TimeUnit::MILLIS)),
-        ConvertedType::TIMESTAMP_MICROS => Some(timestamp(TimeUnit::MICROS)),
-        ConvertedType::INT_8 => Some(LogicalType::integer(8, true)),
-        ConvertedType::INT_16 => Some(LogicalType::integer(16, true)),
-        ConvertedType::INT_32 => Some(LogicalType::integer(32, true)),
-        ConvertedType::INT_64 => Some(LogicalType::integer(64, true)),
-        ConvertedType::UINT_8 => Some(LogicalType::integer(8, false)),
-        ConvertedType::UINT_16 => Some(LogicalType::integer(16, false)),
-        ConvertedType::UINT_32 => Some(LogicalType::integer(32, false)),
-        ConvertedType::UINT_64 => Some(LogicalType::integer(64, false)),
-        ConvertedType::NONE
-        | ConvertedType::INTERVAL
-        | ConvertedType::LIST
-        | ConvertedType::MAP
-        | ConvertedType::MAP_KEY_VALUE => None,
-    }
-}
-
 /// The name of a logical type, spelled as `pyarrow.parquet.ParquetLogicalType.type` spells it.
-/// `None` for a column without a logical type.
-pub fn logical_type_name(logical_type: Option<&LogicalType>) -> Option<&'static str> {
-    Some(match logical_type? {
-        LogicalType::String => "STRING",
-        LogicalType::Map => "MAP",
-        LogicalType::List => "LIST",
-        LogicalType::Enum => "ENUM",
-        LogicalType::Decimal(_) => "DECIMAL",
-        LogicalType::Date => "DATE",
-        LogicalType::Time(_) => "TIME",
-        LogicalType::Timestamp(_) => "TIMESTAMP",
-        LogicalType::Integer(_) => "INT",
-        LogicalType::Json => "JSON",
-        LogicalType::Bson => "BSON",
-        LogicalType::Uuid => "UUID",
-        LogicalType::Float16 => "FLOAT16",
-        LogicalType::Variant(_) => "VARIANT",
-        LogicalType::Geometry(_) => "GEOMETRY",
-        LogicalType::Geography(_) => "GEOGRAPHY",
-        LogicalType::Unknown => "NULL",
-        _ => "UNKNOWN",
+/// arrow-rs fills in the converted type from the logical type for newer files too. Only
+/// annotations that have no legacy equivalent (including nanoseconds) need a separate check.
+pub fn logical_type_name(descr: &ColumnDescriptor) -> Option<&'static str> {
+    use ConvertedType::*;
+    Some(match descr.converted_type() {
+        UTF8 => "STRING",
+        ENUM => "ENUM",
+        JSON => "JSON",
+        BSON => "BSON",
+        DATE => "DATE",
+        DECIMAL => "DECIMAL",
+        TIME_MILLIS | TIME_MICROS => "TIME",
+        TIMESTAMP_MILLIS | TIMESTAMP_MICROS => "TIMESTAMP",
+        INT_8 | INT_16 | INT_32 | INT_64 | UINT_8 | UINT_16 | UINT_32 | UINT_64 => "INT",
+        _ => match descr.logical_type_ref()? {
+            LogicalType::Time(_) => "TIME",
+            LogicalType::Timestamp(_) => "TIMESTAMP",
+            LogicalType::Uuid => "UUID",
+            LogicalType::Float16 => "FLOAT16",
+            LogicalType::Variant(_) => "VARIANT",
+            LogicalType::Geometry(_) => "GEOMETRY",
+            LogicalType::Geography(_) => "GEOGRAPHY",
+            LogicalType::Unknown => "NULL",
+            _ => "UNKNOWN",
+        },
     })
 }
 
@@ -122,109 +85,89 @@ pub fn decode_statistics_value(
     descr: &ColumnDescriptor,
     bytes: &[u8],
 ) -> Result<ArrayRef, DiscoParquetError> {
-    let logical_type = effective_logical_type(descr);
-    let unsupported = || {
-        DiscoParquetError::InvalidMetadata(format!(
-            "Cannot decode the statistics of column '{}': physical type {} with logical type {:?} \
-             is not supported",
-            descr.path().string(),
-            descr.physical_type(),
-            logical_type,
-        ))
+    use ConvertedType as C;
+    use PhysicalType as P;
+    let logical = descr.logical_type_ref();
+    // Legacy timestamps are UTC. A modern timestamp can instead represent a local time.
+    let tz = match logical {
+        Some(LogicalType::Timestamp(t)) if !t.is_adjusted_to_u_t_c => None,
+        _ => Some("UTC"),
     };
-    let array: ArrayRef = match descr.physical_type() {
-        PhysicalType::BOOLEAN => {
+    let int32 = || fixed_width(descr, bytes).map(i32::from_ne_bytes);
+    let int64 = || fixed_width(descr, bytes).map(i64::from_ne_bytes);
+    let array: ArrayRef = match (descr.physical_type(), descr.converted_type()) {
+        (P::BOOLEAN, _) => {
             let [value] = fixed_width::<1>(descr, bytes)?;
             Arc::new(BooleanArray::from(vec![value != 0]))
         }
-        PhysicalType::FLOAT => Arc::new(Float32Array::from(vec![f32::from_le_bytes(fixed_width(
+        (P::FLOAT, _) => Arc::new(Float32Array::from(vec![f32::from_ne_bytes(fixed_width(
             descr, bytes,
         )?)])),
-        PhysicalType::DOUBLE => Arc::new(Float64Array::from(vec![f64::from_le_bytes(
-            fixed_width(descr, bytes)?,
-        )])),
-        PhysicalType::INT32 => {
-            let value = i32::from_le_bytes(fixed_width(descr, bytes)?);
-            // The casts reinterpret the stored bits as the logical type, as Arrow C++ does: an
-            // unsigned column stores its values in a signed physical type.
-            match &logical_type {
-                None => Arc::new(Int32Array::from(vec![value])),
-                Some(LogicalType::Integer(int)) => match (int.bit_width, int.is_signed) {
-                    (8, true) => Arc::new(Int8Array::from(vec![value as i8])),
-                    (16, true) => Arc::new(Int16Array::from(vec![value as i16])),
-                    (32, true) => Arc::new(Int32Array::from(vec![value])),
-                    (8, false) => Arc::new(UInt8Array::from(vec![value as u8])),
-                    (16, false) => Arc::new(UInt16Array::from(vec![value as u16])),
-                    (32, false) => Arc::new(UInt32Array::from(vec![value as u32])),
-                    _ => return Err(unsupported()),
-                },
-                Some(LogicalType::Date) => Arc::new(Date32Array::from(vec![value])),
-                Some(LogicalType::Time(time)) if time.unit == TimeUnit::MILLIS => {
-                    Arc::new(Time32MillisecondArray::from(vec![value]))
-                }
-                Some(LogicalType::Decimal(decimal)) => {
-                    decimal_array(i256::from(value), decimal.precision, decimal.scale)?
-                }
-                Some(_) => return Err(unsupported()),
-            }
+        (P::DOUBLE, _) => Arc::new(Float64Array::from(vec![f64::from_ne_bytes(fixed_width(
+            descr, bytes,
+        )?)])),
+        // Statistics exposes native integers. Unsigned values use the same bits.
+        (P::INT32, C::INT_8) => Arc::new(Int8Array::from(vec![int32()? as i8])),
+        (P::INT32, C::INT_16) => Arc::new(Int16Array::from(vec![int32()? as i16])),
+        (P::INT32, C::INT_32 | C::NONE) => Arc::new(Int32Array::from(vec![int32()?])),
+        (P::INT32, C::UINT_8) => Arc::new(UInt8Array::from(vec![int32()? as u8])),
+        (P::INT32, C::UINT_16) => Arc::new(UInt16Array::from(vec![int32()? as u16])),
+        (P::INT32, C::UINT_32) => Arc::new(UInt32Array::from(vec![int32()? as u32])),
+        (P::INT64, C::UINT_64) => Arc::new(UInt64Array::from(vec![int64()? as u64])),
+        (P::INT32, C::DATE) => Arc::new(Date32Array::from(vec![int32()?])),
+        (P::INT32, C::TIME_MILLIS) => Arc::new(Time32MillisecondArray::from(vec![int32()?])),
+        (P::INT64, C::TIME_MICROS) => Arc::new(Time64MicrosecondArray::from(vec![int64()?])),
+        (P::INT64, C::TIMESTAMP_MILLIS) => {
+            Arc::new(TimestampMillisecondArray::from(vec![int64()?]).with_timezone_opt(tz))
         }
-        PhysicalType::INT64 => {
-            let value = i64::from_le_bytes(fixed_width(descr, bytes)?);
-            match &logical_type {
-                None => Arc::new(Int64Array::from(vec![value])),
-                Some(LogicalType::Integer(int)) => match (int.bit_width, int.is_signed) {
-                    (64, true) => Arc::new(Int64Array::from(vec![value])),
-                    (64, false) => Arc::new(UInt64Array::from(vec![value as u64])),
-                    _ => return Err(unsupported()),
-                },
-                Some(LogicalType::Time(time)) => match time.unit {
-                    TimeUnit::MICROS => Arc::new(Time64MicrosecondArray::from(vec![value])),
-                    TimeUnit::NANOS => Arc::new(Time64NanosecondArray::from(vec![value])),
-                    TimeUnit::MILLIS => return Err(unsupported()),
-                },
-                Some(LogicalType::Timestamp(timestamp)) => {
-                    let tz = timestamp.is_adjusted_to_u_t_c.then_some(UTC);
-                    match timestamp.unit {
-                        TimeUnit::MILLIS => Arc::new(
-                            TimestampMillisecondArray::from(vec![value]).with_timezone_opt(tz),
-                        ),
-                        TimeUnit::MICROS => Arc::new(
-                            TimestampMicrosecondArray::from(vec![value]).with_timezone_opt(tz),
-                        ),
-                        TimeUnit::NANOS => Arc::new(
-                            TimestampNanosecondArray::from(vec![value]).with_timezone_opt(tz),
-                        ),
-                    }
-                }
-                Some(LogicalType::Decimal(decimal)) => {
-                    decimal_array(i256::from(value), decimal.precision, decimal.scale)?
-                }
-                Some(_) => return Err(unsupported()),
-            }
+        (P::INT64, C::TIMESTAMP_MICROS) => {
+            Arc::new(TimestampMicrosecondArray::from(vec![int64()?]).with_timezone_opt(tz))
         }
-        physical @ (PhysicalType::BYTE_ARRAY | PhysicalType::FIXED_LEN_BYTE_ARRAY) => {
-            match &logical_type {
-                Some(LogicalType::Decimal(decimal)) => {
-                    decimal_from_be_bytes(descr, bytes, decimal.precision, decimal.scale)?
-                }
-                // A fixed-length column stays raw bytes whatever its logical type (`FLOAT16`,
-                // `UUID`, ...), as in Arrow C++.
-                _ if physical == PhysicalType::FIXED_LEN_BYTE_ARRAY => {
-                    Arc::new(FixedSizeBinaryArray::try_from_iter(std::iter::once(bytes))?)
-                }
-                Some(LogicalType::String) => {
-                    let value = std::str::from_utf8(bytes).map_err(|err| {
-                        DiscoParquetError::InvalidMetadata(format!(
-                            "Statistics value of string column '{}' is not valid UTF-8: {err}",
-                            descr.path().string()
-                        ))
-                    })?;
-                    Arc::new(StringArray::from(vec![value]))
-                }
-                _ => Arc::new(BinaryArray::from(vec![bytes])),
-            }
+        (P::INT64, C::NONE) if matches!(logical, Some(LogicalType::Time(_))) => {
+            Arc::new(Time64NanosecondArray::from(vec![int64()?]))
         }
-        PhysicalType::INT96 => return Err(unsupported()),
+        (P::INT64, C::NONE) if matches!(logical, Some(LogicalType::Timestamp(_))) => {
+            Arc::new(TimestampNanosecondArray::from(vec![int64()?]).with_timezone_opt(tz))
+        }
+        (P::INT64, C::INT_64 | C::NONE) => Arc::new(Int64Array::from(vec![int64()?])),
+        (_, C::DECIMAL) => {
+            let value = match descr.physical_type() {
+                P::INT32 => i256::from(int32()?),
+                P::INT64 => i256::from(int64()?),
+                _ => decimal_from_be_bytes(descr, bytes)?,
+            };
+            let (Ok(precision), Ok(scale)) = (
+                u8::try_from(descr.type_precision()),
+                i8::try_from(descr.type_scale()),
+            ) else {
+                return Err(DiscoParquetError::InvalidMetadata(
+                    "Decimal precision or scale out of range".to_owned(),
+                ));
+            };
+            decimal_array(value, precision, scale)?
+        }
+        // arrow-rs reads JSON as Utf8 and FLOAT16 as a number. PyArrow's footer API
+        // returns bytes for both, as it does for UUID.
+        (P::BYTE_ARRAY, C::UTF8) => {
+            let value = std::str::from_utf8(bytes).map_err(|err| {
+                DiscoParquetError::InvalidMetadata(format!(
+                    "Statistics value of string column '{}' is not valid UTF-8: {err}",
+                    descr.path().string()
+                ))
+            })?;
+            Arc::new(StringArray::from_iter_values([value]))
+        }
+        (P::BYTE_ARRAY, _) => Arc::new(BinaryArray::from_iter_values([bytes])),
+        (P::FIXED_LEN_BYTE_ARRAY, _) => {
+            Arc::new(FixedSizeBinaryArray::try_from_iter(std::iter::once(bytes))?)
+        }
+        _ => {
+            return Err(DiscoParquetError::InvalidMetadata(format!(
+                "Cannot decode statistics for column '{}' of type {}",
+                descr.path().string(),
+                descr.physical_type()
+            )));
+        }
     };
     Ok(array)
 }
@@ -246,8 +189,7 @@ fn fixed_width<const N: usize>(
 
 /// A decimal with the given unscaled value: 128 bits wide for a precision up to 38, as Arrow C++
 /// chooses, 256 bits beyond (or if the value does not fit).
-fn decimal_array(value: i256, precision: i32, scale: i32) -> Result<ArrayRef, DiscoParquetError> {
-    let (precision, scale) = decimal_precision_and_scale(precision, scale)?;
+fn decimal_array(value: i256, precision: u8, scale: i8) -> Result<ArrayRef, DiscoParquetError> {
     Ok(match value.to_i128() {
         Some(value) if precision <= 38 => {
             Arc::new(Decimal128Array::from(vec![value]).with_precision_and_scale(precision, scale)?)
@@ -262,9 +204,7 @@ fn decimal_array(value: i256, precision: i32, scale: i32) -> Result<ArrayRef, Di
 fn decimal_from_be_bytes(
     descr: &ColumnDescriptor,
     bytes: &[u8],
-    precision: i32,
-    scale: i32,
-) -> Result<ArrayRef, DiscoParquetError> {
+) -> Result<i256, DiscoParquetError> {
     if bytes.len() > 32 {
         return Err(DiscoParquetError::InvalidMetadata(format!(
             "Statistics value of decimal column '{}' has {} bytes, more than a 256-bit decimal holds",
@@ -275,16 +215,7 @@ fn decimal_from_be_bytes(
     let negative = bytes.first().is_some_and(|byte| byte & 0x80 != 0);
     let mut extended = [if negative { 0xFF } else { 0x00 }; 32];
     extended[32 - bytes.len()..].copy_from_slice(bytes);
-    decimal_array(i256::from_be_bytes(extended), precision, scale)
-}
-
-fn decimal_precision_and_scale(precision: i32, scale: i32) -> Result<(u8, i8), DiscoParquetError> {
-    match (u8::try_from(precision), i8::try_from(scale)) {
-        (Ok(precision), Ok(scale)) => Ok((precision, scale)),
-        _ => Err(DiscoParquetError::InvalidMetadata(format!(
-            "Decimal precision {precision} or scale {scale} is out of range"
-        ))),
-    }
+    Ok(i256::from_be_bytes(extended))
 }
 
 #[cfg(test)]
@@ -292,7 +223,7 @@ mod tests {
     use super::*;
     use arrow::array::Array;
     use arrow::datatypes::{DataType, TimeUnit as ArrowTimeUnit};
-    use parquet::basic::Repetition;
+    use parquet::basic::{Repetition, TimeUnit};
     use parquet::schema::types::{ColumnPath, Type};
 
     fn descr(
@@ -332,6 +263,35 @@ mod tests {
         // Only a null count: nothing to distrust.
         assert!(has_statistics(unsigned(), stats(true, None)));
         assert!(has_statistics(None, stats(true, Some(1))));
+    }
+
+    #[test]
+    fn legacy_unsigned_and_timestamp_annotations() {
+        let legacy = |converted| {
+            let primitive = Type::primitive_type_builder("col", PhysicalType::INT64)
+                .with_converted_type(converted)
+                .build()
+                .unwrap();
+            ColumnDescriptor::new(Arc::new(primitive), 0, 0, ColumnPath::from("col"))
+        };
+        let unsigned = legacy(ConvertedType::UINT_64);
+        assert_eq!(logical_type_name(&unsigned), Some("INT"));
+        let array = decode_statistics_value(&unsigned, &(-1i64).to_ne_bytes()).unwrap();
+        assert_eq!(
+            array
+                .as_any()
+                .downcast_ref::<UInt64Array>()
+                .unwrap()
+                .value(0),
+            u64::MAX
+        );
+        let timestamp = legacy(ConvertedType::TIMESTAMP_MILLIS);
+        assert_eq!(logical_type_name(&timestamp), Some("TIMESTAMP"));
+        let array = decode_statistics_value(&timestamp, &0i64.to_ne_bytes()).unwrap();
+        assert_eq!(
+            array.data_type(),
+            &DataType::Timestamp(ArrowTimeUnit::Millisecond, Some("UTC".into()))
+        );
     }
 
     #[test]

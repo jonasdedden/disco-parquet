@@ -205,6 +205,17 @@ def test_disco_written_file_matches_pyarrow(tmp_path: Path, writer_kwargs: dict[
     assert_file_matches_pyarrow(path)
 
 
+def test_json_statistics_are_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "json.parquet"
+    values = ['{"a":1}', '{"z":2}']
+    table = pyarrow.table({"json": pyarrow.array(values, pyarrow.json_()), "text": values})
+    pyarrow.parquet.write_table(table, path)
+    assert_file_matches_pyarrow(path)
+    stats = ParquetFile(path).metadata().row_groups[0].column(0).statistics
+    assert stats is not None
+    assert (stats.min, stats.max) == (b'{"a":1}', b'{"z":2}')
+
+
 def test_column_survives_footer_cache_reset(tmp_path: Path) -> None:
     path = tmp_path / "data.parquet"
     pyarrow.parquet.write_table(pyarrow.table({"a": [1, 2]}), path, row_group_size=1)
