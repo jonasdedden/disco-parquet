@@ -15,22 +15,28 @@ _THROUGHPUT_OPERATIONS = {"read_file", "stream_file", "write_file", "read_datase
 
 def summarise(result: dict[str, Any]) -> dict[str, Any] | None:
     """Median wall time and friends of one case, or `None` if it has no runs."""
-    runs = result.get("runs") or []
-    if not runs:
+    trials = result["trials"]
+    if not trials or not all(t.get("runs") for t in trials):
         return None
 
     def median(key: str) -> float | None:
-        values = [run[key] for run in runs if run.get(key) is not None]
+        values = []
+        for trial in trials:
+            samples = [run[key] for run in trial["runs"] if run.get(key) is not None]
+            if samples:
+                values.append(statistics.median(samples))
         return statistics.median(values) if values else None
 
     return {
         "wall_s": median("wall_s"),
-        "min_wall_s": min(run["wall_s"] for run in runs),
+        "min_wall_s": min(run["wall_s"] for t in trials for run in t["runs"]),
         "cpu_s": median("cpu_s"),
         "first_batch_s": median("first_batch_s"),
-        "peak_mib": median("peak_mib"),
+        "peak_mib": statistics.median(t["peak_mib"] for t in trials)
+        if all(t["peak_mib"] is not None for t in trials)
+        else None,
         "calls": median("calls"),
-        "runs": len(runs),
+        "runs": sum(len(t["runs"]) for t in trials),
     }
 
 
@@ -87,23 +93,23 @@ def _cpu() -> str:
 def render(results: list[dict[str, Any]], env: Env, settings: dict[str, Any]) -> str:
     by_case = {result["case"]: result for result in results}
     summaries = {case_id: summarise(result) for case_id, result in by_case.items()}
-    libraries = list(LIBRARIES)
+    libraries = [lib for lib in LIBRARIES if any(Case.parse(key).library == lib for key in by_case)]
     lines = [
         "# disco-parquet vs. pyarrow vs. arro3",
         "",
         f"- Machine: {_cpu()}, {os.cpu_count()} logical CPUs, {platform.system()} {platform.release()}",
         f"- Python {platform.python_version()}; disco-parquet {_version('disco-parquet')}, pyarrow {_version('pyarrow')}, "
-        f"arro3-io {_version('arro3-io')}, obstore {_version('obstore')}, fsspec {_version('fsspec')}",
+        f"arro3-io {_version('arro3-io')}, fsspec {_version('fsspec')}",
         f"- Data: {env.num_rows:,} rows × 8 columns, {env.file_size / 2**20:.1f} MiB as one snappy file written by pyarrow, "
         f"row groups of {env.row_group_size:,} rows, batches of {env.batch_size:,} rows; "
-        f"a dataset of {env.dataset_files} such files; {env.small_file_count} small files of {env.small_file_rows:,} rows",
+        f"the same rows split into {env.dataset_files} files; {env.small_file_count} small files of {env.small_file_rows:,} rows",
         f"- S3 server: {settings.get('s3_server', 'none')}; HTTP server: Python `http.server` with `sendfile`; "
         "`+Nms` adds N ms of round-trip time through a delay-line proxy; `pyfile+Nms` sleeps N ms per call of a "
         "Python file-like",
-        f"- Median of {settings['repeat']} runs after a warm-up run, each case in a fresh process",
+        f"- Median of {settings['trials']} fresh processes per case, each with a warm-up and up to {settings['repeat']} timed runs",
         "",
         "Times are wall-clock; the fastest library is in bold, the others are relative to it. "
-        "— means the library has no API for it.",
+        "— means no result. PyArrow over HTTP uses fsspec.",
     ]
     for operation in OPERATIONS:
         storages: dict[str, dict[str, float | str]] = {}
@@ -115,7 +121,7 @@ def render(results: list[dict[str, Any]], env: Env, settings: dict[str, Any]) ->
             result = by_case[case_id]
             if summary is not None and summary["wall_s"] is not None:
                 cell: float | str = summary["wall_s"]
-            elif "error" in result:
+            elif any("error" in trial for trial in result["trials"]):
                 cell = "error"
             else:
                 cell = "—"
@@ -134,17 +140,17 @@ def render(results: list[dict[str, Any]], env: Env, settings: dict[str, Any]) ->
         "## All measurements",
         "",
         "MB/s relates the size of the one-file fixture to the median time (the dataset holds the same data). "
-        "CPU is process CPU time over wall time: above 1 means several threads were busy. "
-        "Peak memory is the growth of the resident set during a run. Calls are read or write calls on a Python "
+        "CPU is process CPU time across threads. "
+        "Peak memory is RSS growth above the prepared baseline, including warm-up. Calls are read or write calls on a Python "
         "file-like.",
         "",
-        "| case | median | min | MB/s | CPU/wall | first batch | peak MiB | calls | runs |",
+        "| case | median | min | MB/s | CPU-s | first batch | peak MiB | calls | runs |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for case_id, summary in summaries.items():
         result = by_case[case_id]
         if summary is None:
-            reason = "unsupported" if "unsupported" in result else "error" if "error" in result else "no runs"
+            reason = "error" if any("error" in t for t in result["trials"]) else "no runs"
             lines.append(f"| `{case_id}` | {reason} |  |  |  |  |  |  |  |")
             continue
         wall = summary["wall_s"]
@@ -155,14 +161,14 @@ def render(results: list[dict[str, Any]], env: Env, settings: dict[str, Any]) ->
             _time(wall),
             _time(summary["min_wall_s"]),
             throughput,
-            f"{summary['cpu_s'] / wall:.2f}" if wall else "",
+            f"{summary['cpu_s']:.6f}",
             _time(summary["first_batch_s"]) if summary["first_batch_s"] is not None else "",
             f"{summary['peak_mib']:.0f}" if summary["peak_mib"] is not None else "",
             f"{summary['calls']:.0f}" if summary["calls"] is not None else "",
             str(summary["runs"]),
         ]
         lines.append(f"| `{case_id}` | " + " | ".join(cells) + " |")
-    errors = [result for result in results if "error" in result]
+    errors = [t for result in results for t in result["trials"] if "error" in t]
     if errors:
         lines += ["", "## Errors", ""]
         for result in errors:

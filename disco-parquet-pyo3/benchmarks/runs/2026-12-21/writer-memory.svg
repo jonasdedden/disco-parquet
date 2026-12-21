@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="904" viewBox="0 0 1100 904" role="img">
+<title>Where writer memory goes</title>
+<desc>One local file, 2M rows   /   input memory-mapped from Arrow IPC   /   median of 5 fresh processes</desc>
+<defs><linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#142441"/><stop offset="1" stop-color="#0b1226"/></linearGradient></defs>
+<rect width="100%" height="100%" fill="url(#bg)" rx="22"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#ffffff">
+<text x="42" y="44" font-size="16" fill="#38ecd1" font-weight="700">05    /    DISCO  PARQUET     •     I/O LAB</text>
+<text x="40" y="100" font-size="36" fill="#ffffff" font-weight="700">Where writer memory goes</text>
+<text x="42" y="140" font-size="19" fill="#afbdd5" font-weight="400">One local file, 2M rows   /   input memory-mapped from Arrow IPC   /   median of 5 fresh processes</text>
+<path d="M42.0 169H1058.0" stroke="#34425c" stroke-width="1"/>
+<text x="420" y="207" font-size="16" fill="#afbdd5" font-weight="700">WALL TIME</text>
+<text x="750" y="207" font-size="16" fill="#afbdd5" font-weight="700">PEAK ΔRSS</text>
+<text x="42" y="251" font-size="20" fill="#38ecd1" font-weight="700">disco · 16k rows</text>
+<text x="42" y="278" font-size="16" fill="#afbdd5" font-weight="400">123 row groups</text>
+<text x="420" y="251" font-size="20" fill="#ffffff" font-weight="700">414.9 ms</text>
+<path d="M420.0 271H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 271H639.3" stroke="#38ecd1" stroke-width="11"/>
+<text x="750" y="251" font-size="20" fill="#ffffff" font-weight="700">12.4 MiB</text>
+<path d="M750.0 271H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 271H797.9" stroke="#38ecd1" stroke-width="11"/>
+<text x="42" y="337" font-size="20" fill="#38ecd1" font-weight="700">disco · 128k rows</text>
+<text x="42" y="364" font-size="16" fill="#afbdd5" font-weight="400">16 row groups</text>
+<text x="420" y="337" font-size="20" fill="#ffffff" font-weight="700">430.3 ms</text>
+<path d="M420.0 357H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 357H647.4" stroke="#38ecd1" stroke-width="11"/>
+<text x="750" y="337" font-size="20" fill="#ffffff" font-weight="700">26.9 MiB</text>
+<path d="M750.0 357H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 357H853.9" stroke="#38ecd1" stroke-width="11"/>
+<text x="42" y="423" font-size="20" fill="#38ecd1" font-weight="700">disco · 1024k rows</text>
+<text x="42" y="450" font-size="16" fill="#afbdd5" font-weight="400">2 row groups</text>
+<text x="420" y="423" font-size="20" fill="#ffffff" font-weight="700">222.1 ms</text>
+<path d="M420.0 443H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 443H537.4" stroke="#38ecd1" stroke-width="11"/>
+<text x="750" y="423" font-size="20" fill="#ffffff" font-weight="700">50.1 MiB</text>
+<path d="M750.0 443H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 443H943.6" stroke="#38ecd1" stroke-width="11"/>
+<text x="42" y="509" font-size="20" fill="#ffae6c" font-weight="700">PyArrow · 16k rows</text>
+<text x="42" y="536" font-size="16" fill="#afbdd5" font-weight="400">123 row groups, pool peak 3 MiB</text>
+<text x="420" y="509" font-size="20" fill="#ffffff" font-weight="700">466.0 ms</text>
+<path d="M420.0 529H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 529H666.3" stroke="#ffae6c" stroke-width="11"/>
+<text x="750" y="509" font-size="20" fill="#ffffff" font-weight="700">22.8 MiB</text>
+<path d="M750.0 529H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 529H837.9" stroke="#ffae6c" stroke-width="11"/>
+<text x="42" y="595" font-size="20" fill="#ffae6c" font-weight="700">PyArrow · 128k rows</text>
+<text x="42" y="622" font-size="16" fill="#afbdd5" font-weight="400">16 row groups, pool peak 31 MiB</text>
+<text x="420" y="595" font-size="20" fill="#ffffff" font-weight="700">548.7 ms</text>
+<path d="M420.0 615H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 615H710.0" stroke="#ffae6c" stroke-width="11"/>
+<text x="750" y="595" font-size="20" fill="#ffffff" font-weight="700">73.2 MiB</text>
+<path d="M750.0 615H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 615H1032.8" stroke="#ffae6c" stroke-width="11"/>
+<text x="42" y="681" font-size="20" fill="#ffae6c" font-weight="700">PyArrow · 1024k rows</text>
+<text x="42" y="708" font-size="16" fill="#afbdd5" font-weight="400">2 row groups, pool peak 31 MiB</text>
+<text x="420" y="681" font-size="20" fill="#ffffff" font-weight="700">248.6 ms</text>
+<path d="M420.0 701H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 701H551.4" stroke="#ffae6c" stroke-width="11"/>
+<text x="750" y="681" font-size="20" fill="#ffffff" font-weight="700">75.1 MiB</text>
+<path d="M750.0 701H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 701H1040.0" stroke="#ffae6c" stroke-width="11"/>
+<text x="42" y="767" font-size="20" fill="#ffae6c" font-weight="700">PyArrow · first report</text>
+<text x="42" y="794" font-size="16" fill="#afbdd5" font-weight="400">input decoded by PyArrow: reuses its pool</text>
+<text x="420" y="767" font-size="20" fill="#ffffff" font-weight="700">539.1 ms</text>
+<path d="M420.0 787H710.0" stroke="#273652" stroke-width="11"/>
+<path d="M420.0 787H704.9" stroke="#ffae6c" stroke-width="11"/>
+<text x="750" y="767" font-size="20" fill="#ffffff" font-weight="700">6.5 MiB</text>
+<path d="M750.0 787H1040.0" stroke="#273652" stroke-width="11"/>
+<path d="M750.0 787H775.0" stroke="#ffae6c" stroke-width="11"/>
+<path d="M42.0 840H1058.0" stroke="#34425c" stroke-width="1"/>
+<text x="42" y="874" font-size="16" fill="#afbdd5" font-weight="400">disco holds one encoded row group, so memory follows the group size. PyArrow&#x27;s RSS outgrows its pool.</text>
+</g></svg>

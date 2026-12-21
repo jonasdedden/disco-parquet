@@ -1,411 +1,437 @@
-"""Plots of benchmark results: where each library and configuration sits on time, CPU and memory.
-
-    uv run --with matplotlib python -m benchmarks.plot OUT_DIR NAME=RESULTS_DIR[:RENAME_FROM=RENAME_TO] ...
-
-Each `NAME=RESULTS_DIR` is a run of `python -m benchmarks` (its `results.json`), labelled `NAME` in
-the scenarios. `:FROM=TO` relabels a library, for a run of another build of it.
-
-Every library's default configuration is always shown. Another configuration is shown for a case
-only if it is clearly on the frontier there:
-- no other configuration is within 5% of it on all of wall time, CPU time and peak memory,
-- it is at least 25% better than its library's default on one of them,
-- and at most twice as bad on any.
-"""
+"""Rebuild the audit tables and selected figures: python -m benchmarks.plot RUN_DIRECTORY."""
 
 import json
-import math
-import statistics
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from html import escape
+from math import ceil, isfinite
 from pathlib import Path
+from statistics import median
+from typing import Any
 
-import matplotlib  # type: ignore[import-not-found]
+from benchmarks.cases import Case
+from benchmarks.report import summarise
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # type: ignore[import-not-found]  # noqa: E402
-from matplotlib.lines import Line2D  # type: ignore[import-not-found]  # noqa: E402
-from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter  # type: ignore[import-not-found]  # noqa: E402
-
-TOLERANCE = 1.05
-MIN_GAIN = 1.25
-MAX_LOSS = 2.0
-# Memory below this counts as this much when comparing: 1 MiB against 0.1 MiB is no 10× difference.
-MEMORY_FLOOR_MIB = 8.0
-
-# One hue per library (validated categorical slots 1-3), one marker per configuration.
-HUES = {"pyarrow": "#f47230", "arro3": "#00b894", "disco-parquet": "#257de0"}
-MARKERS = {"default": "o", "lowmem": "v", "system": "s", "jemalloc": "D", "mimalloc": "D"}
-FILLED = {"default": True, "lowmem": False, "system": False, "jemalloc": True, "mimalloc": True}
-TEXT, MUTED, GRID = "#191919", "#666666", "#e5e5e5"
+DEFAULTS = {"disco-parquet": "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3"}
+COLORS = {"disco-parquet": "#38ecd1", "pyarrow": "#ffae6c", "arro3": "#b2a1ff"}
+METRICS = ("wall_s", "cpu_s", "peak_mib")
 
 
-@dataclass(frozen=True)
-class Point:
-    scenario: str
-    operation: str
-    storage: str
-    config: str  # library, or library-variant
-    wall: float
-    cpu: float
-    peak: float
+@dataclass
+class Result:
+    config: str
+    stats: dict[str, Any]
+    samples: list[tuple[float, float, float]]
 
     @property
     def library(self) -> str:
-        return next(lib for lib in HUES if self.config == lib or self.config.startswith(lib + "-"))
+        return next(key for key in DEFAULTS if self.config == key or self.config.startswith(key + "-"))
 
     @property
-    def variant(self) -> str:
-        return self.config[len(self.library) + 1 :] or "default"
+    def values(self) -> tuple[float, ...]:
+        return tuple(self.stats[k] for k in METRICS)
 
 
-def load(specs: list[str]) -> list[Point]:
-    points = []
-    for spec in specs:
-        name, rest = spec.split("=", 1)
-        path, _, rename = rest.partition(":")
-        rename_from, _, rename_to = rename.partition("=")
-        for result in json.loads((Path(path) / "results.json").read_text())["results"]:
-            runs = result.get("runs")
-            if not runs:
-                continue
-            operation, storage, config = result["case"].split("/")
-            if rename and config == rename_from:
-                config = rename_to
-            peaks = [run["peak_mib"] for run in runs if run["peak_mib"] is not None]
-            points.append(
-                Point(
-                    name,
-                    operation,
-                    storage,
-                    config,
-                    statistics.median(run["wall_s"] for run in runs),
-                    statistics.median(run["cpu_s"] for run in runs),
-                    max(max(peaks), 1.0) if peaks else math.nan,
-                )
-            )
-    return points
-
-
-def dominated(point: Point, others: list[Point]) -> bool:
-    """Whether some other configuration is about as good (within 5%) on every metric."""
-    return any(
-        other is not point
-        and other.wall <= point.wall * TOLERANCE
-        and other.cpu <= point.cpu * TOLERANCE
-        and max(other.peak, MEMORY_FLOOR_MIB) <= max(point.peak, MEMORY_FLOOR_MIB) * TOLERANCE
-        for other in others
-    )
-
-
-def _metrics(point: Point) -> tuple[float, float, float]:
-    return point.wall, point.cpu, max(point.peak, MEMORY_FLOOR_MIB)
-
-
-def worth_it(point: Point, default: Point | None) -> bool:
-    """A clear trade against the library's default: much better on one metric, not much worse on any."""
-    if default is None:
-        return False
-    changes = [mine / theirs for mine, theirs in zip(_metrics(point), _metrics(default), strict=True)]
-    return min(changes) <= 1 / MIN_GAIN and max(changes) <= MAX_LOSS
-
-
-def shown(points: list[Point]) -> list[Point]:
-    """Defaults, and other configurations where they are clearly on the frontier."""
-    groups = defaultdict(list)
-    for point in points:
-        groups[point.scenario, point.operation, point.storage].append(point)
-    result = []
-    for group in groups.values():
-        defaults = {p.library: p for p in group if p.variant == "default"}
-        result += [
-            point
-            for point in group
-            if point.variant == "default"
-            or (not dominated(point, group) and worth_it(point, defaults.get(point.library)))
-        ]
-    return result
-
-
-def style(axis: plt.Axes) -> None:
-    axis.set_xscale("log")
-    axis.set_yscale("log")
-    axis.grid(True, which="major", color=GRID, linewidth=0.8)
-    axis.set_axisbelow(True)
-    for side in ("top", "right"):
-        axis.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        axis.spines[side].set_color(MUTED)
-    axis.tick_params(colors=MUTED, labelsize=7, which="both")
-    for scale in (axis.xaxis, axis.yaxis):
-        scale.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
-        scale.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
-        scale.set_minor_formatter(NullFormatter())
-
-
-def draw(axis: plt.Axes, points: list[Point], y: str) -> None:
-    # The frontier on these two metrics: the points nothing is both faster and leaner than.
-    front, lowest = [], math.inf
-    for point in sorted(points, key=lambda p: (p.wall, getattr(p, y))):
-        if getattr(point, y) < lowest:
-            front.append((point.wall * 1000, getattr(point, y)))
-            lowest = getattr(point, y)
-    if len(front) > 1:
-        axis.plot(*zip(*front, strict=True), color=MUTED, linewidth=1, alpha=0.5, drawstyle="steps-post", zorder=2)
-    for point in sorted(points, key=lambda p: p.variant != "default"):
-        hue = HUES[point.library]
-        axis.scatter(
-            point.wall * 1000,
-            getattr(point, y),
-            s=46,
-            marker=MARKERS[point.variant],
-            facecolors=hue if FILLED[point.variant] else "white",
-            edgecolors=hue if not FILLED[point.variant] else "white",
-            linewidths=1.6 if not FILLED[point.variant] else 1.2,
-            zorder=3,
-        )
-
-
-def legend(figure: plt.Figure, configs: set[str]) -> None:
-    handles = []
-    for config in sorted(configs, key=lambda c: (list(HUES).index(_library(c)), c)):
-        library, variant = _library(config), config[len(_library(config)) + 1 :] or "default"
-        hue = HUES[library]
-        handles.append(
-            Line2D(
-                [],
-                [],
-                linestyle="",
-                marker=MARKERS[variant],
-                markersize=7,
-                markerfacecolor=hue if FILLED[variant] else "white",
-                markeredgecolor=hue if not FILLED[variant] else "white",
-                markeredgewidth=1.6 if not FILLED[variant] else 1.0,
-                label=config,
-            )
-        )
-    figure.legend(
-        handles=handles,
-        loc="upper center",
-        ncol=min(len(handles), 4),
-        frameon=False,
-        fontsize=8,
-        bbox_to_anchor=(0.5, 0.995),
-    )
-
-
-def _library(config: str) -> str:
-    return next(lib for lib in HUES if config == lib or config.startswith(lib + "-"))
-
-
-def thin_ticks(axis: plt.Axes) -> None:
-    """Only powers of ten on an axis spanning more than two decades, so the labels don't collide."""
-    for scale, (low, high) in ((axis.xaxis, axis.get_xlim()), (axis.yaxis, axis.get_ylim())):
-        if low > 0 and high / low > 100:
-            scale.set_major_locator(LogLocator())
-
-
-def frontier_grid(
-    points: list[Point], scenario: str, operations: list[str], storages: list[str], y: str, out: Path
-) -> None:
-    label = {"peak": "peak memory (MiB)", "cpu": "CPU time (s)"}[y]
-    selected = [p for p in shown(points) if p.scenario == scenario]
-    operations = [op for op in operations if any(p.operation == op for p in selected)]
-    figure, axes = plt.subplots(
-        len(operations), len(storages), figsize=(3.3 * len(storages), 2.4 * len(operations) + 1.0), squeeze=False
-    )
-    for row, operation in enumerate(operations):
-        for column, storage in enumerate(storages):
-            axis = axes[row][column]
-            style(axis)
-            panel = [p for p in selected if p.operation == operation and p.storage == storage]
-            draw(axis, panel, y)
-            thin_ticks(axis)
-            if row == 0:
-                axis.set_title(storage, fontsize=9, color=TEXT)
-            if column == 0:
-                axis.set_ylabel(f"{operation}\n{label}", fontsize=8, color=TEXT)
-            if row == len(operations) - 1:
-                axis.set_xlabel("wall time (ms)", fontsize=8, color=TEXT)
-    legend(figure, {p.config for p in selected})
-    # Header space in inches, so short figures don't squeeze the title into the legend.
-    height = figure.get_figheight()
-    figure.suptitle(
-        f"Wall time vs {label}, lower left is better ({scenario})", fontsize=10, color=TEXT, y=1 - 0.6 / height
-    )
-    figure.tight_layout(rect=(0, 0, 1, 1 - 0.8 / height))
-    figure.savefig(out, dpi=130)
-    plt.close(figure)
-
-
-def ratios(points: list[Point]) -> dict[str, dict[str, list[float]]]:
-    """For each configuration and metric, its ratio to the best of all configurations, per case."""
-    groups = defaultdict(list)
-    for point in points:
-        groups[point.scenario, point.operation, point.storage].append(point)
-    result: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for group in groups.values():
-        for metric in ("wall", "cpu", "peak"):
-            floor = MEMORY_FLOOR_MIB if metric == "peak" else 0.0
-            best = max(min(getattr(p, metric) for p in group), floor)
-            for point in group:
-                result[point.config][metric].append(max(getattr(point, metric), floor) / best)
-    return result
-
-
-def summary(points: list[Point], configs: list[str], out: Path) -> None:
-    """Per configuration and metric, every case's ratio to the best, and the geometric mean."""
-    data = ratios([p for p in shown(points) if p.config in configs])
-    titles = {"wall": "wall time", "cpu": "CPU time", "peak": "peak memory"}
-    figure, axes = plt.subplots(1, 3, figsize=(12, 0.45 * len(configs) + 1.6), sharey=True)
-    for axis, metric in zip(axes, ("wall", "cpu", "peak"), strict=True):
-        axis.set_xscale("log")
-        axis.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}×"))
-        for side in ("top", "right"):
-            axis.spines[side].set_visible(False)
-        axis.tick_params(colors=MUTED, labelsize=8)
-        axis.grid(True, axis="x", color=GRID)
-        axis.set_axisbelow(True)
-        for row, config in enumerate(configs):
-            values = data[config][metric]
-            hue = HUES[_library(config)]
-            jitter = [row + ((i * 37) % 11 - 5) / 30 for i in range(len(values))]
-            axis.scatter(values, jitter, s=9, color=hue, alpha=0.35, linewidths=0, zorder=2)
-            mean = math.exp(statistics.fmean(math.log(v) for v in values))
-            axis.plot([mean, mean], [row - 0.32, row + 0.32], color=TEXT, linewidth=2, zorder=3)
-            axis.annotate(
-                f"{mean:.2f}×", (mean, row - 0.3), xytext=(3, 0), textcoords="offset points",
-                fontsize=7, color=TEXT, ha="left", va="center",
-            )  # fmt: skip
-        axis.set_title(f"{titles[metric]}: × the best configuration", fontsize=9, color=TEXT)
-        axis.axvline(1, color=MUTED, linewidth=0.8)
-    labels = [c if c in HUES else f"{c}\n(where on the frontier: {len(data[c]['wall'])})" for c in configs]
-    axes[0].set_yticks(range(len(configs)), labels, fontsize=8)
-    axes[0].invert_yaxis()
-    figure.suptitle(
-        "Every case (local, s3, s3+20ms), as a multiple of the best configuration in it; bar = geometric mean",
-        fontsize=10,
-        color=TEXT,
-    )
-    figure.tight_layout()
-    figure.savefig(out, dpi=130)
-    plt.close(figure)
-
-
-def row_groups(points: list[Point], scenarios: dict[str, int], out: Path) -> None:
-    """Time and memory against row group size, for the default configurations."""
-    operations, storages = ["read_file", "stream_file", "write_file"], ["local", "s3"]
-    defaults = [p for p in points if p.scenario in scenarios and p.variant == "default"]
-    figure, axes = plt.subplots(2, 6, figsize=(16, 5.4), squeeze=False)
-    for column, (operation, storage) in enumerate((o, s) for o in operations for s in storages):
-        for row, (metric, label) in enumerate((("wall", "wall time (ms)"), ("peak", "peak memory (MiB)"))):
-            axis = axes[row][column]
-            style(axis)
-            axis.set_xscale("log", base=2)
-            for library, hue in HUES.items():
-                series = sorted(
-                    (scenarios[p.scenario], getattr(p, metric) * (1000 if metric == "wall" else 1))
-                    for p in defaults
-                    if p.library == library and p.operation == operation and p.storage == storage
-                )
-                if series:
-                    axis.plot(
-                        *zip(*series, strict=True), color=hue, linewidth=2, marker="o", markersize=5, label=library
-                    )
-            axis.set_xticks(sorted(scenarios.values()), [f"{v // 1024}k" for v in sorted(scenarios.values())])
-            axis.minorticks_off()
-            if row == 0:
-                axis.set_title(f"{operation} / {storage}", fontsize=9, color=TEXT)
-            else:
-                axis.set_xlabel("rows per row group", fontsize=8, color=TEXT)
-            if column == 0:
-                axis.set_ylabel(label, fontsize=8, color=TEXT)
-    handles = [Line2D([], [], color=hue, linewidth=2, marker="o", label=lib) for lib, hue in HUES.items()]
-    figure.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=8)
-    figure.tight_layout(rect=(0, 0, 1, 0.95))
-    figure.savefig(out, dpi=130)
-    plt.close(figure)
-
-
-def table(points: list[Point]) -> str:
-    """Markdown: every shown configuration per case, with the best per metric in bold."""
-    lines = []
-    groups = defaultdict(list)
-    for point in shown(points):
-        groups[point.scenario, point.operation].append(point)
-    for (scenario, operation), group in groups.items():
-        lines += [
-            f"### {scenario}: `{operation}`",
-            "",
-            "| storage | configuration | wall | CPU | peak MiB |",
-            "|---|---|---:|---:|---:|",
-        ]
-        by_storage = defaultdict(list)
-        for point in group:
-            by_storage[point.storage].append(point)
-        for storage, members in by_storage.items():
-            best = {m: min(getattr(p, m) for p in members) for m in ("wall", "cpu", "peak")}
-            for point in sorted(members, key=lambda p: (list(HUES).index(p.library), p.variant != "default", p.config)):
-                cells = []
-                for metric, text in (
-                    ("wall", _ms(point.wall)),
-                    ("cpu", f"{point.cpu:.3f} s"),
-                    ("peak", f"{point.peak:.0f}"),
-                ):
-                    cells.append(f"**{text}**" if getattr(point, metric) <= best[metric] * TOLERANCE else text)
-                lines.append(f"| {storage} | {point.config} | " + " | ".join(cells) + " |")
-        lines.append("")
-    return "\n".join(lines)
-
-
-def _ms(seconds: float) -> str:
-    return f"{seconds * 1000:.1f} ms" if seconds < 1 else f"{seconds:.2f} s"
-
-
-def main() -> None:
-    out, specs = Path(sys.argv[1]), sys.argv[2:]
-    out.mkdir(parents=True, exist_ok=True)
-    points = load(specs)
-    operations = [
-        "read_file", "stream_file", "read_columns", "read_row_group", "read_metadata",
-        "read_dataset", "read_small_files", "write_file", "write_dataset",
-    ]  # fmt: skip
-    scenario = specs[0].split("=", 1)[0]
-    main_storages = ["local", "s3", "s3+20ms"]
-    frontier_grid(points, scenario, operations, main_storages, "peak", out / "frontier-memory.png")
-    frontier_grid(points, scenario, operations, main_storages, "cpu", out / "frontier-cpu.png")
-    other = sorted({p.storage for p in points if p.scenario == scenario} - set(main_storages))
-    if other:
-        frontier_grid(points, scenario, operations, other, "peak", out / "frontier-memory-other-storage.png")
-    # Variants on the frontier in only one or two cases would be noise here; tables.md has them.
-    counts: dict[str, int] = defaultdict(int)
-    for point in shown(points):
-        counts[point.config] += point.storage in main_storages
-    configs = sorted(
-        (c for c, n in counts.items() if c in HUES or n >= 3),
-        key=lambda c: (list(HUES).index(_library(c)), c != _library(c), c),
-    )
-    summary([p for p in points if p.storage in main_storages], configs, out / "summary.png")
-    sizes = {
-        name: int(size) for name, size in (s.split("@") for s in ("rg16k@16384", "default@131072", "rg1M@1048576"))
+def load(data: dict[str, Any]) -> dict[tuple[str, str], list[Result]]:
+    groups: dict[tuple[str, str], list[Result]] = defaultdict(list)
+    fixture = data["env"]
+    expected = {
+        "read_small_files": fixture["small_file_count"] * min(fixture["small_file_rows"], fixture["num_rows"]),
+        "read_row_group": (fixture["num_rows"] - 1) % fixture["row_group_size"] + 1,
     }
-    if all(any(p.scenario == name for p in points) for name in sizes):
-        row_groups(points, sizes, out / "row-group-size.png")
-    for name in sorted({p.scenario for p in points} - {scenario}):
-        if name in sizes and name != "default":
+    for row in data["results"]:
+        case = Case.parse(row["case"])
+        trials = row["trials"]
+        stats = summarise(row)
+        if stats is None or stats["peak_mib"] is None or len(trials) != data["settings"]["trials"]:
+            raise ValueError(f"Incomplete trial or missing RSS: {case.id}")
+        rows = expected.get(case.operation, fixture["num_rows"])
+        if any(run["rows"] != rows for trial in trials for run in trial["runs"]):
+            raise ValueError(f"Unexpected row count: {case.id}")
+        samples = [
+            (median(r["wall_s"] for r in t["runs"]), median(r["cpu_s"] for r in t["runs"]), t["peak_mib"])
+            for t in trials
+        ]
+        if not all(isfinite(x) and x >= 0 for sample in samples for x in sample):
+            raise ValueError(f"Invalid measurement: {case.id}")
+        group = groups[case.operation, case.storage]
+        if any(other.config == case.library for other in group):
+            raise ValueError(f"Duplicate measurement: {case.id}")
+        group.append(Result(case.library, stats, samples))
+    return groups
+
+
+def frontier(point: Result, group: list[Result]) -> bool:
+    """Strict Pareto test, before any presentation filters. Ties cannot dominate each other."""
+    for other in group:
+        if other.values != point.values and all(a <= b for a, b in zip(other.values, point.values, strict=True)):
+            return False
+    return True
+
+
+def separated(point: Result, group: list[Result]) -> bool:
+    """Against EACH rival, even the worst worker beats its best on at least ONE metric."""
+    if len(group) < 2 or any(len(p.samples) < 3 for p in group):
+        return False
+    for rival in group:
+        if rival is point:
             continue
-        if name == "many-files":
-            frontier_grid(points, name, operations, main_storages, "peak", out / "frontier-memory-many-files.png")
-    (out / "tables.md").write_text(table(points))
-    shown_points = shown(points)
-    rate: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for point in points:
-        if point.variant != "default":
-            rate[point.config][1] += 1
-            rate[point.config][0] += point in shown_points
-    for _config, (_on, _total) in sorted(rate.items()):
-        pass
+        for i, floor in enumerate((0.001, 0.001, 1.0)):
+            best = min(s[i] for s in rival.samples)
+            worst = max(s[i] for s in point.samples)
+            if best - worst > max(0.05 * best, floor):
+                break
+        else:
+            return False
+    return True
+
+
+def show(point: Result, group: list[Result]) -> bool:
+    if point.config in DEFAULTS:
+        return True
+    base = next((p for p in group if p.config == point.library), None)
+    if not base or not separated(point, group):
+        return False
+    pairs = list(zip(point.values, base.values, strict=True))
+    return any(a <= 0.75 * b and b > 0 for a, b in pairs) and all(a <= 2 * b for a, b in pairs)
+
+
+def table(groups: dict[tuple[str, str], list[Result]]) -> str:
+    lines = [
+        "# All measured workloads",
+        "",
+        "Medians across workers. ΔRSS is peak resident growth above the prepared baseline, not total RAM. "
+        "HTTP rows for PyArrow use fsspec. First = first streamed batch (ms). Calls = Python reads/writes.",
+        "",
+        "**Clear** = separated from every tested rival; **yes** = Pareto at the medians only. "
+        "Both compare against all measured configurations, including those filtered out of this table. "
+        "See [method](README.md) and [raw trials](results.json).",
+        "",
+        "## Defaults only",
+        "",
+        "The first three columns count results within 5% of the minimum. The last two test all three metrics "
+        "together. No memory floor. Compare like denominators: arro3 has fewer operations.",
+        "",
+        "| Scope | Library | Cases | Wall | CPU | ΔRSS | Pareto | Clear |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    defaults = [[p for p in group if p.config in DEFAULTS] for group in groups.values()]
+    for scope, minimum in (("Available", 2), ("All three", 3)):
+        for lib, name in DEFAULTS.items():
+            cases = [(p, g) for g in defaults if len(g) >= minimum for p in g if p.config == lib]
+            counts = [sum(p.values[i] <= 1.05 * min(q.values[i] for q in g) for p, g in cases) for i in range(3)]
+            counts += [sum(check(p, g) for p, g in cases) for check in (frontier, separated)]
+            lines.append(f"| {scope} | {name} | {len(cases)} | " + " | ".join(map(str, counts)) + " |")
+    lines += ["", "## By workload · frontier against all tested settings"]
+    previous = ""
+    for (op, storage), group in groups.items():
+        if op != previous:
+            previous = op
+            lines += [
+                "",
+                f"## `{op}`",
+                "",
+                "| Source | Library / configuration | Wall ms | CPU-s | ΔRSS MiB | First ms | Calls | Frontier |",
+                "|---|---|---:|---:|---:|---:|---:|---|",
+            ]
+        for p in sorted(group, key=lambda x: (x.library, x.config)):
+            if not show(p, group):
+                continue
+            w, c, m = p.values
+            first = p.stats["first_batch_s"]
+            status = "**Clear**" if separated(p, group) else "yes" if frontier(p, group) else "no"
+            cells = [
+                storage,
+                p.config,
+                f"{1000 * w:,.3f}",
+                f"{c:.6f}",
+                f"{m:.1f}",
+                f"{1000 * first:.1f}" if first is not None else "—",
+                f"{p.stats['calls']:,.0f}" if p.stats["calls"] is not None else "—",
+                status,
+            ]
+            lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def chart(group: list[Result], number: int, title: str, subtitle: str, notes: dict[str, str]) -> str:
+    """An editorial view of the defaults. Each column has a linear scale starting at zero."""
+    points = [p for p in group if p.config in DEFAULTS]
+    points.sort(key=lambda p: p.values[0])
+    height = 302 + 106 * len(points)
+    muted = "#afbdd5"
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="{height}" viewBox="0 0 1100 {height}" role="img">',
+        f"<title>{escape(title)}</title>",
+        f"<desc>{escape(subtitle)}. Lower is better for time, CPU and peak RSS growth. Trial ranges in white.</desc>",
+        '<defs><linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#142441"/>'
+        '<stop offset="1" stop-color="#0b1226"/></linearGradient></defs>',
+        '<rect width="100%" height="100%" fill="url(#bg)" rx="22"/>',
+        '<g font-family="DejaVu Sans, sans-serif" fill="#ffffff">',
+    ]
+
+    def label(x: int, y: int, text: str, size: int = 18, color: str = "#ffffff", weight: int = 400) -> None:
+        parts.append(
+            f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}">{escape(text)}</text>'
+        )
+
+    def line(x: float, y: int, end: float, color: str, width: int = 1) -> None:
+        parts.append(f'<path d="M{x:.1f} {y}H{end:.1f}" stroke="{color}" stroke-width="{width}"/>')
+
+    label(42, 44, f"0{number}    /    DISCO  PARQUET     •     I/O LAB", 16, "#38ecd1", 700)
+    label(807, 44, "2M ROWS    /    SNAPPY", 16, muted, 700)
+    label(40, 100, title, 36, weight=700)
+    label(42, 140, subtitle, 19, muted)
+    line(42, 169, 1058, "#34425c")
+    headings = ("WALL TIME", "CPU TIME", "PEAK ΔRSS")
+    label(42, 207, "DEFAULTS", 16, muted, 700)
+    for j, heading in enumerate(headings):
+        label(333 + 252 * j, 207, heading, 16, muted, 700)
+    for row, p in enumerate(points):
+        y = 259 + 106 * row
+        hue = COLORS[p.library]
+        label(42, y, DEFAULTS[p.library], 24, hue, 700)
+        label(42, y + 31, notes[p.library], 17, muted)
+        for j, value in enumerate(p.values):
+            x = 333 + 252 * j
+            scale = 216 / (max(s[j] for q in points for s in q.samples) or 1)
+            display = (f"{value * 1000:,.1f} ms", f"{value:.3f} s", f"{value:.1f} MiB")[j]
+            label(x, y, display, 24, weight=700)
+            line(x, y + 24, x + 216, "#273652", 13)
+            line(x, y + 24, x + value * scale, hue, 13)
+            ends = [x + s[j] * scale for s in p.samples]
+            line(min(ends), y + 24, max(ends), "#ffffff", 2)
+            for end in (min(ends), max(ends)):
+                parts.append(f'<path d="M{end:.1f} {y + 19}v10" stroke="white" stroke-width="2"/>')
+    line(42, height - 78, 1058, "#34425c")
+    label(
+        42,
+        height - 43,
+        "Shorter is better   ·   Each column starts at zero   ·   White ticks span the three worker results",
+        17,
+        muted,
+    )
+    label(
+        42,
+        height - 17,
+        "Peak ΔRSS = maximum RSS above the prepared input. Bars show medians across fresh processes.",
+        16,
+        muted,
+    )
+    return "\n".join([*parts, "</g></svg>", ""])
+
+
+@dataclass
+class Bar:
+    """One row of a `bars` chart: a name, its note, and one value per column (None = not measured)."""
+
+    name: str
+    library: str
+    note: str
+    values: list[float | None]
+
+
+def bars(number: int, title: str, subtitle: str, columns: list[tuple[str, str]], rows: list[Bar], footer: str) -> str:
+    """Rows of bars in the style of `chart`, one linear scale per column; columns are (heading, unit)."""
+    height = 302 + 86 * len(rows)
+    muted = "#afbdd5"
+    left = 333 if len(columns) == 3 else 420
+    width = 216 if len(columns) == 3 else 290
+    step = 252 if len(columns) == 3 else 330
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="{height}" viewBox="0 0 1100 {height}" role="img">',
+        f"<title>{escape(title)}</title>",
+        f"<desc>{escape(subtitle)}</desc>",
+        '<defs><linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#142441"/>'
+        '<stop offset="1" stop-color="#0b1226"/></linearGradient></defs>',
+        '<rect width="100%" height="100%" fill="url(#bg)" rx="22"/>',
+        '<g font-family="DejaVu Sans, sans-serif" fill="#ffffff">',
+    ]
+
+    def label(x: float, y: float, text: str, size: int = 18, color: str = "#ffffff", weight: int = 400) -> None:
+        parts.append(
+            f'<text x="{x:.0f}" y="{y:.0f}" font-size="{size}" fill="{color}" font-weight="{weight}">{escape(text)}</text>'
+        )
+
+    def line(x: float, y: float, end: float, color: str, stroke: int = 1) -> None:
+        parts.append(f'<path d="M{x:.1f} {y:.0f}H{end:.1f}" stroke="{color}" stroke-width="{stroke}"/>')
+
+    label(42, 44, f"0{number}    /    DISCO  PARQUET     •     I/O LAB", 16, "#38ecd1", 700)
+    label(40, 100, title, 36, weight=700)
+    label(42, 140, subtitle, 19, muted)
+    line(42, 169, 1058, "#34425c")
+    for j, (heading, _) in enumerate(columns):
+        label(left + step * j, 207, heading, 16, muted, 700)
+    for row, bar in enumerate(rows):
+        y = 251 + 86 * row
+        hue = COLORS[bar.library]
+        label(42, y, bar.name, 20, hue, 700)
+        label(42, y + 27, bar.note, 16, muted)
+        for j, value in enumerate(bar.values):
+            x = left + step * j
+            if value is None:
+                label(x, y, "—", 20, muted)
+                continue
+            top = max(b.values[j] or 0 for b in rows) or 1
+            label(x, y, f"{value:,.1f} {columns[j][1]}", 20, weight=700)
+            line(x, y + 20, x + width, "#273652", 11)
+            line(x, y + 20, x + value / top * width, hue, 11)
+    line(42, height - 64, 1058, "#34425c")
+    label(42, height - 30, footer, 16, muted)
+    return "\n".join([*parts, "</g></svg>", ""])
+
+
+def s3_footer(controls: dict[str, Any]) -> str:
+    """Why a footer read on S3 took longer for disco-parquet: client construction, not requests."""
+    times: dict[tuple[str, str, bool, bool], list[float]] = defaultdict(list)
+    for m in controls["s3"]:
+        times[m["storage"], m["library"], m["reuse"], m["bundle"]].append(m["wall_s"] * 1000)
+    modes = [
+        ("disco-parquet", False, False, "disco · new client", "reads ~340 CA files per client"),
+        ("disco-parquet", False, True, "disco · new, CA bundle", "SSL_CERT_FILE: one file"),
+        ("disco-parquet", True, False, "disco · reused client", "one suffix-range GET"),
+        ("pyarrow", False, False, "PyArrow · new client", "HEAD + GET"),
+        ("pyarrow", True, False, "PyArrow · reused client", "HEAD + GET"),
+    ]
+    rows = [
+        Bar(name, lib, note, [median(times[storage, lib, reuse, bundle]) for storage in ("s3", "s3+20ms")])
+        for lib, reuse, bundle, name, note in modes
+    ]
+    return bars(
+        4,
+        "Reading a footer from S3",
+        "Footer cache cleared each time   /   local versitygw   /   median of 20 per mode",
+        [("S3, NO ADDED LATENCY", "ms"), ("S3, 20 ms ROUND TRIP", "ms")],
+        rows,
+        "Without latency, setting up a client dominates; with it, round trips do, and PyArrow needs two.",
+    )
+
+
+def writer_memory(controls: dict[str, Any]) -> str:
+    """Peak RSS growth of a local write by row group size, with identical memory-mapped input."""
+    runs: dict[tuple[str, str, int], list[dict[str, Any]]] = defaultdict(list)
+    for w in controls["writes"]:
+        runs[w["library"], w["source"], w["group"]].append(w)
+    rows = []
+    for lib, name in (("disco-parquet", "disco"), ("pyarrow", "PyArrow")):
+        for group in (16384, 131072, 1048576):
+            trials = runs[lib, "ipc", group]
+            rows.append(
+                Bar(
+                    f"{name} · {group // 1024}k rows",
+                    lib,
+                    f"{-(-2_000_000 // group)} row groups"
+                    + (f", pool peak {median(t['pool_mib'] for t in trials):.0f} MiB" if lib == "pyarrow" else ""),
+                    [median(t["wall_s"] for t in trials) * 1000, median(t["peak_mib"] for t in trials)],
+                )
+            )
+    old = runs["pyarrow", "parquet", 131072]
+    rows.append(
+        Bar(
+            "PyArrow · first report",
+            "pyarrow",
+            "input decoded by PyArrow: reuses its pool",
+            [median(t["wall_s"] for t in old) * 1000, median(t["peak_mib"] for t in old)],
+        )
+    )
+    return bars(
+        5,
+        "Where writer memory goes",
+        "One local file, 2M rows   /   input memory-mapped from Arrow IPC   /   median of 5 fresh processes",
+        [("WALL TIME", "ms"), ("PEAK ΔRSS", "MiB")],
+        rows,
+        "disco holds one encoded row group, so memory follows the group size. PyArrow's RSS outgrows its pool.",
+    )
+
+
+def local_tradeoff(group: list[Result]) -> str:
+    """Local read defaults: show the measurements, not a synthetic frontier through them."""
+    data = {p.config: p.values for p in group if p.config in DEFAULTS}
+    wall, cpu, memory = data["disco-parquet"]
+    step_x = 5 * ceil(max(v[0] for v in data.values()) * 1000 / 30)
+    step_y = 25 * ceil(max(v[2] for v in data.values()) / 125)
+    svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="630" viewBox="0 0 1100 630" role="img">',
+        "<title>Local full-table read: elapsed time, additional peak RSS and CPU-seconds</title>",
+        '<rect width="1100" height="630" rx="22" fill="#101c33"/>',
+        '<g font-family="DejaVu Sans, sans-serif" fill="#afbdd5" font-size="16">',
+        '<text x="42" y="44" fill="#38ecd1" font-weight="700">03 / DISCO PARQUET • I/O LAB</text>',
+        '<text x="40" y="100" font-size="36" fill="white" font-weight="700">One local file, three different trade-offs</text>',
+        '<text x="42" y="140" font-size="19">Defaults   /   2M rows, 16 row groups   /   Warm page cache   /   Lower left is better</text>',
+        '<text x="42" y="194">PEAK ΔRSS (MiB)</text>',
+    ]
+    for i in range(7):
+        x = 95 + i * 98
+        svg.append(
+            f'<path d="M{x} 220V540" stroke="#304466"/><text x="{x}" y="566" text-anchor="middle">{step_x * i}</text>'
+        )
+    for i in range(6):
+        y = 540 - i * 64
+        svg.append(
+            f'<path d="M95 {y}H683" stroke="#304466"/><text x="80" y="{y + 6}" text-anchor="end">{step_y * i}</text>'
+        )
+    svg.append('<text x="389" y="604" text-anchor="middle">WALL TIME (ms)</text>')
+    for lib, (w, c, m) in data.items():
+        x, y = round(95 + w * 1000 / step_x * 98), round(540 - m / step_y * 64)
+        anchor, dx = ("end", -20) if x > 415 else ("start", 20)
+        dy = 41 if lib == "arro3" else -10
+        svg.extend(
+            [
+                f'<circle cx="{x}" cy="{y}" r="17" fill="{COLORS[lib]}" opacity="0.18"/>',
+                f'<circle cx="{x}" cy="{y}" r="9" fill="{COLORS[lib]}" stroke="white" stroke-width="2"/>',
+                f'<g text-anchor="{anchor}" transform="translate({x + dx} {y + dy})">',
+                f'<text fill="{COLORS[lib]}" font-size="20" font-weight="700">{DEFAULTS[lib]}</text>',
+                f'<text y="25" fill="white">{w * 1000:.1f} ms  ·  {m:.0f} MiB  ·  {c:.3f} CPU-s</text></g>',
+            ]
+        )
+    svg.append('<rect x="735" y="175" width="325" height="414" rx="17" fill="#19304b"/>')
+    svg.append('<text x="760" y="214" font-weight="700">DISCO-PARQUET</text>')
+    for i, (value, caption) in enumerate(
+        [
+            (f"{memory / data['pyarrow'][2]:.0%}", "of PyArrow’s RSS growth"),
+            (f"{cpu / data['pyarrow'][1]:.0%}", "of PyArrow’s CPU time"),
+            (f"{wall / data['arro3'][0]:.0%}", "of arro3’s elapsed time"),
+        ]
+    ):
+        y = 285 + i * 111
+        svg.append(f'<text x="760" y="{y}" fill="#38ecd1" font-weight="700" font-size="42">{value}</text>')
+        svg.append(f'<text x="760" y="{y + 31}" fill="white" font-size="18">{caption}</text>')
+    return "\n".join([*svg, "</g></svg>", ""])
+
+
+def main(root: Path) -> None:
+    data = json.loads((root / "results.json").read_text())
+    groups = load(data)
+    (root / "tables.md").write_text(table(groups))
+    controls = json.loads((root / "controls.json").read_text())
+    http = controls["http"]
+    notes = {}
+    for lib in ("disco-parquet", "pyarrow"):
+        counts = http[f"read_columns/http+20ms/{lib}"]
+        notes[lib] = f"{counts['gets']} GETs  /  {counts['bytes'] / 2**20:.1f} MiB"
+    http_chart = chart(
+        groups["read_columns", "http+20ms"],
+        1,
+        "Two columns over HTTP",
+        "20 ms added RTT   /   value + category   /   PyArrow uses fsspec; disco reads the URL directly.",
+        notes,
+    )
+    (root / "http.svg").write_text(http_chart)
+    writes = groups["write_file", "pyfile+1ms"]
+    calls = {p.library: f"{p.stats['calls']:,.0f} writes" for p in writes if p.config in DEFAULTS}
+    file_chart = chart(
+        writes,
+        2,
+        "When each Python write costs 1 ms",
+        "Binary file-like   /   1 ms sleep per write   /   One file, row groups of 131,072 rows.",
+        calls,
+    )
+    (root / "file-like.svg").write_text(file_chart)
+    (root / "local.svg").write_text(local_tradeoff(groups["read_file", "local"]))
+    (root / "s3-footer.svg").write_text(s3_footer(controls))
+    (root / "writer-memory.svg").write_text(writer_memory(controls))
 
 
 if __name__ == "__main__":
-    main()
+    main(Path(sys.argv[1]))

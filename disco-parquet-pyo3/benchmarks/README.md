@@ -1,5 +1,7 @@
 # Benchmarks: disco-parquet vs. pyarrow vs. arro3
 
+**[Frontier report: timings, memory, CPU and the controls behind them](runs/2026-12-21/README.md)**
+
 `python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
 writing Parquet with disco-parquet, [pyarrow](https://arrow.apache.org/docs/python/parquet.html) and
 [arro3](https://kylebarron.dev/arro3/) on several kinds of storage, and writes a Markdown report and
@@ -18,15 +20,18 @@ against pyarrow, so the libraries are known to do the same work.
 
 ## What is measured
 
-Every case runs in a fresh process: one untimed warm-up run, then `--repeat` timed runs (fewer once
-a case has used up `--max-seconds`). The report shows the median wall-clock time. The measurements
-also include:
+Each `--trials` round runs the cases serially in a different, seeded random order. Each case gets
+a fresh process, one warm-up, then `--repeat` timed runs (fewer after `--max-seconds`). The report
+uses the median of each process's medians, so a process with more repetitions does not get more
+weight. A failed trial fails the case, even if other trials succeeded. Also measured:
 
 - the time to the first batch for streaming reads
-- CPU time, where above 1× wall time means several threads were busy
-- peak memory: the highest resident set over the warm-up and every timed run, above the process
-  after importing every library and preparing the case. Memory an allocator kept from preparing the
-  case (reading the table to write, say) and reuses isn't counted.
+- CPU-seconds summed over worker threads, excluding servers and proxies
+- peak resident growth: on Linux, reset `VmHWM` once per worker, then subtract `VmRSS` after
+  imports and preparation from the high-water mark over warm-up and all invocations. Both absolute
+  values are in `results.json`. This is neither live allocation size nor total process memory.
+  Writers use an uncompressed, memory-mapped Arrow IPC input, touched before the baseline, rather
+  than decoding Parquet with one of the competitors and reusing its allocator's free blocks.
 - the number of calls made on a Python file-like
 
 The data is a table of 8 columns of mixed types: integers, floats, booleans, timestamps, two string
@@ -69,8 +74,9 @@ limit bandwidth and lose packets, which this doesn't simulate.
 
 ## How each library is used
 
-Each library is used the way its documentation suggests, with the same settings where it has them:
-snappy compression, row groups of `--row-group-size` rows and batches of `--batch-size` rows.
+Compression is Snappy. The requested row group is `--row-group-size` rows (capped to the rows
+per output file for dataset writes); streaming batches are `--batch-size` rows. The benchmark
+times opening a new remote client as well as opening the file. The servers and proxies persist.
 
 - **pyarrow:**
   - `pyarrow.parquet.read_table` / `ParquetFile` / `write_table`, and `pyarrow.dataset.write_dataset`.
@@ -80,11 +86,10 @@ snappy compression, row groups of `--row-group-size` rows and batches of `--batc
 - **arro3:**
   - `arro3.io.read_parquet` / `write_parquet`, and `read_parquet_async` with an `arro3.io.store`
     store for whole files from HTTP and S3.
-  - arro3 can only stream from a store through a file-like, so streaming from HTTP/S3 and opening a
-    remote file use `obstore.open_reader`. Writing to S3 uses `obstore.open_writer`.
-  - arro3 has no datasets: it reads a dataset file by file locally and concurrently from a store, and
-    writes one by slicing the table.
-  - It has no column selection and no row group access, so those operations are left out for it.
+  - Local, memory and Python file-like cases use the public APIs directly. `pyfile` is the same
+    instrumented binary object for all competitors, not a wrapper around a remote store.
+  - No substitute operations: no dataset loop, schema-as-metadata, remote stream, S3 sink,
+    projection or individual row-group benchmark for arro3.
 - **disco-parquet:**
   - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
     `storage_options` for HTTP and S3.
@@ -98,24 +103,12 @@ Besides each library's defaults, some other configurations are libraries of thei
 | `pyarrow-lowmem` | the system pool and `pyarrow.set_cpu_count(1)` |
 | `disco-parquet-lowmem` | every argument that trades speed for memory at its lowest: one I/O operation and no read-ahead, one file encoded and one part uploaded at once |
 
-A build of disco-parquet with mimalloc (`maturin build --release --features mimalloc`) is measured
-by running the benchmarks with it as `disco-parquet` and relabelling the results (see below).
-
 ## Plots
 
-`python -m benchmarks.plot OUT NAME=RESULTS_DIR[:FROM=TO] ...` (with matplotlib) draws, from one or
-more runs:
-
-- `frontier-memory.png` and `frontier-cpu.png`: wall time against peak memory and against CPU time,
-  per operation and storage, with the frontier as a line.
-- `summary.png`: every case as a multiple of the best configuration in it.
-- `row-group-size.png`: time and memory at 16k, 128k and 1M rows per row group (runs named
-  `rg16k`, `default` and `rg1M`).
-- `tables.md`: the numbers, best per metric in bold.
-
-Defaults are always shown. Another configuration is shown for a case only if it is clearly on the
-frontier: not within 5% of another on all three metrics, at least 25% better than its library's
-default on one, and at most twice as bad on any.
+`python -m benchmarks.plot runs/2026-12-21` regenerates the five annotated SVGs and the full
+table from the audit's `results.json` and `controls.json`. No plotting dependency is needed.
+See the report for the exact commands, variant filter and the distinction between Pareto
+membership and a clear separation across process trials.
 
 ## Caveats
 

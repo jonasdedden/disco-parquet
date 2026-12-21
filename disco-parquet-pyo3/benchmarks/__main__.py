@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import random
 import re
 import shutil
 import subprocess
@@ -12,6 +13,8 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
+
+import pyarrow.ipc
 
 from benchmarks.cases import LIBRARIES, OPERATIONS, all_cases
 from benchmarks.data import make_table, write_fixtures
@@ -51,6 +54,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--no-http", action="store_true", help="skip the HTTP storages")
     parser.add_argument("--repeat", type=int, default=5, help="timed runs per case (default: %(default)s)")
+    parser.add_argument("--trials", type=int, default=1, help="independent worker processes per case")
     parser.add_argument(
         "--max-seconds", type=float, default=30, help="stop repeating a case after this long, once it has 2 runs"
     )
@@ -62,7 +66,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--libraries", default=",".join(LIBRARIES), help="comma-separated")
     parser.add_argument("--out", type=Path, default=Path(__file__).parent / "results", help="(default: %(default)s)")
     parser.add_argument("--list", action="store_true", help="only list the cases")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.trials < 1 or args.repeat < 1:
+        parser.error("--trials and --repeat must be positive")
+    return args
 
 
 def storages(args: argparse.Namespace) -> list[str]:
@@ -82,6 +89,9 @@ def environment(args: argparse.Namespace, root: Path) -> Iterator[tuple[Env, dic
     work_dir.mkdir()
     sys.stderr.write(f"Writing fixtures of {args.rows:,} rows to {data_dir}\n")
     table = make_table(args.rows)
+    # Identical batches for every writer, with no Parquet decode inside the worker.
+    with pyarrow.ipc.new_file(str(work_dir / "input.arrow"), table.schema) as writer:
+        writer.write_table(table, max_chunksize=args.row_group_size)
     layout = write_fixtures(
         data_dir,
         table,
@@ -162,23 +172,36 @@ def main(argv: list[str] | None = None) -> None:
         with environment(args, root) as (env, settings):
             env_file = root / "env.json"
             env_file.write_text(env.to_json())
-            results = []
-            for index, case in enumerate(cases, 1):
+            # Interleave independent trials, not different libraries in the same process.
+            order = [
+                (trial, case) for trial in range(args.trials) for case in random.Random(trial).sample(cases, len(cases))
+            ]
+            measurements: dict[str, list[dict[str, Any]]] = {case.id: [] for case in cases}
+            for index, (trial, case) in enumerate(order, 1):
                 started = time.perf_counter()
                 result = run_case(case.id, env_file, args)
-                results.append(result)
+                result["trial"] = trial
+                measurements[case.id].append(result)
                 status = "error" if "error" in result else "unsupported" if "unsupported" in result else "ok"
                 sys.stderr.write(
-                    f"[{index}/{len(cases)}] {case.id}: {status} ({time.perf_counter() - started:.1f} s)\n"
+                    f"[{index}/{len(order)}] {case.id}: {status} ({time.perf_counter() - started:.1f} s)\n"
                 )
+            results = [{"case": key, "trials": trials} for key, trials in measurements.items()]
+            settings["trials"] = args.trials
             settings["args"] = {key: str(value) for key, value in vars(args).items()}
+            settings["args"].pop("out")
+            fixture = json.loads(env.to_json())
+            for key in ("s3_access_key", "s3_secret_key", "data_dir", "work_dir", "s3", "http"):
+                fixture.pop(key)
             (args.out / "results.json").write_text(
-                json.dumps({"env": json.loads(env.to_json()), "settings": settings, "results": results}, indent=1)
+                json.dumps({"env": fixture, "settings": settings, "results": results}, indent=1) + "\n"
             )
             report = render(results, env, settings)
             (args.out / "report.md").write_text(report)
             sys.stdout.write(report)
             sys.stderr.write(f"Wrote {args.out / 'report.md'} and {args.out / 'results.json'}\n")
+            if any("error" in trial for trials in measurements.values() for trial in trials):
+                raise SystemExit(1)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

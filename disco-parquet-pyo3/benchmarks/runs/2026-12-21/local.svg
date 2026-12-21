@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="630" viewBox="0 0 1100 630" role="img">
+<title>Local full-table read: elapsed time, additional peak RSS and CPU-seconds</title>
+<rect width="1100" height="630" rx="22" fill="#101c33"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#afbdd5" font-size="16">
+<text x="42" y="44" fill="#38ecd1" font-weight="700">03 / DISCO PARQUET • I/O LAB</text>
+<text x="40" y="100" font-size="36" fill="white" font-weight="700">One local file, three different trade-offs</text>
+<text x="42" y="140" font-size="19">Defaults   /   2M rows, 16 row groups   /   Warm page cache   /   Lower left is better</text>
+<text x="42" y="194">PEAK ΔRSS (MiB)</text>
+<path d="M95 220V540" stroke="#304466"/><text x="95" y="566" text-anchor="middle">0</text>
+<path d="M193 220V540" stroke="#304466"/><text x="193" y="566" text-anchor="middle">20</text>
+<path d="M291 220V540" stroke="#304466"/><text x="291" y="566" text-anchor="middle">40</text>
+<path d="M389 220V540" stroke="#304466"/><text x="389" y="566" text-anchor="middle">60</text>
+<path d="M487 220V540" stroke="#304466"/><text x="487" y="566" text-anchor="middle">80</text>
+<path d="M585 220V540" stroke="#304466"/><text x="585" y="566" text-anchor="middle">100</text>
+<path d="M683 220V540" stroke="#304466"/><text x="683" y="566" text-anchor="middle">120</text>
+<path d="M95 540H683" stroke="#304466"/><text x="80" y="546" text-anchor="end">0</text>
+<path d="M95 476H683" stroke="#304466"/><text x="80" y="482" text-anchor="end">100</text>
+<path d="M95 412H683" stroke="#304466"/><text x="80" y="418" text-anchor="end">200</text>
+<path d="M95 348H683" stroke="#304466"/><text x="80" y="354" text-anchor="end">300</text>
+<path d="M95 284H683" stroke="#304466"/><text x="80" y="290" text-anchor="end">400</text>
+<path d="M95 220H683" stroke="#304466"/><text x="80" y="226" text-anchor="end">500</text>
+<text x="389" y="604" text-anchor="middle">WALL TIME (ms)</text>
+<circle cx="258" cy="223" r="17" fill="#ffae6c" opacity="0.18"/>
+<circle cx="258" cy="223" r="9" fill="#ffae6c" stroke="white" stroke-width="2"/>
+<g text-anchor="start" transform="translate(278 213)">
+<text fill="#ffae6c" font-size="20" font-weight="700">PyArrow</text>
+<text y="25" fill="white">33.3 ms  ·  495 MiB  ·  0.190 CPU-s</text></g>
+<circle cx="669" cy="411" r="17" fill="#b2a1ff" opacity="0.18"/>
+<circle cx="669" cy="411" r="9" fill="#b2a1ff" stroke="white" stroke-width="2"/>
+<g text-anchor="end" transform="translate(649 452)">
+<text fill="#b2a1ff" font-size="20" font-weight="700">arro3</text>
+<text y="25" fill="white">117.2 ms  ·  202 MiB  ·  0.116 CPU-s</text></g>
+<circle cx="255" cy="382" r="17" fill="#38ecd1" opacity="0.18"/>
+<circle cx="255" cy="382" r="9" fill="#38ecd1" stroke="white" stroke-width="2"/>
+<g text-anchor="start" transform="translate(275 372)">
+<text fill="#38ecd1" font-size="20" font-weight="700">disco-parquet</text>
+<text y="25" fill="white">32.7 ms  ·  246 MiB  ·  0.112 CPU-s</text></g>
+<rect x="735" y="175" width="325" height="414" rx="17" fill="#19304b"/>
+<text x="760" y="214" font-weight="700">DISCO-PARQUET</text>
+<text x="760" y="285" fill="#38ecd1" font-weight="700" font-size="42">50%</text>
+<text x="760" y="316" fill="white" font-size="18">of PyArrow’s RSS growth</text>
+<text x="760" y="396" fill="#38ecd1" font-weight="700" font-size="42">59%</text>
+<text x="760" y="427" fill="white" font-size="18">of PyArrow’s CPU time</text>
+<text x="760" y="507" fill="#38ecd1" font-weight="700" font-size="42">28%</text>
+<text x="760" y="538" fill="white" font-size="18">of arro3’s elapsed time</text>
+</g></svg>

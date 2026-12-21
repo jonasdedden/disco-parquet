@@ -2,13 +2,11 @@
 
 Every library does each operation the way its documentation suggests, with the same settings where
 the libraries have them: snappy compression, the same row group size and batch size. An operation a
-library has no API for is left out rather than emulated, except where the emulation is what its users
-would write anyway (arro3 reads a dataset file by file, and writes one by slicing the table).
+library has no API for is left out rather than emulated.
 """
 
 import asyncio
 import io
-import os
 import shutil
 import time
 from collections.abc import Callable, Iterable
@@ -19,6 +17,7 @@ from typing import IO, Any, cast
 import pyarrow
 import pyarrow.dataset
 import pyarrow.fs
+import pyarrow.ipc
 import pyarrow.parquet
 
 from benchmarks.data import PROJECTED_COLUMNS
@@ -126,7 +125,12 @@ def _close(source: Any) -> int | None:
 def _write_source(env: Env) -> Any:
     """The table the write cases write, typed `Any`: arro3's stubs do not see a pyarrow table as
     the Arrow stream it is."""
-    return pyarrow.parquet.read_table(env.file_path)
+    # Don't prime PyArrow's allocator with a full Parquet decode before measuring a writer.
+    # Fault in the mapped pages before measuring RSS so the input isn't charged to the write.
+    with pyarrow.memory_map(str(Path(env.work_dir) / "input.arrow")) as source:
+        sum(memoryview(source.read_buffer())[::4096])
+        source.seek(0)
+        return pyarrow.ipc.open_file(source).read_all()
 
 
 def _rows_per_file(env: Env) -> int:
@@ -141,33 +145,6 @@ def _local_reset(path: Path) -> Callable[[], None]:
             path.unlink()
 
     return reset
-
-
-class _SeekableWriter:
-    """obstore's writer is not seekable, but arro3 refuses a file without `seek` (it never calls it)."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-        self._position = 0
-
-    def write(self, data: Any) -> int:
-        self._inner.write(data)
-        self._position += len(memoryview(data))
-        return len(memoryview(data))
-
-    def tell(self) -> int:
-        return self._position
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        if (offset, whence) not in ((0, os.SEEK_CUR), (self._position, os.SEEK_SET)):
-            raise io.UnsupportedOperation("seek")
-        return self._position
-
-    def flush(self) -> None:
-        pass
-
-    def close(self) -> None:
-        self._inner.close()
 
 
 class Library:
@@ -213,12 +190,10 @@ class PyArrow(Library):
             # pyarrow has no HTTP filesystem of its own; fsspec's is what its documentation points to.
             import fsspec.implementations.http
 
-            http = fsspec.implementations.http.HTTPFileSystem()
             url = f"{env.http[storage]}/{relative}"
-            return lambda: (http.open(url, "rb"), None)
+            return lambda: (fsspec.implementations.http.HTTPFileSystem(skip_instance_cache=True).open(url, "rb"), None)
         if kind == "s3":
-            filesystem = self._filesystem(storage, env)
-            return lambda: (f"{env.bucket}/{relative}", filesystem)
+            return lambda: (f"{env.bucket}/{relative}", self._filesystem(storage, env))
         raise Unsupported(storage)
 
     def read_file(self, storage: str, env: Env, verify: bool) -> Prepared:
@@ -280,12 +255,10 @@ class PyArrow(Library):
         return Prepared(run)
 
     def _read_directory(self, storage: str, env: Env, relative: str) -> Prepared:
-        if storage_kind(storage) == "local":
-            source, filesystem = _local(env, relative), None
-        else:
-            source, filesystem = f"{env.bucket}/{relative}", self._filesystem(storage, env)
+        open_source = self._source(storage, env, relative)
 
         def run() -> Outcome:
+            source, filesystem = open_source()
             table = pyarrow.parquet.read_table(source, filesystem=filesystem)
             return Outcome(table.num_rows, table)
 
@@ -311,10 +284,11 @@ class PyArrow(Library):
             return Prepared(run_bytesio)
         if kind == "s3":
             key = f"{_out_key(self.name, 'write_file', storage)}/file.parquet"
-            filesystem = self._filesystem(storage, env)
 
             def run_s3() -> Outcome:
-                pyarrow.parquet.write_table(table, f"{env.bucket}/{key}", filesystem=filesystem, **options)
+                pyarrow.parquet.write_table(
+                    table, f"{env.bucket}/{key}", filesystem=self._filesystem(storage, env), **options
+                )
                 return Outcome(table.num_rows, written=f"s3:{key}")
 
             return Prepared(run_s3)
@@ -342,10 +316,10 @@ class PyArrow(Library):
         table = _write_source(env)
         if storage_kind(storage) == "local":
             directory = _out_dir(env, self.name, "write_dataset", storage) / "dataset"
-            base_dir, filesystem, written, reset = str(directory), None, str(directory), _local_reset(directory)
+            base_dir, written, reset = str(directory), str(directory), _local_reset(directory)
         else:
             key = f"{_out_key(self.name, 'write_dataset', storage)}/dataset"
-            base_dir, filesystem, written = f"{env.bucket}/{key}", self._filesystem(storage, env), f"s3:{key}"
+            base_dir, written = f"{env.bucket}/{key}", f"s3:{key}"
             reset = None
         file_options = pyarrow.dataset.ParquetFileFormat().make_write_options(compression="snappy")
 
@@ -354,10 +328,10 @@ class PyArrow(Library):
                 table,
                 base_dir,
                 format="parquet",
-                filesystem=filesystem,
+                filesystem=self._filesystem(storage, env) if storage_kind(storage) == "s3" else None,
                 file_options=file_options,
                 max_rows_per_file=_rows_per_file(env),
-                max_rows_per_group=env.row_group_size,
+                max_rows_per_group=min(env.row_group_size, _rows_per_file(env)),
                 basename_template="part-{i}.parquet",
                 existing_data_behavior="overwrite_or_ignore",
             )
@@ -400,19 +374,12 @@ class PyArrowLowMemory(PyArrowConfigured):
 class Arro3(Library):
     name = "arro3"
 
-    def _stores(self, storage: str, env: Env) -> tuple[Any, Any]:
-        """The same store twice: from arro3, which only accepts its own, and from obstore, for the
-        functions that arro3 lacks (listing, streaming reads and writes)."""
-        import obstore.store
+    def _store(self, storage: str, env: Env) -> Any:
         from arro3.io import store as arro3_store  # type: ignore[attr-defined]  # not re-exported in its stub
 
         kind = storage_kind(storage)
         if kind == "http":
-            url, config, client = env.http[storage], {}, {"allow_http": "true"}
-            return (
-                arro3_store.HTTPStore.from_url(url, client_options=client),
-                obstore.store.HTTPStore.from_url(url, client_options={"allow_http": True}),
-            )
+            return arro3_store.HTTPStore.from_url(env.http[storage], client_options={"allow_http": "true"})
         if kind == "s3":
             url = f"s3://{env.bucket}"
             config = {
@@ -423,16 +390,11 @@ class Arro3(Library):
                 "aws_virtual_hosted_style_request": "false",
             }
             client = {"allow_http": "true"}
-            return (
-                arro3_store.S3Store.from_url(url, config=config, client_options=client),
-                obstore.store.S3Store.from_url(url, config=config, client_options={"allow_http": True}),  # type: ignore[arg-type]
-            )
+            return arro3_store.S3Store.from_url(url, config=config, client_options=client)
         raise Unsupported(storage)
 
     def _source(self, storage: str, env: Env, relative: str) -> Callable[[], Any]:
         """A function opening the source anew for each run, for `arro3.io.read_parquet`."""
-        import obstore
-
         kind = storage_kind(storage)
         path = _local(env, relative)
         if kind == "local":
@@ -446,20 +408,16 @@ class Arro3(Library):
         if kind == "pyfile":
             delay = _pyfile_delay(env, storage)
             return lambda: PyReader(path, delay)
-        # arro3 reads from a store only as a whole table (`read_parquet_async`); streaming needs a
-        # file-like, which obstore provides.
-        _, store = self._stores(storage, env)
-        return lambda: obstore.open_reader(store, relative)
+        raise Unsupported(storage)
 
     def _read_table(self, storage: str, env: Env, relative: str) -> Callable[[], Outcome]:
         import arro3.io
 
         kind = storage_kind(storage)
         if kind in ("http", "s3"):
-            store, _ = self._stores(storage, env)
 
             async def read() -> Any:
-                return await arro3.io.read_parquet_async(relative, store=store)
+                return await arro3.io.read_parquet_async(relative, store=self._store(storage, env))
 
             def run_remote() -> Outcome:
                 table = asyncio.run(read())
@@ -492,124 +450,29 @@ class Arro3(Library):
 
         return Prepared(run)
 
-    def read_metadata(self, storage: str, env: Env, verify: bool) -> Prepared:
-        # arro3 exposes no metadata; opening a reader reads the footer, and its schema is what there is.
-        import arro3.io
-
-        open_source = self._source(storage, env, env.file)
-
-        def run() -> Outcome:
-            source = open_source()
-            arro3.io.read_parquet(source).schema  # noqa: B018
-            return Outcome(env.num_rows, calls=_close(source))
-
-        return Prepared(run)
-
-    def _read_directory(self, storage: str, env: Env, relative: str) -> Prepared:
-        # arro3 has no datasets: read the files one by one locally, concurrently from a store.
-        import arro3.io
-
-        if storage_kind(storage) == "local":
-            directory = Path(_local(env, relative))
-
-            def run_local() -> Outcome:
-                tables = [
-                    arro3.io.read_parquet(str(path), batch_size=env.batch_size).read_all()
-                    for path in sorted(directory.glob("*.parquet"))
-                ]
-                return Outcome(sum(table.num_rows for table in tables), tables)
-
-            return Prepared(run_local)
-        import obstore
-
-        store, listing_store = self._stores(storage, env)
-
-        async def read() -> list[Any]:
-            keys = sorted(
-                meta["path"]
-                for chunk in obstore.list(listing_store, f"{relative}/")
-                for meta in chunk
-                if meta["path"].endswith(".parquet")
-            )
-            return list(await asyncio.gather(*(arro3.io.read_parquet_async(key, store=store) for key in keys)))
-
-        def run_remote() -> Outcome:
-            tables = asyncio.run(read())
-            return Outcome(sum(table.num_rows for table in tables), tables)
-
-        return Prepared(run_remote)
-
-    def read_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
-        return self._read_directory(storage, env, env.dataset)
-
-    def read_small_files(self, storage: str, env: Env, verify: bool) -> Prepared:
-        return self._read_directory(storage, env, env.small_files)
-
-    def _sink(self, storage: str, env: Env, name: str, operation: str) -> tuple[Callable[[], Any], str, Path | None]:
-        """A function opening a new sink for `name`, where it ends up, and the local path to reset."""
-        import obstore
-
-        kind = storage_kind(storage)
-        if kind == "s3":
-            _, store = self._stores(storage, env)
-            key = f"{_out_key(self.name, operation, storage)}/{name}"
-            return (lambda: _SeekableWriter(obstore.open_writer(store, key))), f"s3:{key}", None
-        if kind == "bytesio":
-            return io.BytesIO, "bytes", None
-        path = _out_dir(env, self.name, operation, storage) / name
-        if kind == "local":
-
-            def open_local() -> str:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                return str(path)
-
-            return open_local, str(path), path
-        if kind == "pyfile":
-            delay = _pyfile_delay(env, storage)
-
-            def open_pyfile() -> PyWriter:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                return PyWriter(path, delay)
-
-            return open_pyfile, str(path), path
-        raise Unsupported(storage)
-
     def write_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         import arro3.io
 
         table = _write_source(env)
-        open_sink, written, path = self._sink(storage, env, "file.parquet", "write_file")
+        kind = storage_kind(storage)
+        path = _out_dir(env, self.name, "write_file", storage) / "file.parquet"
 
         def run() -> Outcome:
-            sink = open_sink()
+            sink: Any
+            if kind == "bytesio":
+                sink = io.BytesIO()
+            elif kind == "pyfile":
+                sink = PyWriter(path, _pyfile_delay(env, storage))
+            elif kind == "local":
+                sink = str(path)
+            else:
+                raise Unsupported(storage)
             arro3.io.write_parquet(table, sink, compression="snappy", max_row_group_size=env.row_group_size)
             data = sink.getvalue() if verify and isinstance(sink, io.BytesIO) else None
+            written = "bytes" if kind == "bytesio" else str(path)
             return Outcome(table.num_rows, written=written, written_bytes=data, calls=_close(sink))
 
-        return Prepared(run, _local_reset(path) if path is not None else None)
-
-    def write_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
-        # arro3 has no dataset writer: slice the table and write the slices one by one.
-        import arro3.io
-
-        table = _write_source(env)
-        per_file = _rows_per_file(env)
-        sinks = [
-            self._sink(storage, env, f"dataset/part-{index}.parquet", "write_dataset")
-            for index in range(-(-table.num_rows // per_file))
-        ]
-        written = sinks[0][1].rsplit("/", 1)[0]
-
-        def run() -> Outcome:
-            for index, (open_sink, _, _) in enumerate(sinks):
-                sink = open_sink()
-                part = table.slice(index * per_file, per_file)
-                arro3.io.write_parquet(part, sink, compression="snappy", max_row_group_size=env.row_group_size)
-                _close(sink)
-            return Outcome(table.num_rows, written=written)
-
-        reset = _local_reset(Path(written)) if storage_kind(storage) == "local" else None
-        return Prepared(run, reset)
+        return Prepared(run, _local_reset(path))
 
 
 class Disco(Library):
@@ -794,7 +657,7 @@ class Disco(Library):
                 table.schema,
                 storage_options=options,
                 compression="snappy",
-                target_rows_per_row_group=env.row_group_size,
+                target_rows_per_row_group=min(env.row_group_size, _rows_per_file(env)),
                 target_rows_per_file=_rows_per_file(env),
                 **self.options.get("ParquetDatasetWriter", {}),
             ) as writer:
@@ -854,10 +717,10 @@ class Case:
         return LIBRARIES[self.library].prepare(self.operation, self.storage, env, verify)
 
 
-# Operations a library has no API for, known without preparing anything.
-_UNSUPPORTED = {
-    ("arro3", "read_columns"),
-    ("arro3", "read_row_group"),
+_ARRO3_SOURCES = {
+    "read_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
+    "stream_file": {"local", "memory", "bytesio", "pyfile"},
+    "write_file": {"local", "bytesio", "pyfile"},
 }
 
 
@@ -869,5 +732,5 @@ def all_cases(storages: Iterable[str]) -> list[Case]:
         for storage in storages
         if storage_kind(storage) in operation.storage_kinds
         for library in LIBRARIES
-        if (library, operation.name) not in _UNSUPPORTED
+        if library != "arro3" or storage_kind(storage) in _ARRO3_SOURCES.get(operation.name, set())
     ]

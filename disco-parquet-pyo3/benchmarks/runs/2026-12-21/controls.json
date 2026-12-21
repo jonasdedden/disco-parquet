@@ -1,0 +1,2652 @@
+{
+ "http": {
+  "read_file/http/pyarrow": {
+   "heads": 1,
+   "gets": 4,
+   "bytes": 105141059,
+   "rows": 2000000
+  },
+  "read_file/http/arro3": {
+   "heads": 0,
+   "gets": 18,
+   "bytes": 94589771,
+   "rows": 2000000
+  },
+  "read_file/http/disco-parquet": {
+   "heads": 0,
+   "gets": 17,
+   "bytes": 94640043,
+   "rows": 2000000
+  },
+  "read_file/http+20ms/pyarrow": {
+   "heads": 1,
+   "gets": 4,
+   "bytes": 105141059,
+   "rows": 2000000
+  },
+  "read_file/http+20ms/arro3": {
+   "heads": 0,
+   "gets": 18,
+   "bytes": 94589771,
+   "rows": 2000000
+  },
+  "read_file/http+20ms/disco-parquet": {
+   "heads": 0,
+   "gets": 17,
+   "bytes": 94640043,
+   "rows": 2000000
+  },
+  "stream_file/http/pyarrow": {
+   "heads": 1,
+   "gets": 4,
+   "bytes": 105141059,
+   "rows": 2000000
+  },
+  "stream_file/http/disco-parquet": {
+   "heads": 0,
+   "gets": 17,
+   "bytes": 94640043,
+   "rows": 2000000
+  },
+  "stream_file/http+20ms/pyarrow": {
+   "heads": 1,
+   "gets": 4,
+   "bytes": 105141059,
+   "rows": 2000000
+  },
+  "stream_file/http+20ms/disco-parquet": {
+   "heads": 0,
+   "gets": 17,
+   "bytes": 94640043,
+   "rows": 2000000
+  },
+  "read_metadata/http/pyarrow": {
+   "heads": 1,
+   "gets": 1,
+   "bytes": 65536,
+   "rows": 2000000
+  },
+  "read_metadata/http/disco-parquet": {
+   "heads": 0,
+   "gets": 1,
+   "bytes": 65536,
+   "rows": 2000000
+  },
+  "read_metadata/http+20ms/pyarrow": {
+   "heads": 1,
+   "gets": 1,
+   "bytes": 65536,
+   "rows": 2000000
+  },
+  "read_metadata/http+20ms/disco-parquet": {
+   "heads": 0,
+   "gets": 1,
+   "bytes": 65536,
+   "rows": 2000000
+  },
+  "read_columns/http/pyarrow": {
+   "heads": 1,
+   "gets": 31,
+   "bytes": 187645730,
+   "rows": 2000000
+  },
+  "read_columns/http/disco-parquet": {
+   "heads": 0,
+   "gets": 32,
+   "bytes": 20613262,
+   "rows": 2000000
+  },
+  "read_columns/http+20ms/pyarrow": {
+   "heads": 1,
+   "gets": 32,
+   "bytes": 200578493,
+   "rows": 2000000
+  },
+  "read_columns/http+20ms/disco-parquet": {
+   "heads": 0,
+   "gets": 32,
+   "bytes": 20613262,
+   "rows": 2000000
+  },
+  "read_row_group/http/pyarrow": {
+   "heads": 1,
+   "gets": 2,
+   "bytes": 1647788,
+   "rows": 33920
+  },
+  "read_row_group/http/disco-parquet": {
+   "heads": 0,
+   "gets": 2,
+   "bytes": 1698068,
+   "rows": 33920
+  },
+  "read_row_group/http+20ms/pyarrow": {
+   "heads": 1,
+   "gets": 2,
+   "bytes": 1647788,
+   "rows": 33920
+  },
+  "read_row_group/http+20ms/disco-parquet": {
+   "heads": 0,
+   "gets": 2,
+   "bytes": 1698068,
+   "rows": 33920
+  },
+  "read_columns/http/fsspec-no-cache": {
+   "heads": 1,
+   "gets": 33,
+   "bytes": 20266010,
+   "rows": 2000000
+  }
+ },
+ "s3": [
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.0800507627427578e-07,
+   "wall_s": 0.0013169880039640702
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002310407995537389,
+   "wall_s": 0.0032724479970056564
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 9.314699855167419e-05,
+   "wall_s": 0.0015806989977136254
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.240899968659505e-05,
+   "wall_s": 0.0007294189999811351
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.4528006431646645e-05,
+   "wall_s": 0.0007809910021023825
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00016787400090834126,
+   "wall_s": 0.002367477005464025
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.440000000409782e-07,
+   "wall_s": 0.0014580739953089505
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0023768859973642975,
+   "wall_s": 0.003285156999481842
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.590015017427504e-07,
+   "wall_s": 0.0009027210035128519
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002146429003914818,
+   "wall_s": 0.0028502650020527653
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 8.216899732360616e-05,
+   "wall_s": 0.0012811639971914701
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.5546000213362277e-05,
+   "wall_s": 0.0015581679981551133
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 7.419100438710302e-05,
+   "wall_s": 0.0017998170005739667
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.003691275996970944,
+   "wall_s": 0.005331889995431993
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.499969120137393e-07,
+   "wall_s": 0.0020289029998821206
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.126099909422919e-05,
+   "wall_s": 0.0011015460040653124
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0035958880034741014,
+   "wall_s": 0.004705668005044572
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.329800190636888e-05,
+   "wall_s": 0.0010442319980938919
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.489993443712592e-07,
+   "wall_s": 0.0018997939987457357
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.000122773002658505,
+   "wall_s": 0.001983094996830914
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.800006768666208e-07,
+   "wall_s": 0.0009464059985475615
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 6.545300129801035e-05,
+   "wall_s": 0.0020849639986408874
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.118799941148609e-05,
+   "wall_s": 0.0010084050009027123
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.003738020001037512,
+   "wall_s": 0.005096752996905707
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.059991963207722e-07,
+   "wall_s": 0.002050445997156203
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.973200025735423e-05,
+   "wall_s": 0.0008934119978221133
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0035898130008718,
+   "wall_s": 0.004628079004760366
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00014714300050400198,
+   "wall_s": 0.0018340609967708588
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002356614000746049,
+   "wall_s": 0.0033211359987035394
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00010322000161977485,
+   "wall_s": 0.001287867002247367
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.800006768666208e-07,
+   "wall_s": 0.0007225800000014715
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.934699685079977e-05,
+   "wall_s": 0.0005265539948595688
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002317523001693189,
+   "wall_s": 0.0035736639983952045
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 9.809999028220773e-06,
+   "wall_s": 0.0009632450019125827
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00010295399988535792,
+   "wall_s": 0.0014805680038989522
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.349938874132931e-07,
+   "wall_s": 0.0018366219956078567
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.249959602020681e-07,
+   "wall_s": 0.0013872929994249716
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 6.636900070589036e-05,
+   "wall_s": 0.0013900229969294742
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.441399556118995e-05,
+   "wall_s": 0.0008531429994036444
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0023560210029245354,
+   "wall_s": 0.003277142997831106
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002319293998880312,
+   "wall_s": 0.00346013400121592
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.8084003133699298e-05,
+   "wall_s": 0.0007047789986245334
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00014781500067329034,
+   "wall_s": 0.0021225259988568723
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.850007826462388e-07,
+   "wall_s": 0.001740587998938281
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0035858330011251383,
+   "wall_s": 0.00480568300554296
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00015742599498480558,
+   "wall_s": 0.0018814499999280088
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.1887997465673834e-05,
+   "wall_s": 0.001113054997404106
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 6.479967851191759e-07,
+   "wall_s": 0.0018378079985268414
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.500057108700275e-07,
+   "wall_s": 0.0020015860063722357
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.003720485001394991,
+   "wall_s": 0.005870242996024899
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.4527999155689031e-05,
+   "wall_s": 0.0009551629991619848
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00010020999616244808,
+   "wall_s": 0.002208724996307865
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.5808996472042054e-05,
+   "wall_s": 0.0009869809946394525
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.590030246414244e-07,
+   "wall_s": 0.0019107780026388355
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00011581999569898471,
+   "wall_s": 0.0022413280021282844
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0036274110025260597,
+   "wall_s": 0.004913200005830731
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.019974196329713e-07,
+   "wall_s": 0.0017078110031434335
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 9.253800089936703e-05,
+   "wall_s": 0.0019603079999797046
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0037009430016041733,
+   "wall_s": 0.005113503000757191
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.2430001485627145e-05,
+   "wall_s": 0.0009102870026254095
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0025345190006191842,
+   "wall_s": 0.003355762004503049
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.0500086722895503e-07,
+   "wall_s": 0.0010289259953424335
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.4575001841876656e-05,
+   "wall_s": 0.0009857820041361265
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 7.810800161678344e-05,
+   "wall_s": 0.0013546580012189224
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0022415629937313497,
+   "wall_s": 0.003149839998513926
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 8.30470016808249e-05,
+   "wall_s": 0.0012773300040862523
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.6351004887837917e-05,
+   "wall_s": 0.0008192029999918304
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.399974619038403e-07,
+   "wall_s": 0.001024468001560308
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 5.957500252407044e-05,
+   "wall_s": 0.0010155229974770918
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.3299799067899585e-07,
+   "wall_s": 0.0007149029988795519
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002395901996351313,
+   "wall_s": 0.003185062996635679
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.3459997717291117e-05,
+   "wall_s": 0.001335387998551596
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.272996299434453e-06,
+   "wall_s": 0.0004979799996362999
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.810047590173781e-07,
+   "wall_s": 0.0009913169997162186
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 6.561299960594624e-05,
+   "wall_s": 0.0010143299950868823
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002374540999880992,
+   "wall_s": 0.00402269799815258
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 9.209299605572596e-05,
+   "wall_s": 0.0013433970016194507
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0024327869978151284,
+   "wall_s": 0.0034126809987355955
+  },
+  {
+   "storage": "s3",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.6900095185264945e-07,
+   "wall_s": 0.0011810979995061643
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.0737999875564128e-05,
+   "wall_s": 0.0010168679946218617
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.710026016458869e-07,
+   "wall_s": 0.04585908600711264
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004832877006265335,
+   "wall_s": 0.04876003300159937
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0002531610007281415,
+   "wall_s": 0.068028186004085
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.700899782823399e-05,
+   "wall_s": 0.023514849999628495
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.3694999981671572e-05,
+   "wall_s": 0.024278924000100233
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00026335100119467825,
+   "wall_s": 0.0688164700040943
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.990020094439387e-07,
+   "wall_s": 0.047693944005004596
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004987565996998455,
+   "wall_s": 0.05076293399906717
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.609981599263847e-07,
+   "wall_s": 0.047829194998485036
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004057849000673741,
+   "wall_s": 0.049965092999627814
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00033275600435445085,
+   "wall_s": 0.07106941399979405
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 9.864299499895424e-05,
+   "wall_s": 0.024129358993377537
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0003913710024789907,
+   "wall_s": 0.06910392099962337
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.003965063995565288,
+   "wall_s": 0.04906078399653779
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 6.499976734630764e-07,
+   "wall_s": 0.0456954479959677
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 6.121299520600587e-05,
+   "wall_s": 0.02271556399500696
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002915794997534249,
+   "wall_s": 0.048455602998728864
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.0620998586528e-05,
+   "wall_s": 0.02298193699971307
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 8.839997462928295e-07,
+   "wall_s": 0.044710664995363913
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0001457659964216873,
+   "wall_s": 0.0677131959964754
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.199981387704611e-07,
+   "wall_s": 0.04587198800436454
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00022808299399912357,
+   "wall_s": 0.06846650299848989
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.919999966863543e-05,
+   "wall_s": 0.023212722997413948
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0022511690040118992,
+   "wall_s": 0.04791369400481926
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 8.850038284435868e-07,
+   "wall_s": 0.045751440004096366
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.489299655891955e-05,
+   "wall_s": 0.02338591800071299
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0035457549965940416,
+   "wall_s": 0.049317116994643584
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0002890459945774637,
+   "wall_s": 0.06890679499338148
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0047224620066117495,
+   "wall_s": 0.05044936100603081
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00033779899968067184,
+   "wall_s": 0.07132021899451502
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.229973562061787e-07,
+   "wall_s": 0.047961830998247024
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 0.0001024249941110611,
+   "wall_s": 0.023686429994995706
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.005157620995305479,
+   "wall_s": 0.04994816799444379
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.8219998057466e-05,
+   "wall_s": 0.023926027002744377
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0003886499980580993,
+   "wall_s": 0.0704942279990064
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.999988156370819e-07,
+   "wall_s": 0.048506450999411754
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.0599843487143517e-07,
+   "wall_s": 0.04721926799538778
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00020880599913652986,
+   "wall_s": 0.0685586149993469
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 6.6230000811629e-05,
+   "wall_s": 0.022464626999862958
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0033992199969361536,
+   "wall_s": 0.04807831899961457
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0035364710056455806,
+   "wall_s": 0.049361383003997616
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.128599827410653e-05,
+   "wall_s": 0.024477523998939432
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00020986599702155218,
+   "wall_s": 0.06963036099477904
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.7300272854045033e-07,
+   "wall_s": 0.04709575400192989
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.002561068002250977,
+   "wall_s": 0.04674077300296631
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.000293748002150096,
+   "wall_s": 0.06967743000132032
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.824799831723794e-05,
+   "wall_s": 0.02335428899823455
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.759954314678907e-07,
+   "wall_s": 0.04604611999820918
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.5500048650428653e-07,
+   "wall_s": 0.04826283700094791
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004417264994117431,
+   "wall_s": 0.049678327995934524
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.002599937142804e-05,
+   "wall_s": 0.022251009002502542
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00014572399959433824,
+   "wall_s": 0.06470121199527057
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.0934999308083206e-05,
+   "wall_s": 0.023402569997415412
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 8.889983291737735e-07,
+   "wall_s": 0.04711398400104372
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00022467300004791468,
+   "wall_s": 0.06877852699835785
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0033974389953073114,
+   "wall_s": 0.048327217999030836
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 7.850030669942498e-07,
+   "wall_s": 0.04791354900225997
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00021717500203521922,
+   "wall_s": 0.07029326500196476
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.005032280998420902,
+   "wall_s": 0.050293945998419076
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.501300281845033e-05,
+   "wall_s": 0.02385950600000797
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004178445000434294,
+   "wall_s": 0.04918720699788537
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 8.400020305998623e-07,
+   "wall_s": 0.04591940499813063
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 3.670400474220514e-05,
+   "wall_s": 0.024111397004162427
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0003098189990851097,
+   "wall_s": 0.06721170099626761
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0030936429975554347,
+   "wall_s": 0.04661292199307354
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.0001798009980120696,
+   "wall_s": 0.07004482699994696
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 8.67769995238632e-05,
+   "wall_s": 0.02299059999495512
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 1.0939984349533916e-06,
+   "wall_s": 0.04591197700210614
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00016634499479550868,
+   "wall_s": 0.06787183999404078
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.4099426809698343e-07,
+   "wall_s": 0.04623496400017757
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.003417995998461265,
+   "wall_s": 0.04816871300135972
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.2392999350558966e-05,
+   "wall_s": 0.022819156001787633
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 2.259399479953572e-05,
+   "wall_s": 0.022876655995787587
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 4.3700129026547074e-07,
+   "wall_s": 0.045826000001397915
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00026115700165973976,
+   "wall_s": 0.0689189129989245
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004240602000209037,
+   "wall_s": 0.04802351200487465
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.00011636000272119418,
+   "wall_s": 0.06885602600232232
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": false,
+   "setup_s": 0.004641276005713735,
+   "wall_s": 0.048550619001616724
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "pyarrow",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 5.150068318471313e-07,
+   "wall_s": 0.044877367006847635
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": true,
+   "bundle": false,
+   "setup_s": 6.859499990241602e-05,
+   "wall_s": 0.023629618000995833
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00034832900564651936,
+   "wall_s": 0.0011683050033752806
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003076799985137768,
+   "wall_s": 0.0012682610031333752
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00031585200486006215,
+   "wall_s": 0.000985304002824705
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003028399951290339,
+   "wall_s": 0.0010503689991310239
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000295991005259566,
+   "wall_s": 0.0009872940063360147
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0002753919980023056,
+   "wall_s": 0.0010008319950429723
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003091039980063215,
+   "wall_s": 0.0009988110032281838
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003058709990000352,
+   "wall_s": 0.0016066129974205978
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0002998729978571646,
+   "wall_s": 0.0011791310025728308
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003113940038019791,
+   "wall_s": 0.0010057530016638339
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003029430008609779,
+   "wall_s": 0.000841562999994494
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00031126500107347965,
+   "wall_s": 0.0009333209964097477
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00033037599496310577,
+   "wall_s": 0.0009895009934552945
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003181309948558919,
+   "wall_s": 0.001051999999617692
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003514620038913563,
+   "wall_s": 0.0011905030041816644
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0004957380006089807,
+   "wall_s": 0.0018437539984006435
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00033696800528559834,
+   "wall_s": 0.001098104999982752
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00032818299951031804,
+   "wall_s": 0.0009121039984165691
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0003415909959585406,
+   "wall_s": 0.0008498690003762022
+  },
+  {
+   "storage": "s3",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000336793003953062,
+   "wall_s": 0.0007365700002992526
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0009749840028234757,
+   "wall_s": 0.04542317899904447
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0005700350011466071,
+   "wall_s": 0.04724110499955714
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0009833779986365698,
+   "wall_s": 0.0479586229994311
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000965792998613324,
+   "wall_s": 0.04810467299830634
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000829821998195257,
+   "wall_s": 0.046448831002635416
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0007663370051886886,
+   "wall_s": 0.04525826600001892
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0009939119991031475,
+   "wall_s": 0.045406092001940124
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.00036529399949358776,
+   "wall_s": 0.046560773997043725
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0009880889992928132,
+   "wall_s": 0.04879504300333792
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000662158003251534,
+   "wall_s": 0.04657116300222697
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0004766670026583597,
+   "wall_s": 0.04797421900002519
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000642029001028277,
+   "wall_s": 0.04688174599868944
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0004489700004342012,
+   "wall_s": 0.047079894997295924
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0006871529985801317,
+   "wall_s": 0.04583892800292233
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0005151400036993437,
+   "wall_s": 0.04659055299998727
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0005059510003775358,
+   "wall_s": 0.045871745998738334
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0006909949952387251,
+   "wall_s": 0.0444339659952675
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0004382580009405501,
+   "wall_s": 0.04475446399737848
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.000433877001341898,
+   "wall_s": 0.04420683500211453
+  },
+  {
+   "storage": "s3+20ms",
+   "library": "disco-parquet",
+   "reuse": false,
+   "bundle": true,
+   "setup_s": 0.0006530669998028316,
+   "wall_s": 0.04509423299896298
+  }
+ ],
+ "requests": {
+  "HEAD /bench/arrow.parquet": 84,
+  "GET /bench/arrow.parquet": 84,
+  "GET /bench/disco.parquet": 84,
+  "GET /bench/bundle.parquet": 42
+ },
+ "writes": [
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.43944529500004137,
+   "cpu_s": 0.43772066699999995,
+   "baseline_mib": 249.03515625,
+   "rss_mib": 271.98046875,
+   "peak_mib": 22.9453125,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 2.518798828125,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94331004
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.2220882360052201,
+   "cpu_s": 0.194705338,
+   "baseline_mib": 249.109375,
+   "rss_mib": 299.234375,
+   "peak_mib": 50.125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 52505576
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.4265357350013801,
+   "cpu_s": 0.410391199,
+   "baseline_mib": 249.109375,
+   "rss_mib": 275.82421875,
+   "peak_mib": 26.71484375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "pyarrow",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.8291316060058307,
+   "cpu_s": 0.7863444150000001,
+   "baseline_mib": 249.5234375,
+   "rss_mib": 322.48828125,
+   "peak_mib": 72.96484375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160875815
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.07171389600262046,
+   "cpu_s": 0.07092121400000001,
+   "baseline_mib": 249.5234375,
+   "rss_mib": 260.15625,
+   "peak_mib": 10.6328125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109096
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.5369970239989925,
+   "cpu_s": 0.50982472,
+   "baseline_mib": 249.140625,
+   "rss_mib": 322.36328125,
+   "peak_mib": 73.22265625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.890380859375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.2485762399956002,
+   "cpu_s": 0.231923865,
+   "baseline_mib": 249.25390625,
+   "rss_mib": 324.34765625,
+   "peak_mib": 75.09375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.91986083984375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 76910504
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4148809699981939,
+   "cpu_s": 0.38562376899999995,
+   "baseline_mib": 249.1328125,
+   "rss_mib": 261.1953125,
+   "peak_mib": 12.0625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 95775854
+  },
+  {
+   "library": "pyarrow",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.107993763005652,
+   "cpu_s": 0.10640501899999999,
+   "baseline_mib": 249.48828125,
+   "rss_mib": 322.296875,
+   "peak_mib": 72.80859375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109942
+  },
+  {
+   "library": "pyarrow",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.5274640129937325,
+   "cpu_s": 0.510294271,
+   "baseline_mib": 526.8515625,
+   "rss_mib": 531.3046875,
+   "peak_mib": 4.453125,
+   "pool_before_mib": 248.92352294921875,
+   "pool_mib": 248.92352294921875,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.5147745169961127,
+   "cpu_s": 0.47372498300000004,
+   "baseline_mib": 249.5078125,
+   "rss_mib": 277.74609375,
+   "peak_mib": 28.23828125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160869234
+  },
+  {
+   "library": "disco-parquet",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.4326069179951446,
+   "cpu_s": 0.41387176400000003,
+   "baseline_mib": 514.87109375,
+   "rss_mib": 541.8359375,
+   "peak_mib": 26.96484375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.38726222699915525,
+   "cpu_s": 0.3668077390000001,
+   "baseline_mib": 249.203125,
+   "rss_mib": 261.671875,
+   "peak_mib": 12.46875,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 95775854
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.47884524600522127,
+   "cpu_s": 0.458393604,
+   "baseline_mib": 249.453125,
+   "rss_mib": 277.65234375,
+   "peak_mib": 28.19921875,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160869234
+  },
+  {
+   "library": "pyarrow",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.5390982489989256,
+   "cpu_s": 0.5185685980000001,
+   "baseline_mib": 516.90625,
+   "rss_mib": 539.36328125,
+   "peak_mib": 22.45703125,
+   "pool_before_mib": 247.3350830078125,
+   "pool_mib": 247.3350830078125,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.4302620400048909,
+   "cpu_s": 0.41236785200000003,
+   "baseline_mib": 249.15234375,
+   "rss_mib": 276.05859375,
+   "peak_mib": 26.90625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "pyarrow",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.8296995769997011,
+   "cpu_s": 0.8032137529999999,
+   "baseline_mib": 249.55078125,
+   "rss_mib": 322.51171875,
+   "peak_mib": 72.9609375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160875815
+  },
+  {
+   "library": "disco-parquet",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.4354941589990631,
+   "cpu_s": 0.41952366399999996,
+   "baseline_mib": 512.7421875,
+   "rss_mib": 538.85546875,
+   "peak_mib": 26.11328125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.24759370800165925,
+   "cpu_s": 0.23228116000000001,
+   "baseline_mib": 249.1484375,
+   "rss_mib": 324.23828125,
+   "peak_mib": 75.08984375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.91986083984375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 76910504
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.07664132000354584,
+   "cpu_s": 0.07556284099999996,
+   "baseline_mib": 249.4765625,
+   "rss_mib": 260.4765625,
+   "peak_mib": 11.0,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109096
+  },
+  {
+   "library": "pyarrow",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.11587657099880744,
+   "cpu_s": 0.10272776300000003,
+   "baseline_mib": 249.35546875,
+   "rss_mib": 322.17578125,
+   "peak_mib": 72.8203125,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109942
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4457548029968166,
+   "cpu_s": 0.439116267,
+   "baseline_mib": 249.08203125,
+   "rss_mib": 271.8359375,
+   "peak_mib": 22.75390625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 2.518798828125,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94331004
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.21211818300071172,
+   "cpu_s": 0.195270342,
+   "baseline_mib": 249.12109375,
+   "rss_mib": 299.25390625,
+   "peak_mib": 50.1328125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 52505576
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.5446067709999625,
+   "cpu_s": 0.514203245,
+   "baseline_mib": 249.14453125,
+   "rss_mib": 322.37109375,
+   "peak_mib": 73.2265625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.890380859375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.21034094599599484,
+   "cpu_s": 0.196073788,
+   "baseline_mib": 249.1953125,
+   "rss_mib": 299.22265625,
+   "peak_mib": 50.02734375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 52505576
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.4569185189975542,
+   "cpu_s": 0.431855286,
+   "baseline_mib": 249.5390625,
+   "rss_mib": 277.87890625,
+   "peak_mib": 28.33984375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160869234
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.24531592600396834,
+   "cpu_s": 0.227900394,
+   "baseline_mib": 249.11328125,
+   "rss_mib": 324.21484375,
+   "peak_mib": 75.1015625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.91986083984375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 76910504
+  },
+  {
+   "library": "pyarrow",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.1066272480020416,
+   "cpu_s": 0.10371946099999999,
+   "baseline_mib": 249.42578125,
+   "rss_mib": 322.234375,
+   "peak_mib": 72.80859375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109942
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4322959190030815,
+   "cpu_s": 0.398263829,
+   "baseline_mib": 249.08984375,
+   "rss_mib": 260.64453125,
+   "peak_mib": 11.5546875,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 95775854
+  },
+  {
+   "library": "disco-parquet",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.43793537500459934,
+   "cpu_s": 0.413053216,
+   "baseline_mib": 528.89453125,
+   "rss_mib": 556.06640625,
+   "peak_mib": 27.171875,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.4216233109982568,
+   "cpu_s": 0.41259229999999997,
+   "baseline_mib": 249.06640625,
+   "rss_mib": 275.95703125,
+   "peak_mib": 26.890625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.5547544810033287,
+   "cpu_s": 0.518570493,
+   "baseline_mib": 249.1328125,
+   "rss_mib": 322.35546875,
+   "peak_mib": 73.22265625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.890380859375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "pyarrow",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.8161588559960364,
+   "cpu_s": 0.788007593,
+   "baseline_mib": 249.48828125,
+   "rss_mib": 322.5078125,
+   "peak_mib": 73.01953125,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160875815
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.07105924600182334,
+   "cpu_s": 0.07004503000000001,
+   "baseline_mib": 249.4453125,
+   "rss_mib": 260.28125,
+   "peak_mib": 10.8359375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109096
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4659807729985914,
+   "cpu_s": 0.443671142,
+   "baseline_mib": 249.140625,
+   "rss_mib": 271.9609375,
+   "peak_mib": 22.8203125,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 2.518798828125,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94331004
+  },
+  {
+   "library": "pyarrow",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.5359516880052979,
+   "cpu_s": 0.5013027,
+   "baseline_mib": 514.8125,
+   "rss_mib": 541.2734375,
+   "peak_mib": 26.4609375,
+   "pool_before_mib": 247.78057861328125,
+   "pool_mib": 247.78057861328125,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.474109568996937,
+   "cpu_s": 0.44593387,
+   "baseline_mib": 249.05078125,
+   "rss_mib": 271.8046875,
+   "peak_mib": 22.75390625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 2.518798828125,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94331004
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4063012499973411,
+   "cpu_s": 0.37446336100000005,
+   "baseline_mib": 249.03125,
+   "rss_mib": 261.75390625,
+   "peak_mib": 12.72265625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 95775854
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.07212701199750882,
+   "cpu_s": 0.06970335599999997,
+   "baseline_mib": 249.4765625,
+   "rss_mib": 260.2734375,
+   "peak_mib": 10.796875,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109096
+  },
+  {
+   "library": "pyarrow",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.5458528460003436,
+   "cpu_s": 0.510580165,
+   "baseline_mib": 520.859375,
+   "rss_mib": 527.328125,
+   "peak_mib": 6.46875,
+   "pool_before_mib": 247.111572265625,
+   "pool_mib": 247.111572265625,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.45402300800196826,
+   "cpu_s": 0.42442084599999996,
+   "baseline_mib": 528.74609375,
+   "rss_mib": 555.7421875,
+   "peak_mib": 26.99609375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.5004366290013422,
+   "cpu_s": 0.474465334,
+   "baseline_mib": 249.36328125,
+   "rss_mib": 277.69921875,
+   "peak_mib": 28.3359375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160869234
+  },
+  {
+   "library": "pyarrow",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.10743200199794956,
+   "cpu_s": 0.106973018,
+   "baseline_mib": 249.41796875,
+   "rss_mib": 322.234375,
+   "peak_mib": 72.81640625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109942
+  },
+  {
+   "library": "pyarrow",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.8971786969996174,
+   "cpu_s": 0.8393531409999999,
+   "baseline_mib": 249.59375,
+   "rss_mib": 322.62890625,
+   "peak_mib": 73.03515625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160875815
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.5764263720047893,
+   "cpu_s": 0.542142334,
+   "baseline_mib": 249.17578125,
+   "rss_mib": 322.39453125,
+   "peak_mib": 73.21875,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.890380859375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.4636703329961165,
+   "cpu_s": 0.42993655899999994,
+   "baseline_mib": 249.11328125,
+   "rss_mib": 276.046875,
+   "peak_mib": 26.93359375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.22490160600136733,
+   "cpu_s": 0.205382424,
+   "baseline_mib": 249.1875,
+   "rss_mib": 299.2109375,
+   "peak_mib": 50.0234375,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 52505576
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.25789522499690065,
+   "cpu_s": 0.24260174299999998,
+   "baseline_mib": 249.15625,
+   "rss_mib": 324.25390625,
+   "peak_mib": 75.09765625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.91986083984375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 76910504
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.4813338450039737,
+   "cpu_s": 0.454446283,
+   "baseline_mib": 249.4609375,
+   "rss_mib": 277.60546875,
+   "peak_mib": 28.14453125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160869234
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.5487026190021425,
+   "cpu_s": 0.527263716,
+   "baseline_mib": 249.14453125,
+   "rss_mib": 322.36328125,
+   "peak_mib": 73.21875,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.890380859375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 131072,
+   "wall_s": 0.4536446759957471,
+   "cpu_s": 0.420521774,
+   "baseline_mib": 249.1640625,
+   "rss_mib": 276.52734375,
+   "peak_mib": 27.36328125,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "disco-parquet",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.06740889900538605,
+   "cpu_s": 0.06578472299999999,
+   "baseline_mib": 249.42578125,
+   "rss_mib": 260.33203125,
+   "peak_mib": 10.90625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109096
+  },
+  {
+   "library": "pyarrow",
+   "source": "float8",
+   "group": 131072,
+   "wall_s": 0.8665330020012334,
+   "cpu_s": 0.8207868719999999,
+   "baseline_mib": 249.41015625,
+   "rss_mib": 322.421875,
+   "peak_mib": 73.01171875,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 128000000,
+   "chunks": 16,
+   "output_bytes": 160875815
+  },
+  {
+   "library": "pyarrow",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.5581030739995185,
+   "cpu_s": 0.542039331,
+   "baseline_mib": 506.765625,
+   "rss_mib": 511.234375,
+   "peak_mib": 4.46875,
+   "pool_before_mib": 244.47998046875,
+   "pool_mib": 244.47998046875,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 94589767
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.22584152000490576,
+   "cpu_s": 0.20498003,
+   "baseline_mib": 249.14453125,
+   "rss_mib": 299.2734375,
+   "peak_mib": 50.12890625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 52505576
+  },
+  {
+   "library": "disco-parquet",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.4566349490050925,
+   "cpu_s": 0.44016093,
+   "baseline_mib": 249.14453125,
+   "rss_mib": 261.55859375,
+   "peak_mib": 12.4140625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 95775854
+  },
+  {
+   "library": "disco-parquet",
+   "source": "parquet",
+   "group": 131072,
+   "wall_s": 0.4760776059993077,
+   "cpu_s": 0.45780766900000003,
+   "baseline_mib": 510.828125,
+   "rss_mib": 537.34375,
+   "peak_mib": 26.515625,
+   "pool_before_mib": null,
+   "pool_mib": null,
+   "input_bytes": 148965280,
+   "chunks": 16,
+   "output_bytes": 90371547
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 16384,
+   "wall_s": 0.49183574999915436,
+   "cpu_s": 0.47100002100000005,
+   "baseline_mib": 249.20703125,
+   "rss_mib": 271.9609375,
+   "peak_mib": 22.75390625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 2.518798828125,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 94331004
+  },
+  {
+   "library": "pyarrow",
+   "source": "float1",
+   "group": 131072,
+   "wall_s": 0.11339593999582576,
+   "cpu_s": 0.10716858000000001,
+   "baseline_mib": 249.4296875,
+   "rss_mib": 322.23828125,
+   "peak_mib": 72.80859375,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.765380859375,
+   "input_bytes": 16000000,
+   "chunks": 16,
+   "output_bytes": 20109942
+  },
+  {
+   "library": "pyarrow",
+   "source": "ipc",
+   "group": 1048576,
+   "wall_s": 0.26016841400269186,
+   "cpu_s": 0.235894375,
+   "baseline_mib": 249.0078125,
+   "rss_mib": 324.109375,
+   "peak_mib": 75.1015625,
+   "pool_before_mib": 0.0013427734375,
+   "pool_mib": 30.91986083984375,
+   "input_bytes": 147965280,
+   "chunks": 16,
+   "output_bytes": 76910504
+  }
+ ]
+}

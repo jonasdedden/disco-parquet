@@ -44,8 +44,8 @@ def container_runtime() -> str | None:
 
 
 @contextmanager
-def versitygw(access_key: str, secret_key: str) -> Iterator[str]:
-    """Run versitygw, an S3 gateway in front of a tmpfs, in a container; yields its endpoint."""
+def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
+    """Run versitygw in front of a tmpfs; yield its endpoint and container ID."""
     runtime = container_runtime()
     if runtime is None:
         raise RuntimeError("versitygw needs podman or docker")
@@ -82,7 +82,7 @@ def versitygw(access_key: str, secret_key: str) -> Iterator[str]:
     )
     try:
         port = subprocess.run([runtime, "port", container, "7070"], capture_output=True, text=True, check=True)
-        yield f"http://{port.stdout.splitlines()[0].strip()}"
+        yield f"http://{port.stdout.splitlines()[0].strip()}", container
     finally:
         subprocess.run([runtime, "rm", "-f", container], capture_output=True, check=False)
 
@@ -94,7 +94,7 @@ def s3_server(kind: str, access_key: str, secret_key: str) -> Iterator[tuple[str
     if kind == "auto":
         kind = "versitygw" if container_runtime() is not None else "moto"
     if kind == "versitygw":
-        with versitygw(access_key, secret_key) as endpoint:
+        with versitygw(access_key, secret_key) as (endpoint, _):
             yield endpoint, kind
     elif kind == "moto":
         with python_server("moto_server") as port:

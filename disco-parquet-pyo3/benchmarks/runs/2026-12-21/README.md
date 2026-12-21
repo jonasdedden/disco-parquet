@@ -1,101 +1,129 @@
-# disco-parquet vs pyarrow vs arro3, 2026-12-21
+# disco-parquet vs PyArrow vs arro3, 2026-12-21
 
-disco-parquet at `main` 6f24d40 (#39: system allocator by default), pyarrow 26.0.1, arro3 0.9.1,
-Python 3.12. Intel Core Ultra 7 258V (8 cores), 30 GiB RAM, Linux 7.3. S3 is versitygw in a podman
-container; `+20ms` adds 20 ms of round-trip time through a proxy. 5 timed runs per case after a
-warm-up; medians for time, the highest resident set for memory (see `../../README.md`). All runs
-together took 30 minutes.
+disco-parquet at `main` 6f24d40 (system allocator), PyArrow 26.0.1 (+ fsspec for HTTP), arro3 0.9.1.
+One file of 2M rows in 16 row groups of 131,072 rows (90 MiB, Snappy), 8 columns of mixed types.
+Intel Core Ultra 7 258V (8 cores), Linux 7.3; S3 is versitygw in a container, HTTP is a local
+range-request server, `+20ms` adds a 20 ms round trip through a proxy.
 
-## Summary
+Each case ran in **3 fresh processes**, in a different random order per round. Each process did
+one warm-up and up to 3 timed runs. The numbers are the median over processes. Remote clients
+are created inside the timed code for every library. Writers read the same memory-mapped Arrow IPC
+input. arro3 appears only where it has a native API. [audit.md](audit.md) lists what was wrong
+with the first version of this report.
 
-Across the 54 cases of the default scenario (2M rows, 128k-row row groups, every storage), counting
-a library as best when it is within 5% of the best:
+Contents: five focused charts, [answers to the three questions](#questions), and
+[every number](tables.md) with [raw trials](results.json) and [probe data](controls.json).
 
-| library | fastest | least CPU | least memory | on the 3-metric frontier |
-|---|---:|---:|---:|---:|
-| disco-parquet | **37** | **44** | 28 | **47** |
-| pyarrow | 25 | 5 | 11 | 21 |
-| arro3 | 4 | 14 | **32** | 23 |
+## Where disco-parquet is clearly ahead
 
-Over all row group sizes and file counts, on local disk, S3 and S3 with latency (72 cases):
-disco-parquet is fastest in 49, uses least CPU in 56, least memory in 33, and is on the frontier in
-61; pyarrow 33 / 9 / 16 / 31, arro3 8 / 20 / 40 / 31.
+**Two columns over HTTP.** fsspec's default read-ahead cache fetches 191 MiB of a 90 MiB file to
+read two columns. disco-parquet fetches only the 20 MiB it needs, so it finishes **6.8× sooner**,
+with 40% of the memory and 30% of the CPU.
 
-- **Time and CPU:** disco-parquet is the fastest or close to it almost everywhere, and needs the
-  least CPU nearly everywhere: pyarrow uses 1.5-2× the CPU for the same work. pyarrow is faster
-  at writing datasets (it writes the files in parallel, at 2× the CPU and 2-12× the memory) and on
-  a few small local reads.
-- **Memory:** arro3 is leanest when reading whole files and datasets (it decodes on one thread),
-  at 3-4× the time locally; disco-parquet takes 15-40% more. Streaming a local file takes the same
-  ~30 MiB in both; streaming from S3 takes disco-parquet 150-190 MiB (it fetches ahead) against
-  arro3's 45 MiB, but arro3 streams remote files through a file-like and takes 20-50 s instead of
-  0.1-0.2 s. pyarrow takes the most memory in nearly every read, 2-7× disco-parquet.
-- **Writes:** pyarrow writes one local file with 1 MiB (it writes one column chunk at a time, where
-  arrow-rs buffers a whole encoded row group: 28 MiB here), but takes 25% longer than
-  disco-parquet.
+![Two columns over HTTP](http.svg)
 
-![summary](summary.png)
+**Writing through a slow Python file-like.** disco-parquet calls `write` 92 times and PyArrow
+1,968 times. arro3 calls it 12,108 times. When each call costs 1 ms, that is 0.5 s against 2.9 s
+and 14.8 s.
 
-## Other configurations
+![Writing through a Python file-like](file-like.svg)
 
-Besides the defaults, these were measured on local disk, S3 and S3 with latency:
+**One local file, three trade-offs.** No library wins everything. PyArrow and disco-parquet take
+the same time, but disco-parquet uses half the memory and 59% of the CPU. arro3 uses 18% less
+memory than disco-parquet, but takes 3.6× as long.
 
-| configuration | on the frontier in | verdict |
+![Local read](local.svg)
+
+Elsewhere (see [tables.md](tables.md)):
+
+| workload | disco-parquet | PyArrow | arro3 |
+|---|---|---|---|
+| 100 small files, S3 +20 ms | **113 ms**, 33 MiB | 1,419 ms, 47 MiB | — |
+| whole file, S3 +20 ms | **183 ms**, 327 MiB, 0.17 CPU-s | 219 ms, 472 MiB, 0.21 CPU-s | 583 ms, **274 MiB**, 0.15 CPU-s |
+| stream a file, S3 +20 ms | **228 ms**, **145 MiB**, **0.14 CPU-s** | 261 ms, 360 MiB, 0.23 CPU-s | — |
+| write a file to S3 | **477 ms**, **50 MiB**, **0.43 CPU-s** | 565 ms, 114 MiB, 0.54 CPU-s | — |
+| last row group, S3 +20 ms | **78 ms**, **19 MiB** | 96 ms, 80 MiB | — |
+
+## Where it is not
+
+- **Writing a dataset:** PyArrow is 1.5× faster (137 against 208 ms locally), because it encodes
+  the files in parallel. That costs it 1.9× the CPU and 3.4× the memory.
+- **Least memory for whole-file reads:** arro3 decodes on one thread and peaks up to 20% lower
+  (not on S3 without latency), at about 3.5× the time.
+- **Metadata from S3 without latency:** 3.8 ms against PyArrow's 2.0 ms. See below.
+- **A single row group locally or from S3 without latency:** PyArrow is 0.8-2.6 ms faster, at
+  4-7× the memory.
+
+Across the 54 measured workloads, disco-parquet's default is on the time/CPU/memory Pareto frontier
+in 53 and clearly separated from every rival in 49 (PyArrow 24 and 11, arro3 16 and 13 of its 18).
+See [tables.md](tables.md) for the definitions.
+
+## Questions
+
+### Why were PyArrow (and arro3) faster reading metadata from S3?
+
+- **arro3 wasn't.** arro3 has no metadata API. The first report timed reading a schema through
+  an `obstore` file-like and reported the fixture's row count. That case has been removed.
+- **PyArrow** was partly helped by the harness: its filesystem was created outside the timed
+  code, while disco-parquet's client was created inside it.
+- With both clients created inside the timed code, disco-parquet still spends **2.4 ms creating a
+  client**. On this Linux host it reads about 340 files from `/etc/ssl/certs`, even for a plain
+  HTTP endpoint.
+- The request itself is cheaper than PyArrow's: one suffix-range GET against HEAD + GET. With 20 ms
+  of latency, disco-parquet takes 49 ms and PyArrow 69 ms.
+
+![Reading a footer from S3](s3-footer.svg)
+
+Fix for disco-parquet: load the trust roots once per process and share them between clients
+(or share the client per store and options). Pointing `SSL_CERT_FILE` at the CA bundle brings a
+new client to 1.0 ms, as fast as a reused one.
+
+### Why did writing take so much more RAM than PyArrow?
+
+It doesn't. The first report's 1 MiB for PyArrow came from the harness:
+
+- The input table was decoded by PyArrow's Parquet reader.
+- PyArrow's writer then reused the memory its pool had freed, so the resident set barely grew
+  (6.5 MiB here).
+
+With the same memory-mapped input for every writer, the results are:
+
+| writing one file | disco-parquet | PyArrow |
 |---|---|---|
-| `pyarrow-lowmem`: system pool, 1 CPU thread | 20 of 72 cases | 40-70% less memory for reads, at 2-5× the time locally and about the same with latency; still more memory than disco-parquet's default for whole reads (286 against 249 MiB locally, at 4.5× the time) |
-| `pyarrow-system`: system pool | 6 of 27 | less memory for some remote reads, at the same speed |
-| `pyarrow-jemalloc` | 1 of 27 | no better than the default mimalloc pool |
-| `disco-parquet-lowmem`: every limit at its lowest | 11 of 99 | worth it for streaming remote files (-25% memory, about the same time) and writing datasets (-30% memory, 2× time); for whole reads it saves 10% at 3× the time |
-| disco-parquet built with mimalloc | 1 of 27 | no clear win anywhere: the system allocator default is the right one |
+| 16k-row groups | 12 MiB | 23 MiB |
+| 128k-row groups | **27 MiB** | 73 MiB |
+| 1M-row groups | 50 MiB | 75 MiB |
 
-They are shown in the plots only where they are clearly on the frontier: no configuration is within
-5% of them on all of time, CPU and memory, they are at least 25% better than their library's default
-on one metric, and at most twice as bad on any.
+disco-parquet (arrow-rs) holds one encoded row group until it is complete, so its memory follows
+the row-group size. PyArrow's allocator peaks at 31 MiB but leaves its resident set at 73 MiB.
 
-## Plots
+![Writer memory](writer-memory.svg)
 
-Wall time against peak memory, per operation and storage (lower left is better; the grey line is
-the frontier):
+### HTTP and file-likes
 
-![time vs memory](frontier-memory.png)
+- **HTTP whole file:**
+  - disco-parquet fetches 90.3 MiB in 17 GETs.
+  - PyArrow (via fsspec) fetches 100.3 MiB in a HEAD and 4 GETs.
+  - arro3 fetches 90.2 MiB in 18 GETs.
+  - Times with 20 ms latency: 190, 237 and 594 ms.
+- **HTTP projections:** fsspec over-reads by default (above). With `cache_type="none"`, PyArrow
+  fetches 19 MiB too, in 33 GETs. The benchmark keeps fsspec's default, as users get it.
+- **Python file-likes, reading:**
+  - disco-parquet makes 17 `readinto` calls for the whole file and PyArrow 4. arro3 makes 3,861.
+  - With 1 ms per call, disco-parquet and PyArrow both take 43-46 ms, and arro3 4.8 s.
+  - PyArrow uses 2.2× disco-parquet's memory.
 
-Wall time against CPU time:
+## Not covered
 
-![time vs CPU](frontier-cpu.png)
+- arro3 has no metadata, column, row-group, dataset, remote-stream or S3-write API, so it has no
+  results for those.
+- This run measured defaults on every source, plus PyArrow's other allocators, PyArrow on one
+  thread and disco-parquet's lowest limits. The low-memory configurations are in
+  [tables.md](tables.md) where they are on the frontier. The other row-group sizes, many-file
+  layouts and the mimalloc build are only in the first report, as listed in [audit.md](audit.md).
+- Everything ran on one machine with local servers. Compare the libraries with each other, not
+  the absolute numbers with a real network.
 
-The same for the other sources (bytes in memory, `BytesIO`, Python file-likes, HTTP):
-
-![other storage](frontier-memory-other-storage.png)
-
-32 dataset files and 500 small files (32k-row row groups for the dataset writes):
-
-![many files](frontier-memory-many-files.png)
-
-Row group sizes of 16k, 128k and 1M rows:
-
-![row group size](row-group-size.png)
-
-## Notes
-
-- arro3 has no column selection or row group access, so it is missing from those operations.
-  `stream_file` from S3 with latency and 16k-row row groups timed out for it after 180 s.
-- Memory is what a case added to the process after importing all libraries and preparing the case.
-  Freed memory an allocator reuses from preparing (reading the table to write, say) is not
-  counted, so writes can look smaller than what a fresh process would need.
-- Everything runs on one machine; compare the libraries with each other, not the absolute numbers
-  with a real network.
-
-## Files
-
-- `tables.md`: every number behind the plots, best per metric in bold.
-- `raw/`: each run's `results.json` and `report.md`. `A`: defaults; `V`: pyarrow configurations;
-  `M`: the mimalloc build of disco-parquet; `B`, `C`: 16k and 1M rows per row group; `D`, `D2`:
-  many files (`D`'s dataset writes failed, as 62,500 rows per file are fewer than a row group;
-  `D2` repeats them with 32k-row row groups).
-
-Reproduce with `python -m benchmarks` (options in `raw/*/report.md`), then:
-
-```sh
-uv run --with matplotlib python -m benchmarks.plot OUT default=A default=V \
-    default=M:disco-parquet=disco-parquet-mimalloc rg16k=B rg1M=C many-files=D many-files=D2
-```
+Regenerate the charts and tables with `python -m benchmarks.plot benchmarks/runs/2026-12-21`. The
+run used `python -m benchmarks --trials 3 --repeat 3` with the arguments recorded in
+`results.json`, and `python -m benchmarks.probes controls.json` for the probes.
