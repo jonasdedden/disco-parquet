@@ -20,8 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 /// Where a `ParquetFile` reads from.
 ///
-/// - `Local`: standard local filesystem path; reads use `std::fs::File` directly via arrow-rs's
-///   synchronous reader — single fd, no async overhead.
+/// - `Local`: a local file, read with arrow-rs's synchronous reader through one descriptor.
 /// - `Remote`: object-store-backed storage (S3, GCS, Azure, HTTP, ...), with row-group read-ahead.
 /// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
 ///   supplied by the caller, read on demand with the push decoder.
@@ -51,6 +50,13 @@ pub(crate) struct FileFooter {
 }
 
 impl FileFooter {
+    /// What to read `reader`'s data from: the tail read with the footer if it holds the whole file.
+    pub(crate) fn source(&self, reader: &SharedReadAt) -> SharedReadAt {
+        self.tail
+            .as_ref()
+            .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()))
+    }
+
     pub(crate) async fn remote(
         store: &Arc<dyn ObjectStore>,
         path: &ObjectStorePath,

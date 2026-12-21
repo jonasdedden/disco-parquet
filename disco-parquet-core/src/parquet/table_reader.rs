@@ -260,12 +260,7 @@ impl ParquetFile {
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
-                // A small file came whole with its footer.
-                let reader = footer
-                    .tail
-                    .as_ref()
-                    .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()));
-                let source = PartSource::Reader(reader);
+                let source = PartSource::Reader(footer.source(reader));
                 (
                     source,
                     footer.metadata.clone(),

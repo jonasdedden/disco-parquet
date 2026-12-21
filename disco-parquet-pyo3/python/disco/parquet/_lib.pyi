@@ -638,7 +638,7 @@ class ParquetFile:
             seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
             and the column chunks a read needs, so it must stay open while the `ParquetFile` is
             used, and its position is moved by every read. A file-like object that cannot seek
-            is read completely, here, from its start. A text-mode stream or one that cannot be
+            is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
             `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",

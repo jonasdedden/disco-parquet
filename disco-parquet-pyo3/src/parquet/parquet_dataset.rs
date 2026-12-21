@@ -304,7 +304,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyDatasetSource {
 pub fn reject_storage_options(storage_options: Option<&HashMap<String, String>>) -> PyResult<()> {
     if storage_options.is_some_and(|options| !options.is_empty()) {
         return Err(PyValueError::new_err(
-            "`storage_options` only apply to a URL source, not to a local path",
+            "`storage_options` only apply to a URL source",
         ));
     }
     Ok(())

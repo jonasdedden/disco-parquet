@@ -724,13 +724,9 @@ impl ParquetFile {
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
-                let source = footer
-                    .tail
-                    .as_ref()
-                    .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()));
                 Ok(FileRecordBatchIterator::Local(
                     LocalFileRecordBatchReader::try_from_reader(
-                        source,
+                        footer.source(reader),
                         Some(footer.metadata.clone()),
                         options,
                     )?,
