@@ -7,7 +7,6 @@ use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,24 +94,15 @@ pub(crate) fn footer_parser(options: &ArrowReaderOptions) -> ParquetMetaDataRead
 pub fn derive_file_path_from_rowgroup_meta(
     row_group_metadata: &RowGroupMetaData,
 ) -> Result<PathBuf, DiscoParquetError> {
-    /*
-    File path for each row group is stored at ColumnChunkMetaData.file_path.
-    Check that each ColumnChunkMetaData object inside the RowGroupMetaData
-    points to the same file for the row group. If one single file path is found,
-    return it. Else, fail, because it is not clear how to resolve inconsistencies.
-    */
-    let file_paths_in_rowgroup: HashSet<&str> = row_group_metadata
+    // All named column chunks must point to the same file.
+    let mut paths = row_group_metadata
         .columns()
         .iter()
-        .filter_map(|column| column.file_path())
-        .collect();
-
-    let num_paths = file_paths_in_rowgroup.len();
-    let mut paths = file_paths_in_rowgroup.into_iter();
-    match (paths.next(), paths.next()) {
-        (Some(file_path), None) => Ok(PathBuf::from(file_path)),
-        _ => Err(DiscoParquetError::InvalidMetadata(format!(
-            "Expected each row group to span exactly one file, but metadata named {num_paths}"
+        .filter_map(|column| column.file_path());
+    match paths.next() {
+        Some(path) if paths.all(|other| other == path) => Ok(PathBuf::from(path)),
+        _ => Err(DiscoParquetError::InvalidMetadata(String::from(
+            "Expected each row group to span exactly one file",
         ))),
     }
 }

@@ -1,5 +1,4 @@
 use crate::errors::DiscoParquetError;
-use crate::parquet::metadata_reader::ParquetMetadata;
 use crate::parquet::push_reader::{Tail, read_remote_footer};
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
@@ -229,10 +228,6 @@ impl ParquetFile {
         options: ReadOptions,
     ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
         self.init_row_batch_iterator(Arc::new(options))
-    }
-
-    pub fn metadata(&self) -> Result<ParquetMetadata, DiscoParquetError> {
-        self.get_metadata()
     }
 }
 

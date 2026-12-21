@@ -53,22 +53,24 @@ fn split_row_groups(
     whole
         .batch_size
         .get_or_insert_with(|| table_batch_size(metadata, options.row_group_ids.as_deref()));
-    let ids: Vec<usize> = match &options.row_group_ids {
-        Some(ids) => ids.clone(),
-        None => (0..row_groups.len()).collect(),
-    };
-    if max_parts < 2
-        || options.batch_size.is_some()
-        || ids.len() < 2
-        || ids.iter().any(|&id| id >= row_groups.len())
+    if max_parts < 2 || options.batch_size.is_some() {
+        return vec![whole];
+    }
+    let ids = whole.row_group_ids.as_deref();
+    if ids.map_or(row_groups.len(), <[usize]>::len) < 2
+        || ids.is_some_and(|ids| ids.iter().any(|&id| id >= row_groups.len()))
     {
         return vec![whole];
     }
+    let ids = whole
+        .row_group_ids
+        .take()
+        .unwrap_or_else(|| (0..row_groups.len()).collect());
     let mut selection = whole.row_selection.take();
-    let runs: Vec<&[usize]> = ids.chunks(ids.len().div_ceil(max_parts)).collect();
+    let runs = ids.chunks(ids.len().div_ceil(max_parts));
     let last = runs.len() - 1;
     let mut parts = Vec::with_capacity(runs.len());
-    for (index, run) in runs.into_iter().enumerate() {
+    for (index, run) in runs.enumerate() {
         let mut part = whole.clone();
         part.row_group_ids = Some(run.to_vec());
         part.row_selection = match selection.as_mut() {

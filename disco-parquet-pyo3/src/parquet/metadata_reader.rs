@@ -10,7 +10,7 @@ use disco_parquet_core::parquet::column_statistics::{
 };
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::RowGroupMetadata;
-use parquet::file::metadata::{ColumnChunkMetaData, RowGroupMetaData};
+use parquet::file::metadata::ColumnChunkMetaData;
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::ColumnDescPtr;
 use pyo3::exceptions::PyIndexError;
@@ -198,14 +198,14 @@ impl PyStatistics {
 #[pyo3(name = "ColumnChunkMetadata")]
 pub struct PyColumnChunkMetadata {
     /// The whole row group, shared with its `RowGroupMetadata`, so a column chunk costs no copy.
-    row_group: Arc<RowGroupMetaData>,
+    group: RowGroupMetadata,
     /// Always in bounds: checked when this is created.
     index: usize,
 }
 
 impl PyColumnChunkMetadata {
     fn chunk(&self) -> &ColumnChunkMetaData {
-        self.row_group.column(self.index)
+        self.group.row_group().column(self.index)
     }
 
     fn encoding_names(&self) -> Vec<String> {
@@ -361,7 +361,7 @@ impl PyRowGroupMetadata {
     /// Column chunk `index`, which must be in bounds.
     fn chunk_at(&self, index: usize) -> PyColumnChunkMetadata {
         PyColumnChunkMetadata {
-            row_group: Arc::clone(&self.0.row_group),
+            group: self.0.clone(),
             index,
         }
     }
@@ -386,44 +386,44 @@ impl PyRowGroupMetadata {
     /// Number of rows in the row group.
     #[getter]
     fn num_rows(&self) -> i64 {
-        self.0.row_group.num_rows()
+        self.0.row_group().num_rows()
     }
 
     /// Size of the row group's data in bytes.
     #[getter]
     fn total_byte_size(&self) -> i64 {
-        self.0.row_group.total_byte_size()
+        self.0.row_group().total_byte_size()
     }
 
     /// Offset in bytes where the row group begins in the file.
     #[getter]
     fn file_offset(&self) -> Option<i64> {
-        self.0.row_group.file_offset()
+        self.0.row_group().file_offset()
     }
 
     /// One-indexed ordinal location of the row group in the file.
     #[getter]
     fn ordinal(&self) -> Option<i32> {
-        self.0.row_group.ordinal()
+        self.0.row_group().ordinal()
     }
 
     /// Number of column chunks in the row group, one per leaf column of the schema.
     #[getter]
     fn num_columns(&self) -> usize {
-        self.0.row_group.num_columns()
+        self.0.row_group().num_columns()
     }
 
     /// Size of the row group's data in bytes, compressed, as stored in the file: the sum of its
     /// column chunks' `total_compressed_size`.
     #[getter]
     fn total_compressed_size(&self) -> i64 {
-        self.0.row_group.compressed_size()
+        self.0.row_group().compressed_size()
     }
 
     /// Metadata of every column chunk in the row group, in schema order.
     #[getter]
     fn columns(&self) -> Vec<PyColumnChunkMetadata> {
-        (0..self.0.row_group.num_columns())
+        (0..self.num_columns())
             .map(|index| self.chunk_at(index))
             .collect()
     }
@@ -439,7 +439,7 @@ impl PyRowGroupMetadata {
     /// Raises:
     ///     IndexError: If `i` is not in `range(num_columns)`.
     fn column(&self, i: isize) -> PyResult<PyColumnChunkMetadata> {
-        let num_columns = self.0.row_group.num_columns();
+        let num_columns = self.num_columns();
         match usize::try_from(i) {
             Ok(index) if index < num_columns => Ok(self.chunk_at(index)),
             _ => Err(PyIndexError::new_err(format!(
@@ -496,13 +496,13 @@ impl PyParquetMetadata {
     /// Number of row groups in the file or dataset.
     #[getter]
     fn num_row_groups(&self) -> usize {
-        self.0.num_row_groups
+        self.0.row_groups.len()
     }
 
     /// Schema for the file or dataset.
     #[getter]
     fn schema(&self) -> PyArrow<Schema> {
-        PyArrow(self.0.schema.clone())
+        PyArrow(self.0.schema.as_ref().clone())
     }
 
     /// Information about each row group of the file or dataset.
@@ -518,24 +518,27 @@ impl PyParquetMetadata {
 
     /// Details about which column used which compression.
     #[getter]
-    fn column_compression(&self) -> Option<HashMap<String, String>> {
-        self.0.column_compression.as_ref().map(|compression_map| {
-            compression_map
-                .0
+    fn column_compression(&self) -> Option<HashMap<String, &'static str>> {
+        self.0.first_row_group().map(|group| {
+            group
+                .columns()
                 .iter()
-                .map(|(path, compression)| {
-                    (path.string(), PyCompression(*compression).compression())
+                .map(|column| {
+                    (
+                        column.column_descr().path().string(),
+                        PyCompression(column.compression()).compression(),
+                    )
                 })
-                .collect::<HashMap<String, String>>()
+                .collect()
         })
     }
 
     fn __str__(&self) -> String {
         format!(
             "ParquetMetadata(created_by={}, num_rows={}, num_row_groups={})",
-            self.0.created_by.clone().unwrap_or(String::from("None")),
+            self.0.created_by.as_deref().unwrap_or("None"),
             self.0.num_rows,
-            self.0.num_row_groups,
+            self.num_row_groups(),
         )
     }
 
