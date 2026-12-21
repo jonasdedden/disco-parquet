@@ -379,21 +379,16 @@ impl ParquetDataset {
         &self,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
         let paths = self.traverse()?;
-        let (source, limit) = match &self.source {
+        let limit = match &self.source {
             // Each local read occupies a blocking thread. Avoid building a hundred thread-local
             // allocator caches for the default window, even on a machine with many CPUs.
-            DatasetSource::Local(state) => (
-                state.source.clone(),
-                self.max_concurrent_io_ops.min(num_runtime_workers()).min(8),
-            ),
-            DatasetSource::Remote(state) => {
-                (PathBuf::from(&state.prefix), self.max_concurrent_io_ops)
-            }
+            DatasetSource::Local(_) => self.max_concurrent_io_ops.min(num_runtime_workers()).min(8),
+            DatasetSource::Remote(_) => self.max_concurrent_io_ops,
         };
         // The builder is order-independent. Bound the outstanding futures themselves, not
         // just the IO inside them, and drop the window immediately on error.
-        let mut reads = stream::iter(paths.iter())
-            .map(|path| async move {
+        let mut reads = stream::iter(paths.iter().enumerate())
+            .map(|(index, path)| async move {
                 let (relative, metadata) = match &self.source {
                     DatasetSource::Local(state) => (
                         path.strip_prefix(&state.source)?.to_path_buf(),
@@ -409,13 +404,13 @@ impl ParquetDataset {
                         (PathBuf::from(relative), metadata)
                     }
                 };
-                Ok::<_, DiscoParquetError>((relative, metadata))
+                Ok::<_, DiscoParquetError>((index, relative, metadata))
             })
             .buffer_unordered(limit);
-        let mut builder = ParquetMetadataBuilder::new(source);
+        let mut builder = ParquetMetadataBuilder::default();
         while let Some(read) = reads.next().await {
-            let (relative, metadata) = read?;
-            builder = builder.append_file_footer_metadata(metadata, Some(&relative))?;
+            let (index, relative, metadata) = read?;
+            builder.append(index, relative, metadata)?;
         }
         builder.build()
     }
