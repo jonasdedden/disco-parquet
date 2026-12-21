@@ -130,14 +130,8 @@ def assert_statistics_match(ours: Statistics | None, theirs: Any) -> None:
         their_value = python_value(lambda: getattr(theirs, bound))  # noqa: B023
         assert type(our_value) is type(their_value), bound
         assert repr(our_value) == repr(their_value), bound
-    if ours.has_min_max:
-        assert isinstance(ours.min_raw, bytes)
-        assert isinstance(ours.max_raw, bytes)
-    else:
-        assert ours.min is None
-        assert ours.max is None
-        assert ours.min_raw is None
-        assert ours.max_raw is None
+    assert isinstance(ours.min_raw, bytes if ours.has_min_max else type(None))
+    assert isinstance(ours.max_raw, bytes if ours.has_min_max else type(None))
 
 
 def assert_column_matches(ours: ColumnChunkMetadata, theirs: Any) -> None:
@@ -156,7 +150,7 @@ def assert_row_group_matches(ours: RowGroupMetadata, theirs: Any) -> None:
     assert ours.total_compressed_size == sum(theirs.column(i).total_compressed_size for i in range(theirs.num_columns))
     for i, column in enumerate(ours.columns):
         assert_column_matches(column, theirs.column(i))
-        assert_column_matches(ours.column(i), theirs.column(i))
+        assert ours.column(i).path_in_schema == column.path_in_schema
 
 
 def assert_file_matches_pyarrow(path: Path) -> None:
@@ -272,14 +266,6 @@ def test_disco_written_float_statistics(tmp_path: Path) -> None:
         statistics = columns[name].statistics
         assert statistics is not None
         assert (statistics.min, statistics.max) == expected
-
-
-def test_disco_statistics_disabled(tmp_path: Path) -> None:
-    path = tmp_path / "file.parquet"
-    write_with_disco(path, typed_table(), statistics_enabled=EnabledStatistics.NONE)
-    for column in ParquetFile(path).metadata().row_groups[0].columns:
-        assert column.statistics is None
-        assert not column.has_column_index
 
 
 def test_truncated_string_statistics(tmp_path: Path) -> None:

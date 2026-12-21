@@ -85,10 +85,6 @@ fn column_compression(first_row_group: &UpstreamRowGroupMetaData) -> ColumnCompr
 #[derive(Clone)]
 pub struct RowGroupMetadata {
     pub file_name: PathBuf,
-    pub num_rows: i64,
-    pub total_byte_size: i64,
-    pub file_offset: Option<i64>,
-    pub ordinal: Option<i32>,
     /// The row group's footer entry, with one [`ColumnChunkMetaData`] per leaf column. Shared, so
     /// that cloning this struct (as every Python accessor does) never copies per-chunk data.
     ///
@@ -222,10 +218,6 @@ impl ParquetMetadataBuilder {
                     Some(path) => path.clone(),
                     None => derive_file_path_from_rowgroup_meta(&rg)?,
                 },
-                num_rows: rg.num_rows(),
-                total_byte_size: rg.total_byte_size(),
-                file_offset: rg.file_offset(),
-                ordinal: rg.ordinal(),
                 row_group: Arc::new(rg),
             });
         }

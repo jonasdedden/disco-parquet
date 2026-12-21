@@ -31,12 +31,16 @@ const UTC: &str = "UTC";
 /// The statistics of a column chunk, if the footer holds any that can be trusted.
 ///
 /// Like Arrow C++, statistics are withheld for a column whose sort order is undefined (for example
-/// `INT96` or `INTERVAL`), because their min and max cannot be interpreted.
+/// `INT96` or `INTERVAL`), because their min and max cannot be interpreted. So are the deprecated
+/// min and max of an unsigned column (strings, binary, unsigned integers): old writers computed
+/// them with a signed comparison.
 pub fn footer_statistics(column: &ColumnChunkMetaData) -> Option<&Statistics> {
-    let descr = column.column_descr();
-    let sort_order_known =
-        descr.physical_type() != PhysicalType::INT96 && descr.sort_order() != SortOrder::UNDEFINED;
-    column.statistics().filter(|_| sort_order_known)
+    let order = column.column_descr().sort_order();
+    column.statistics().filter(|statistics| match order {
+        SortOrder::SIGNED | SortOrder::TOTAL_ORDER => true,
+        SortOrder::UNSIGNED => !(statistics.is_min_max_deprecated() && has_min_max(statistics)),
+        SortOrder::UNDEFINED | SortOrder::INT96_TIMESTAMP => false,
+    })
 }
 
 /// Whether the statistics hold both a min and a max.
@@ -159,7 +163,7 @@ pub fn decode_statistics_value(
                     Arc::new(Time32MillisecondArray::from(vec![value]))
                 }
                 Some(LogicalType::Decimal(decimal)) => {
-                    decimal_array(i128::from(value), decimal.precision, decimal.scale)?
+                    decimal_array(i256::from(value), decimal.precision, decimal.scale)?
                 }
                 Some(_) => return Err(unsupported()),
             }
@@ -193,7 +197,7 @@ pub fn decode_statistics_value(
                     }
                 }
                 Some(LogicalType::Decimal(decimal)) => {
-                    decimal_array(i128::from(value), decimal.precision, decimal.scale)?
+                    decimal_array(i256::from(value), decimal.precision, decimal.scale)?
                 }
                 Some(_) => return Err(unsupported()),
             }
@@ -241,16 +245,16 @@ fn fixed_width<const N: usize>(
 }
 
 /// A decimal with the given unscaled value: 128 bits wide for a precision up to 38, as Arrow C++
-/// chooses, 256 bits beyond.
-fn decimal_array(value: i128, precision: i32, scale: i32) -> Result<ArrayRef, DiscoParquetError> {
+/// chooses, 256 bits beyond (or if the value does not fit).
+fn decimal_array(value: i256, precision: i32, scale: i32) -> Result<ArrayRef, DiscoParquetError> {
     let (precision, scale) = decimal_precision_and_scale(precision, scale)?;
-    Ok(if precision <= 38 {
-        Arc::new(Decimal128Array::from(vec![value]).with_precision_and_scale(precision, scale)?)
-    } else {
-        Arc::new(
-            Decimal256Array::from(vec![i256::from_i128(value)])
-                .with_precision_and_scale(precision, scale)?,
-        )
+    Ok(match value.to_i128() {
+        Some(value) if precision <= 38 => {
+            Arc::new(Decimal128Array::from(vec![value]).with_precision_and_scale(precision, scale)?)
+        }
+        _ => {
+            Arc::new(Decimal256Array::from(vec![value]).with_precision_and_scale(precision, scale)?)
+        }
     })
 }
 
@@ -271,17 +275,7 @@ fn decimal_from_be_bytes(
     let negative = bytes.first().is_some_and(|byte| byte & 0x80 != 0);
     let mut extended = [if negative { 0xFF } else { 0x00 }; 32];
     extended[32 - bytes.len()..].copy_from_slice(bytes);
-    let (precision_u8, scale_i8) = decimal_precision_and_scale(precision, scale)?;
-    if precision_u8 <= 38 {
-        let mut narrow = [0u8; 16];
-        narrow.copy_from_slice(&extended[16..]);
-        decimal_array(i128::from_be_bytes(narrow), precision, scale)
-    } else {
-        Ok(Arc::new(
-            Decimal256Array::from(vec![i256::from_be_bytes(extended)])
-                .with_precision_and_scale(precision_u8, scale_i8)?,
-        ))
-    }
+    decimal_array(i256::from_be_bytes(extended), precision, scale)
 }
 
 fn decimal_precision_and_scale(precision: i32, scale: i32) -> Result<(u8, i8), DiscoParquetError> {
@@ -317,6 +311,27 @@ mod tests {
             .build()
             .unwrap();
         ColumnDescriptor::new(Arc::new(primitive), 1, 0, ColumnPath::from("col"))
+    }
+
+    #[test]
+    fn deprecated_min_max_of_unsigned_columns_are_withheld() {
+        let stats = |deprecated, min| {
+            parquet::file::statistics::Statistics::int32(min, min, None, Some(1), deprecated)
+        };
+        let has_statistics = |logical: Option<LogicalType>, statistics| {
+            let descr = Arc::new(descr(PhysicalType::INT32, logical, -1, -1, -1));
+            let column = ColumnChunkMetaData::builder(descr)
+                .set_statistics(statistics)
+                .build()
+                .unwrap();
+            footer_statistics(&column).is_some()
+        };
+        let unsigned = || Some(LogicalType::integer(8, false));
+        assert!(!has_statistics(unsigned(), stats(true, Some(1))));
+        assert!(has_statistics(unsigned(), stats(false, Some(1))));
+        // Only a null count: nothing to distrust.
+        assert!(has_statistics(unsigned(), stats(true, None)));
+        assert!(has_statistics(None, stats(true, Some(1))));
     }
 
     #[test]
