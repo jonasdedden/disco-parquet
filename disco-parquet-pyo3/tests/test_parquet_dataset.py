@@ -953,6 +953,51 @@ def test_parquet_dataset_from_s3_read_ahead_batches_correct_data(
     assert read_entire_dataset(dataset) == s3_dataset.data
 
 
+def write_local_dataset(path: Path, num_files: int = 5, rows_per_file: int = 1000) -> pyarrow.Table:
+    tables = []
+    for i in range(num_files):
+        table = pyarrow.table({"id": range(i * rows_per_file, (i + 1) * rows_per_file), "file": [i] * rows_per_file})
+        pyarrow.parquet.write_table(table, path / f"part-{i:02}.parquet", row_group_size=rows_per_file // 4)
+        tables.append(table)
+    return pyarrow.concat_tables(tables)
+
+
+@pytest.mark.parametrize("read_ahead_batches", [0, 1, 4])
+@pytest.mark.parametrize("prefetch_files", [0, 1, 2, 10])
+def test_local_prefetch_and_read_ahead_keep_the_order(
+    tmp_path: Path, prefetch_files: int, read_ahead_batches: int
+) -> None:
+    """Files decoded ahead on other threads still come out in order, batch by batch."""
+    expected = write_local_dataset(tmp_path)
+    dataset = ParquetDataset(tmp_path, prefetch_files=prefetch_files, read_ahead_batches=read_ahead_batches)
+    batches = list(dataset.read_row_batches(batch_size=100))
+    assert [batch.num_rows for batch in batches] == [100] * 50
+    assert pyarrow.Table.from_batches(batches).equals(expected)
+
+
+def test_local_iteration_can_stop_early(tmp_path: Path) -> None:
+    """Dropping an iterator whose files are still being decoded ahead neither hangs nor leaks."""
+    write_local_dataset(tmp_path, num_files=8, rows_per_file=10_000)
+    for _ in range(20):
+        iterator = ParquetDataset(tmp_path, read_ahead_batches=2).read_row_batches(batch_size=10)
+        assert next(iter(iterator)).num_rows == 10
+        del iterator
+
+
+def test_local_iteration_reports_a_broken_file_in_order(tmp_path: Path) -> None:
+    """An error in a file decoded ahead surfaces when iteration reaches that file, not before."""
+    write_local_dataset(tmp_path, num_files=3)
+    broken = tmp_path / "part-01.parquet"
+    data = broken.read_bytes()
+    # Corrupt the column data but keep the footer, so that the file opens and fails to decode.
+    broken.write_bytes(b"PAR1" + b"\xff" * (len(data) // 2 - 4) + data[len(data) // 2 :])
+    rows = 0
+    with pytest.raises(ValueError, match="Parquet"):
+        for batch in ParquetDataset(tmp_path).read_row_batches(batch_size=100):
+            rows += batch.num_rows
+    assert rows == 1000
+
+
 @requires_strace
 @pytest.mark.io_syscalls
 @pytest.mark.parametrize(
@@ -995,7 +1040,8 @@ def test_read_dataset_io(
         )
     )
 
-    io_stats = trace_io_syscalls(helper_script, path)
+    # `-f`: the file is decoded, and so read, on a background thread.
+    io_stats = trace_io_syscalls(helper_script, path, additional_args=["-f"])
     dataset_bytes = sum(file.stat().st_size for file in path.glob("*.parquet"))
 
     # Every count below is IO on the dataset directory or the parquet files in it, and is close to

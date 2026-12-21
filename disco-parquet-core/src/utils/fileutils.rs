@@ -86,7 +86,7 @@ impl Read for PositionedReader {
 /// - no `lseek`, and no shared cursor for concurrent readers to interfere with, which the
 ///   `ChunkReader` contract otherwise explicitly warns about
 /// - `get_bytes` transfers exactly the bytes asked for, with no buffer over-fill
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FileReader {
     file: Arc<File>,
     /// Cached at construction: `Length::len` is called repeatedly and each call would otherwise

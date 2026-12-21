@@ -39,6 +39,15 @@ def dataset_files(path: Path) -> list[Path]:
     return [path / file for file in ParquetDataset(path).files]
 
 
+@pytest.mark.parametrize("policy", [RowSelectionPolicy.MASK, RowSelectionPolicy.SELECTORS])
+def test_stepped_selection_across_groups(tmp_path: Path, policy: RowSelectionPolicy) -> None:
+    path = tmp_path / "data.parquet"
+    pyarrow.parquet.write_table(pyarrow.table({"a": range(1000)}), path, row_group_size=73)
+    selection = RowSelection.range(28, 951, 3)
+    result = ParquetFile(path).read(row_selection=selection, row_selection_policy=policy)
+    assert result["a"].to_pylist() == list(range(28, 951, 3))
+
+
 @pytest.mark.parametrize("parquet_data_request", [SINGLE_FILE], indirect=True)
 def test_file_read_equals_pyarrow(parquet_data_request: ParquetDataRequest) -> None:
     path, _, _ = parquet_data_request

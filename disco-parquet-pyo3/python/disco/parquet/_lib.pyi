@@ -344,18 +344,21 @@ class ParquetDataset:
             pays off for datasets of many files on storage with slow access, at the cost of
             holding the whole sidecar in memory.
         exclude_files: Files to leave out of the dataset.
-        max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads,
-            and for a URL `source` the files `read()` reads at once. Lower it for storage that is
-            easily overloaded, such as network filesystems.
-        prefetch_files: For a URL `source`: how many files iterating opens and starts fetching
-            ahead of the one being read. Defaults to 4; 0 reads one file after another. For both
-            iteration and `read()`, open files share 64 MiB of row-group read-ahead, in addition
-            to each file's current row group and decoded batches.
-        read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
-            ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
-            Defaults to 1.
+        max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads
+            for `metadata()`, and row groups `read()` reads and decodes at once (at most four for
+            a local `source`). Lower it for storage that is easily overloaded, such as network
+            filesystems; 1 reads serially.
+        prefetch_files: How many files iterating opens and starts reading and decoding ahead
+            of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
+            to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
+            its share of memory; 0 reads one file after another. For a URL `source`, open files
+            share 64 MiB of row-group read-ahead, in addition to each file's current row group and
+            decoded batches.
+        read_ahead_batches: How many decoded batches to buffer per open file ahead of the
+            consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+            0 decodes a local dataset's files on the consumer's thread.
     """
-    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -466,6 +469,10 @@ class ParquetDatasetWriter:
     This writer will buffer rows internally and/or split given RecordBatches to always ensure that
     the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
     multiple `.write_batch` calls.
+
+    Part files are encoded on threads of their own, two at once, while you produce the next
+    batches. A failure while encoding or writing a file, such as a full disk, is therefore raised by a
+    later `.write_batch` or by `.close()`.
 
     Finalizing the writer can lead to the last row group and/or file having less than expected rows,
     if you didn't write enough rows to allow for this.

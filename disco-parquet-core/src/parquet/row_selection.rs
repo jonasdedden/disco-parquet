@@ -1,4 +1,5 @@
 use crate::errors::DiscoParquetError;
+use arrow::array::BooleanBufferBuilder;
 use parquet::arrow::arrow_reader::{RowSelection, RowSelector};
 
 /// Builder functions for creating RowSelection instances with common patterns
@@ -39,23 +40,26 @@ impl RowSelectionBuilder {
         }
 
         if step == 1 {
-            return Ok(vec![RowSelector::skip(start), RowSelector::select(end - start)].into());
+            return Ok(RowSelection::from_consecutive_ranges(
+                std::iter::once(start..end),
+                end,
+            ));
         }
-
-        let mut selectors = vec![RowSelector::skip(start)];
-
-        // Select the first row and then alternate between skip and select
-        for i in (start..end).step_by(step) {
-            if i > start {
-                selectors.push(RowSelector::skip(step - 1));
+        let indices = (start..end).step_by(step);
+        // A stepped range needs a selector per hit plus the gaps. Use a shared bitmap
+        // when even the hits alone cost more. Include the skipped prefix in its cost.
+        if end.div_ceil(8) < indices.len().saturating_mul(size_of::<RowSelector>()) {
+            let mut mask = BooleanBufferBuilder::new(end);
+            mask.advance(end);
+            for i in indices {
+                mask.set_bit(i, true);
             }
-            selectors.push(RowSelector::select(1));
+            return Ok(mask.finish().into());
         }
-        let rows_so_far: usize = selectors.iter().map(|s| s.row_count).sum();
-        // Add a skip to the last row of the range if `end - start` is not a multiple of `step`
-        selectors.push(RowSelector::skip(end.saturating_sub(rows_so_far)));
-
-        Ok(selectors.into())
+        Ok(RowSelection::from_consecutive_ranges(
+            indices.map(|i| i..i + 1),
+            end,
+        ))
     }
 
     /// Create a RowSelection that selects specific row indices
@@ -75,31 +79,21 @@ impl RowSelectionBuilder {
     /// assert_eq!(selection.row_count(), 4);
     /// ```
     pub fn from_indices(indices: &[usize]) -> Result<RowSelection, DiscoParquetError> {
-        if indices.is_empty() {
-            return Ok(vec![].into());
+        if !indices.is_sorted_by(|a, b| a < b) {
+            return Err(DiscoParquetError::InvalidParameters(
+                "Indices must be sorted and unique".to_owned(),
+            ));
         }
-
-        // Verify indices are sorted and unique
-        for window in indices.windows(2) {
-            if window[0] >= window[1] {
-                return Err(DiscoParquetError::InvalidParameters(
-                    "Indices must be sorted and unique".to_owned(),
-                ));
-            }
-        }
-
-        let mut selectors = Vec::new();
-        let mut last_end = 0;
-
-        for &idx in indices {
-            if idx > last_end {
-                selectors.push(RowSelector::skip(idx - last_end));
-            }
-            selectors.push(RowSelector::select(1));
-            last_end = idx + 1;
-        }
-
-        Ok(selectors.into())
+        let end = match indices.last() {
+            None => 0,
+            Some(last) => last.checked_add(1).ok_or_else(|| {
+                DiscoParquetError::InvalidParameters("Row index too large".to_owned())
+            })?,
+        };
+        Ok(RowSelection::from_consecutive_ranges(
+            indices.iter().map(|&i| i..i + 1),
+            end,
+        ))
     }
 }
 
@@ -133,6 +127,11 @@ mod tests {
         assert_eq!(selection.row_count(), 0);
         assert!(!selection.selects_any());
         assert_eq!(selection.iter().copied().collect::<Vec<_>>(), vec![]);
+    }
+
+    #[test]
+    fn indices_cannot_overflow_the_row_count() {
+        assert!(RowSelectionBuilder::from_indices(&[usize::MAX]).is_err());
     }
 
     #[test]
@@ -245,6 +244,14 @@ mod tests {
             err.to_string(),
             "Invalid parameters: Invalid range parameters (`start < end` and `size >= 1` have to be satisfied): (start=0, end=10, step=0)"
         );
+    }
+
+    #[test]
+    fn sparse_steps_do_not_allocate_a_bitmap_for_the_prefix() {
+        let end = usize::MAX;
+        let selection = RowSelectionBuilder::range(end - 5, end, Some(2)).unwrap();
+        assert_eq!(selection.row_count(), 3);
+        assert_eq!(selection.skipped_row_count(), end - 3);
     }
 
     #[test]

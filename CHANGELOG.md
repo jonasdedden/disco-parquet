@@ -105,6 +105,23 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- `ParquetFile.read()`, `ParquetFile.read_row_groups()` and `ParquetDataset.read()` decode the row
+  groups of a file, and the files of a local dataset, in parallel (up to four at once locally,
+  eight for a remote file), so that a single large file no longer decodes on one thread. Set
+  `max_concurrent_io_ops=1` for serial dataset reads. Reading one local file of 90 MiB went from
+  143 ms to 47 ms, the same file from S3 from 96 ms to 40 ms.
+- Iterating over a local file or dataset decodes on a background thread, one batch
+  (`read_ahead_batches`) ahead of the consumer, so that decoding overlaps with the consumer's work:
+  with 2 ms of work per batch, iterating over 8 local files of 1 M rows went from 556 ms to 363 ms.
+  `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
+  decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
+  25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
+- `ParquetDatasetWriter` encodes each part file on a thread of its own, two parts at once: the
+  current one and the last full one, which is finished while the next is written. Writing 2 M rows
+  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+  Batches whose column types don't match the schema are still refused by the `write_batch` call
+  that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
+  next `write_batch` or by `close`.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
