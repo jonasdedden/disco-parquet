@@ -856,6 +856,9 @@ locally, run <code>just docs</code> or <code>just docs-serve</code> in <code>dis
 consumption. A problem with the upstream <code>pyarrow</code> package is that it is pretty opinionated about how to use the
 available RAM and also suffers from a surprising amount of memory leaks. Much importance is given to never hold more
 data in RAM than absolutely necessary and only if not doing it would inflict not acceptable performance drawbacks.</p>
+<p>For the same reason the extension uses the system allocator. Built from source with
+<code>maturin build --release --features mimalloc</code> (in <code>disco-parquet-pyo3/</code>), it allocates with mimalloc instead: whole-file
+reads take up to a quarter less time, at 1.5 to 2.5 times the peak memory.</p>
 <h4 id="correctness">Correctness<a class="headerlink" href="#correctness" title="Permanent link">&para;</a></h4>
 <p>Although we can't guarantee perfectness, we try to strive for seamless and fully correct roundtrips of data between
 Python &lt;-&gt; parquet. This for example includes always preserving correct order of rows, even in Parquet dataset
