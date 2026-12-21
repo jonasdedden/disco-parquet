@@ -7,7 +7,9 @@ pub const DEFAULT_PARQUET_FILE_EXTENSION: &str = "parquet";
 pub const DEFAULT_MAX_CONCURRENT_IO_OPS: usize = 100;
 pub const DEFAULT_BATCH_SIZE: usize = 1024;
 pub const DEFAULT_READ_AHEAD_BATCHES: usize = 1;
-pub const DEFAULT_PREFETCH_FILES: usize = 0;
+/// How many additional files a remote dataset iterator opens. Each needs its current row group;
+/// the files share the budget for speculative row groups.
+pub const DEFAULT_PREFETCH_FILES: usize = 4;
 pub const MAX_BATCH_SIZE: usize = usize::MAX;
 
 pub const DEFAULT_NUM_ROWS_PER_ROW_GROUP: NonZeroUsize = NonZeroUsize::new(5120).unwrap();

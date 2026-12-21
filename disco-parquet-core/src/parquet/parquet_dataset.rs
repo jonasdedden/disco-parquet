@@ -26,7 +26,7 @@ use crate::utils::metadata::{
     get_metadata_for_file, get_metadata_for_file_async, get_metadata_for_path_async,
 };
 use crate::utils::retry::retry_builder;
-use crate::utils::runtime::{block_on, init_runtime};
+use crate::utils::runtime::block_on;
 use backon::Retryable;
 
 pub struct LocalDatasetState {
@@ -291,10 +291,6 @@ impl ParquetDataset {
         read_ahead_batches: usize,
     ) -> Result<Self, DiscoParquetError> {
         Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
-        // A few extra threads beyond the minimum help when async tasks contend on
-        // CPU-bound decoding, but tasks are async so there is no 1:1 mapping to
-        // prefetch_files. Has no effect if the runtime is already initialized.
-        init_runtime(2 + prefetch_files.min(2));
 
         let prefix = if !prefix.is_empty() && !prefix.ends_with('/') {
             format!("{prefix}/")

@@ -105,6 +105,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
+  20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
+  small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetching starts with
+  the first batch asked for. Prefetched files share a 64 MiB budget for speculative reads in
+  addition to each file's current row group.
+- Remote files are decoded on as many threads as there are CPUs (or `TOKIO_WORKER_THREADS`),
+  rather than on 2, so that the files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
+  40 ms.
+- The extension allocates with mimalloc. With glibc's allocator, memory allocated on one thread
+  and freed on another spread over per-thread arenas: reading one 90 MiB file from S3 on more
+  threads took 145 ms and 148 MiB at peak, with mimalloc 97 ms and 24 MiB. Most local reads are
+  faster too, column reads by half; reading through a Python file-like whose `readinto` calls
+  `os.preadv` is about 15% slower.
 - `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
   `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
   the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
