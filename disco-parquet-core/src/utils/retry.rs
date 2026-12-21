@@ -2,6 +2,11 @@ use backon::ExponentialBuilder;
 use core::time::Duration;
 use std::io;
 
+pub(crate) fn retry_store_error(error: &crate::errors::DiscoParquetError) -> bool {
+    matches!(error, crate::errors::DiscoParquetError::ObjectStoreError(err)
+        if !matches!(err, object_store::Error::NotFound { .. } | object_store::Error::PermissionDenied { .. }))
+}
+
 pub(crate) const NON_RETRYABLE_IO_ERRORS: [io::ErrorKind; 2] =
     [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied];
 
