@@ -486,7 +486,8 @@ def test_write_dataset_io(tmp_path: Path) -> None:
         )
     )
 
-    io_stats = trace_io_syscalls(helper_script, dataset_path)
+    # `-f`: each part file is encoded, and so written, on a thread of its own.
+    io_stats = trace_io_syscalls(helper_script, dataset_path, additional_args=["-f"])
 
     assert io_stats.events == {
         IOEvent.CLOSE: 10,
@@ -656,3 +657,47 @@ def test_file_writer_to_duck_typed_sink() -> None:
         writer.write_batch(pyarrow.RecordBatch.from_pydict({"A": list(range(100))}, schema=schema))
     table = pyarrow.parquet.read_table(pyarrow.BufferReader(b"".join(sink.chunks)))
     assert table.column("A").to_pylist() == list(range(100))
+
+
+def test_file_like_batches_writes_and_propagates_close_errors() -> None:
+    class Sink(io.BytesIO):
+        calls = 0
+
+        def write(self, data: Any, /) -> int:
+            self.calls += 1
+            return super().write(data)
+
+    table = pyarrow.table({"id": range(10_000)})
+    sink = Sink()
+    with ParquetFileWriter(sink, table.schema, target_rows_per_row_group=500) as writer:
+        writer.write_table(table)
+    assert sink.calls == 1
+    assert pyarrow.parquet.read_table(pyarrow.BufferReader(sink.getvalue())).equals(table)
+
+    broken = Sink()
+    writer = ParquetFileWriter(broken, table.schema)
+    writer.write_table(table)
+    broken.close()
+    with pytest.raises((OSError, ValueError), match="closed"):
+        writer.close()
+
+
+def test_dataset_writer_parts_encoded_in_parallel_keep_their_order(tmp_path: Path) -> None:
+    """More parts than are encoded at once, fed in batches that straddle them: the files and the
+    sidecar's row groups come out in order."""
+    table = pyarrow.table({"idx": range(2300)})
+    with ParquetDatasetWriter(
+        tmp_path,
+        table.schema,
+        target_rows_per_row_group=40,
+        target_rows_per_file=100,
+        metadata_sidecar_file=True,
+    ) as writer:
+        for batch in table.to_batches(max_chunksize=70):
+            writer.write_batch(batch)
+    files = sorted(tmp_path.glob("*.parquet"), key=lambda file: int(file.stem.removeprefix("part-")))
+    assert len(files) == 23
+    assert all(row_group_sizes(file) == [40, 40, 20] for file in files)
+    assert pyarrow.concat_tables(pyarrow.parquet.read_table(file) for file in files).equals(table)
+    sidecar = ParquetDataset(tmp_path, metadata_sidecar_file=True).metadata()
+    assert [row_group.file_name for row_group in sidecar.row_groups][::3] == [file.name for file in files]

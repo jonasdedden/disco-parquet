@@ -135,13 +135,7 @@ impl PyRowSelection {
     ///     selectors: List of RowSelector objects
     #[classmethod]
     fn from_selectors(_: &Bound<'_, PyType>, selectors: Vec<PyRowSelector>) -> Self {
-        Self(
-            selectors
-                .into_iter()
-                .map(|s| s.0)
-                .collect::<Vec<_>>()
-                .into(),
-        )
+        Self(selectors.into_iter().map(|s| s.0).collect())
     }
 
     /// Compute the intersection of two [`RowSelection`]
@@ -156,7 +150,7 @@ impl PyRowSelection {
     ///
     /// Args:
     ///     other: Other RowSelection to intersect with.
-    pub fn intersection(&self, other: Self) -> Self {
+    pub fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
     }
 
@@ -172,7 +166,7 @@ impl PyRowSelection {
     ///
     /// Args:
     ///     other: Other RowSelection to union with.
-    pub fn union(&self, other: Self) -> Self {
+    pub fn union(&self, other: &Self) -> Self {
         Self(self.0.union(&other.0))
     }
 

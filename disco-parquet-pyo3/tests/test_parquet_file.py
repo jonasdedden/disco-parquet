@@ -580,7 +580,8 @@ def test_read_file_io(
         )
     )
 
-    io_stats = trace_io_syscalls(helper_script, path)
+    # `-f`: the file is decoded, and so read, on a background thread.
+    io_stats = trace_io_syscalls(helper_script, path, additional_args=["-f"])
 
     # One `openat`/`close` for the file, and two `statx`: one validating that the source is a file,
     # one for its length. Every byte range is served by a positioned read from that single

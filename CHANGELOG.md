@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Arguments to trade speed for memory, each defaulting to the current behaviour:
+  - `ParquetFile(max_concurrent_io_ops=...)`: how many row groups `read()` reads and decodes at
+    once (4 locally, 8 for a URL), as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_batches=...)`: decoded batches `read_row_batches()` buffers ahead,
+    as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_bytes=...)` and `ParquetDataset(read_ahead_bytes=...)`: how much of
+    the upcoming row groups a URL source fetches ahead (64 MiB).
+  - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
+    parts of a file upload to an object store at once (8).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+
+  With all of them at their lowest, reading a remote file takes about half the memory, at two to
+  three times the time.
+
 - `write_table(table)` and `write(data)` on `ParquetFileWriter` and `ParquetDatasetWriter`, as on
   pyarrow's `ParquetWriter`. `write_table` takes a `pyarrow.Table` or any Arrow stream
   (`__arrow_c_stream__`: a `RecordBatchReader`, a polars DataFrame, arro3 objects, ...) and writes
@@ -105,6 +119,83 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- The batch iterators of `read_row_batches()` can be iterated, and exported with
+  `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
+  panicked.
+- Footer statistics of string, binary and unsigned integer columns are no longer reported if they
+  are only in the deprecated `min`/`max` fields: old writers computed those with a signed
+  comparison, so they can be wrong. pyarrow withholds them as well. Decimal statistics wider than
+  128 bits are no longer truncated.
+- The `_metadata` sidecar writer no longer keeps every part file's page index in memory until
+  `close()`.
+- `ParquetFile.read()`, `ParquetFile.read_row_groups()` and `ParquetDataset.read()` decode the row
+  groups of a file, and the files of a local dataset, in parallel (up to four at once locally,
+  eight for a remote file), so that a single large file no longer decodes on one thread. Set
+  `max_concurrent_io_ops=1` for serial dataset reads. Reading one local file of 90 MiB went from
+  143 ms to 47 ms, the same file from S3 from 96 ms to 40 ms.
+- Iterating over a local file or dataset decodes on a background thread, one batch
+  (`read_ahead_batches`) ahead of the consumer, so that decoding overlaps with the consumer's work:
+  with 2 ms of work per batch, iterating over 8 local files of 1 M rows went from 556 ms to 363 ms.
+  `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
+  decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
+  25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
+- `ParquetDatasetWriter` encodes each part file on a thread of its own, two parts at once: the
+  current one and the last full one, which is finished while the next is written. Writing 2 M rows
+  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+  Batches whose column types don't match the schema are still refused by the `write_batch` call
+  that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
+  next `write_batch` or by `close`.
+- Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
+  one blocking operation per file, with up to eight in flight.
+- Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
+- Iterating over a remote dataset opens 4 files ahead by default (`prefetch_files`, was 0). With
+  20 ms of added latency, iterating over 100 small files on S3 went from 4.9 s to 0.58 s (with
+  small-file caching), and over 8 files of 11 MiB from 634 ms to 250 ms. Prefetching starts with
+  the first batch asked for. Prefetched files share a 64 MiB budget for speculative reads in
+  addition to each file's current row group.
+- Remote files are decoded on as many threads as there are CPUs (or `TOKIO_WORKER_THREADS`),
+  rather than on 2, so that the files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
+  40 ms.
+- Built with the `mimalloc` feature (`maturin build --release --features mimalloc`), the extension
+  allocates with mimalloc rather than the system allocator. Reading a whole file locally takes up
+  to a quarter less time, column reads from S3 a sixth; streaming, writing and reading over high
+  latency take about the same. Peak memory is 1.5 to 2.5 times higher, as mimalloc keeps freed
+  memory around for reuse: reading a file locally 258 → 413 MiB, writing one 28 → 70 MiB.
+  Idle runtime threads hand the memory others freed into their mimalloc heaps back, rather than
+  keeping it until they next allocate. Published wheels keep the system allocator.
+- `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
+  `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
+  the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
+  speculative reads. Files are decoded in parallel too. With 20 ms of added latency, reading 100
+  small files from S3 went from 13.9 s to 166 ms, and 8 files of 11 MiB from 1.67 s to 246 ms.
+- When the 64 KiB footer read returns a whole remote file or Python file-like object, both
+  `read()` and iteration use those bytes instead of fetching them again.
+- Remote files are read with fewer round trips (#28):
+  - The next row groups are fetched while the current one is decoded: up to 8 row groups and
+    64 MiB ahead, and always the next one however large, each row group with one `get_ranges`
+    call, by following the scan plan of arrow-rs' push decoder. Before, every row group waited
+    for its own round trip.
+  - The footer is read with one request for the last 64 KiB, instead of one for the 8-byte tail
+    and another for the metadata.
+  - With 20 ms of added latency, reading a 90 MiB file of 16 row groups from S3 went from 954 ms
+    to 243 ms, two columns of it from 899 ms to 211 ms, one row group from 235 ms to 96 ms, and
+    the footer from 90 ms to 47 ms.
+- `ParquetFile` reads its footer once and keeps it, as pyarrow's `ParquetFile` does: `metadata()`
+  and every read after the first reuse it, where each used to read it again (a request each for a
+  remote file). `clear_metadata_cache()` forgets it, e.g. after the file was rewritten.
+- `populate_metadata_cache()` loads the page indexes it is asked for from remote files, buffers
+  and Python file-like objects too, not only from local paths.
+- Reading from a Python file object, or from a buffer, takes a few large reads instead of thousands
+  of small ones (#27). The data of a row group's column chunks is read with one call per run of
+  nearby ranges (within 1 MiB), and the footer with one call (the last 64 KiB), where arrow-rs'
+  synchronous reader read every page header and page body separately. Each read is a call into
+  Python, and for a file object backed by a network a round trip: reading a 90 MiB file of 16 row
+  groups from a file object that takes 1 ms per call went from 1966 calls and 2.5 s to 18 calls and
+  0.14 s. An error raised by the file object itself is now raised as is, rather than wrapped in an
+  `OSError` or a Parquet `ValueError`. The `bytes` each `read()` returns are kept as they are,
+  not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
+  subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
+  `read()`.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,
@@ -155,6 +246,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- `ParquetFile.read_row_group()` with a `row_selection` that selects no rows returns an empty table
+  with the file's schema, as `read()` does, instead of raising.
 - A `bytes` argument to `ParquetFile(...)` is now read as the file's contents. Before, it was
   taken as a path (via `os.fspath`); pass a `str` or `pathlib.Path` for that instead.
 - **Breaking change**: `ParquetFile.from_s3`, `ParquetDataset.from_s3` and `S3Config` are gone:
@@ -268,8 +361,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   - Reading: column data is fetched exactly, so read-ahead only serves the small structural reads
     (footer length, page headers). Any read-ahead of 32 bytes or more already reached the minimum
     number of reads, and above that it only over-read. Local files now always get a fixed 8 KiB.
-  - Writing: arrow-rs already buffers every output itself, and since arrow-rs 60 an extra buffer of
-    any size up to 1 MiB left the number of writes unchanged. Files are now written without one.
+  - Writing local paths: arrow-rs already buffers the output itself, and since arrow-rs 60 an
+    extra buffer of any size up to 1 MiB left the number of writes unchanged. Local files are
+    now written without one.
 - `max_concurrent_io_ops=0` is rejected at construction. It previously became a semaphore with no
   permits, so any metadata read hung forever.
 - Read-only `ParquetDataset` and `ParquetFile` methods no longer take a mutable borrow, so several

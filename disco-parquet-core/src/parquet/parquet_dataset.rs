@@ -1,5 +1,6 @@
+use crate::parquet::push_reader::READ_AHEAD_BYTES;
 use arc_swap::ArcSwapOption;
-use futures::StreamExt;
+use futures::{StreamExt, stream};
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, ObjectStore};
 use parquet::file::metadata::ParquetMetaData as RustParquetMetadata;
@@ -10,24 +11,26 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 use walkdir::WalkDir;
 
 use crate::errors::DiscoParquetError;
 use crate::parquet::{
-    constants::{DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION},
+    constants::{
+        DEFAULT_LOCAL_PREFETCH_FILES, DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION,
+        DEFAULT_READ_AHEAD_BATCHES,
+    },
     metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
     record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
 };
 use crate::storage::{relative_key, resolve_key, store_from_url};
 use crate::utils::fileutils::key_from_path;
 use crate::utils::metadata::{
-    get_metadata_for_file, get_metadata_for_file_async, get_metadata_for_path_async,
+    get_metadata_for_file, get_metadata_for_path_async, read_local_metadata,
 };
-use crate::utils::retry::retry_builder;
-use crate::utils::runtime::{block_on, init_runtime};
+use crate::utils::retry::{retry_builder, retry_store_error};
+use crate::utils::runtime::{block_on, num_runtime_workers};
 use backon::Retryable;
+use tokio_util::task::AbortOnDropHandle;
 
 pub struct LocalDatasetState {
     pub source: PathBuf,
@@ -42,10 +45,6 @@ pub struct RemoteDatasetState {
     /// Full object keys to exclude (exact match), resolved by [`resolve_key`].
     pub exclude_keys: Option<Vec<String>>,
     cached_files: ArcSwapOption<Vec<PathBuf>>,
-    /// Number of additional files to open and start fetching ahead of the current file.
-    pub prefetch_files: usize,
-    /// Number of decoded batches to buffer per open file ahead of the consumer.
-    pub read_ahead_batches: usize,
     /// The URL the dataset was opened from, if it was, to show as its source.
     pub url: Option<String>,
 }
@@ -58,6 +57,14 @@ pub enum DatasetSource {
 pub struct ParquetDataset {
     pub source: DatasetSource,
     pub max_concurrent_io_ops: usize,
+    /// Number of additional files iteration opens and starts reading and decoding ahead of the
+    /// current file.
+    pub prefetch_files: usize,
+    /// Number of decoded batches to buffer per open file ahead of the consumer.
+    pub read_ahead_batches: usize,
+    /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
+    /// files open at once.
+    pub read_ahead_bytes: u64,
     pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
     /// Optional sidecar metadata file, as given: relative to the dataset (e.g. `"_metadata"`), or
     /// from the root of the filesystem or store if it starts with `/`.
@@ -261,6 +268,9 @@ impl ParquetDataset {
                 cached_files: ArcSwapOption::empty(),
             }),
             max_concurrent_io_ops,
+            prefetch_files: DEFAULT_LOCAL_PREFETCH_FILES,
+            read_ahead_batches: DEFAULT_READ_AHEAD_BATCHES,
+            read_ahead_bytes: READ_AHEAD_BYTES,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })
@@ -268,8 +278,7 @@ impl ParquetDataset {
 
     /// Reject a concurrency limit of zero.
     ///
-    /// The limit becomes a `Semaphore`, and one with zero permits never hands one out, so every
-    /// footer read would wait forever. Caught at construction rather than as a hang.
+    /// A zero-sized window would never start the first read.
     fn validate_max_concurrent_io_ops(
         max_concurrent_io_ops: usize,
     ) -> Result<(), DiscoParquetError> {
@@ -291,10 +300,6 @@ impl ParquetDataset {
         read_ahead_batches: usize,
     ) -> Result<Self, DiscoParquetError> {
         Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
-        // A few extra threads beyond the minimum help when async tasks contend on
-        // CPU-bound decoding, but tasks are async so there is no 1:1 mapping to
-        // prefetch_files. Has no effect if the runtime is already initialized.
-        init_runtime(2 + prefetch_files.min(2));
 
         let prefix = if !prefix.is_empty() && !prefix.ends_with('/') {
             format!("{prefix}/")
@@ -313,11 +318,12 @@ impl ParquetDataset {
                 prefix,
                 exclude_keys,
                 cached_files: ArcSwapOption::empty(),
-                prefetch_files,
-                read_ahead_batches,
                 url: None,
             }),
             max_concurrent_io_ops,
+            prefetch_files,
+            read_ahead_batches,
+            read_ahead_bytes: READ_AHEAD_BYTES,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })
@@ -384,68 +390,41 @@ impl ParquetDataset {
     pub async fn gather_metadata_from_file_footers(
         &self,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
-        match &self.source {
-            DatasetSource::Local(state) => {
-                let source = state.source.clone();
-                let semaphore = Arc::new(Semaphore::new(self.max_concurrent_io_ops));
-                let all_files = self.traverse()?;
-                // A `JoinSet` rather than `FuturesUnordered<JoinHandle>`: dropping it on an early
-                // return aborts the outstanding fetches, whereas dropping join handles merely
-                // detaches them, leaving them to finish IO nobody is waiting for.
-                let mut tasks = JoinSet::new();
-                for file in all_files.iter() {
-                    tasks.spawn(get_metadata_for_file_async(
-                        file.clone(),
-                        Arc::clone(&semaphore),
-                    ));
-                }
-                let mut builder = ParquetMetadataBuilder::new(source.clone());
-                while let Some(result) = tasks.join_next().await {
-                    match result.map_err(DiscoParquetError::from)? {
-                        Ok((file_path, file_metadata)) => {
-                            let relative = file_path.strip_prefix(&source)?.to_path_buf();
-                            builder = builder
-                                .append_file_footer_metadata(&file_metadata, Some(&relative))?;
-                        }
-                        Err(err) => return Err(err),
+        let paths = self.traverse()?;
+        let limit = match &self.source {
+            // Each local read occupies a blocking thread. Avoid building a hundred thread-local
+            // allocator caches for the default window, even on a machine with many CPUs.
+            DatasetSource::Local(_) => self.max_concurrent_io_ops.min(num_runtime_workers()).min(8),
+            DatasetSource::Remote(_) => self.max_concurrent_io_ops,
+        };
+        // The builder is order-independent. Bound the outstanding futures themselves, not
+        // just the IO inside them, and drop the window immediately on error.
+        let mut reads = stream::iter(paths.iter().enumerate())
+            .map(|(index, path)| async move {
+                let (relative, metadata) = match &self.source {
+                    DatasetSource::Local(state) => (
+                        path.strip_prefix(&state.source)?.to_path_buf(),
+                        read_local_metadata(path).await?,
+                    ),
+                    DatasetSource::Remote(state) => {
+                        let key = key_from_path(path)?;
+                        let relative = key.strip_prefix(&state.prefix).unwrap_or(key);
+                        // A task each, so that footers are parsed in parallel.
+                        let read =
+                            get_metadata_for_path_async(Arc::clone(&state.store), key.into());
+                        let metadata = AbortOnDropHandle::new(tokio::spawn(read)).await??;
+                        (PathBuf::from(relative), metadata)
                     }
-                }
-                builder.build()
-            }
-            DatasetSource::Remote(state) => {
-                let semaphore = Arc::new(Semaphore::new(self.max_concurrent_io_ops));
-                let store = Arc::clone(&state.store);
-                let prefix = state.prefix.clone();
-                // Go through the cache rather than calling `fetch_keys` directly: this used to
-                // re-list the entire bucket prefix on every single `get_metadata` call.
-                let all_keys = self.traverse()?;
-                let mut tasks = JoinSet::new();
-                for path in all_keys.iter() {
-                    let store = Arc::clone(&store);
-                    let key = key_from_path(path)?.to_owned();
-                    let semaphore = Arc::clone(&semaphore);
-                    tasks.spawn(async move {
-                        let meta =
-                            get_metadata_for_path_async(store, &key, Some(semaphore)).await?;
-                        Ok::<_, DiscoParquetError>((key, meta))
-                    });
-                }
-                // Use the prefix as a pseudo-source path for the builder
-                let source_path = PathBuf::from(&prefix);
-                let mut builder = ParquetMetadataBuilder::new(source_path);
-                while let Some(result) = tasks.join_next().await {
-                    match result.map_err(DiscoParquetError::from)? {
-                        Ok((key, file_metadata)) => {
-                            let relative = PathBuf::from(key.strip_prefix(&prefix).unwrap_or(&key));
-                            builder = builder
-                                .append_file_footer_metadata(&file_metadata, Some(&relative))?;
-                        }
-                        Err(err) => return Err(err),
-                    }
-                }
-                builder.build()
-            }
+                };
+                Ok::<_, DiscoParquetError>((index, relative, metadata))
+            })
+            .buffer_unordered(limit);
+        let mut builder = ParquetMetadataBuilder::default();
+        while let Some(read) = reads.next().await {
+            let (index, relative, metadata) = read?;
+            builder.append(index, relative, metadata)?;
         }
+        builder.build()
     }
 
     pub fn find_metadata_in_sidecar_file(&self) -> Result<RustParquetMetadata, DiscoParquetError> {
@@ -502,15 +481,7 @@ impl ParquetDataset {
                     };
                     try_fetch
                         .retry(retry_builder())
-                        .when(|e: &DiscoParquetError| match e {
-                            DiscoParquetError::ObjectStoreError(store_err) => !matches!(
-                                store_err,
-                                object_store::Error::NotFound { .. }
-                                    | object_store::Error::PermissionDenied { .. }
-                            ),
-                            // Parse/metadata errors are not transient; don't retry.
-                            _ => false,
-                        })
+                        .when(retry_store_error)
                         .await
                 })
             }

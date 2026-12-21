@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -114,6 +114,26 @@ def strace_script(
     return SubprocessOutput(result.stdout, strace_output)
 
 
+_PID_PREFIX = re.compile(r"^(\d+)\s+")
+_RESUMED = re.compile(r"^<\.\.\. \w+ resumed>")
+
+
+def _join_interrupted_calls(lines: Iterable[str]) -> Iterator[str]:
+    """Strace lines without the PID prefix `-f` adds, and with each call that another thread's
+    interrupted (`<unfinished ...>`, then `<... name resumed>`) put back on one line."""
+    unfinished: dict[str, str] = {}
+    for line in lines:
+        match = _PID_PREFIX.match(line)
+        pid = match.group(1) if match else ""
+        line = line[match.end() :] if match else line
+        if line.endswith("<unfinished ...>"):
+            unfinished[pid] = line.removesuffix("<unfinished ...>").rstrip()
+        elif resumed := _RESUMED.match(line):
+            yield unfinished.pop(pid, "") + line[resumed.end() :]
+        else:
+            yield line
+
+
 def trace_io_syscalls(
     script_path: Path, path_filter: Path, python_executable: str | None = None, additional_args: Sequence[str] = ()
 ) -> IOStats:
@@ -134,7 +154,7 @@ def trace_io_syscalls(
     events: Counter[IOEvent] = Counter()
     bytes_requested: Counter[IOEvent] = Counter()
     bytes_transferred: Counter[IOEvent] = Counter()
-    for line in output.stderr.split("\n"):
+    for line in _join_interrupted_calls(output.stderr.split("\n")):
         if str(path_filter) not in line:
             continue
         syscall, _, __ = line.partition("(")

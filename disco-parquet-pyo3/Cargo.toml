@@ -21,9 +21,9 @@ log = { workspace = true }
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 # Typed Python file objects: rejects text streams and closed or incapable files up front, and
 # can be bound to an attached thread so that a whole read runs under one GIL acquisition.
-pyo3-io = { git = "https://github.com/jonasdedden/pyo3-io", rev = "c1978ab310fceb02c7a65f2c834a08475ff6ed7d" }
+pyo3-io = { git = "https://github.com/jonasdedden/pyo3-io", rev = "1cc7178dabf8392da4cafff9250d517fd3fb08ba" }
 pyo3-log = "0.13.5"
-fs-err = { workspace = true }
+mimalloc = { version = "0.1.52", features = ["local_dynamic_tls"], optional = true }
 
 [lints]
 workspace = true
@@ -31,6 +31,9 @@ workspace = true
 [features]
 extension-module = ["pyo3/extension-module"]
 default = ["extension-module"]
+# Allocates with mimalloc instead of the system allocator: reads take up to a quarter less time, but
+# peak at 1.5 to 2.5 times the memory, since mimalloc keeps freed memory around for reuse.
+mimalloc = ["dep:mimalloc"]
 # Embeds the JSON introspection blobs that `maturin generate-stubs` reads back out of the built
 # binary. Opt-in rather than default: the blobs are dead weight in a shipped wheel, and the feature
 # is still marked experimental upstream.

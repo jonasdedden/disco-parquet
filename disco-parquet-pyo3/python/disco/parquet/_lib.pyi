@@ -44,13 +44,9 @@ class ColumnChunkMetadata:
     @property
     def compression(self, /) -> str:
         """
-        Compression codec of the column chunk, spelled as pyarrow spells it: `"UNCOMPRESSED"`,
-        `"SNAPPY"`, `"GZIP"`, `"LZO"`, `"BROTLI"`, `"LZ4"` (the `LZ4_RAW` codec), `"ZSTD"`, or
-        `"LZ4_LEGACY"` for the deprecated Hadoop-framed `LZ4` codec, which pyarrow calls
-        `"UNKNOWN"`.
-
-        Unlike `ParquetMetadata.column_compression`, which names codecs as `Compression` does
-        (lowercase, `"uncompressed"`, `"lz4"`, `"lz4_legacy"`, ...).
+        Compression codec of the column chunk, spelled as pyarrow spells it (`"SNAPPY"`, `"LZ4"`
+        for `LZ4_RAW`, ...), except for the deprecated Hadoop-framed `LZ4`: `"LZ4_LEGACY"`, where
+        pyarrow says `"UNKNOWN"`. The names of `Compression`, in upper case.
         """
     @property
     def data_page_offset(self, /) -> int:
@@ -182,27 +178,19 @@ class Compression:
 class DatasetRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
-
-    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-    cannot be used anymore afterwards.
     """
     def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
         """
         Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
 
-        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-        The stream may be read from any thread. Errors while reading are raised by the consumer of
-        the stream, as is a batch whose layout differs from the stream schema (possible in a dataset
-        whose files disagree and no `schema=` was given).
+        This consumes the iterator: afterwards, `next()` and a second export raise
+        `ValueError`. The stream may be read from any thread. Errors while reading, and a
+        dataset batch whose layout differs from `schema`, are raised by the consumer.
 
         Args:
-            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-                If it differs from `schema`, every batch is coerced to it the same way `schema=`
-                coerces them, and a batch that cannot be coerced is an error of the stream.
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would
+                like. If it differs from `schema`, every batch is coerced to it as `schema=`
+                coerces them.
 
         Returns:
             An `arrow_array_stream` PyCapsule.
@@ -212,12 +200,9 @@ class DatasetRecordBatchIterator:
     @property
     def schema(self, /) -> Schema:
         """
-        The schema of the batches this iterator yields, after column projection and `schema=`
-        coercion.
-
-        Available before the first batch is pulled. Without `schema=`, this is the schema of the
-        first file still to be read, which is the schema of every batch as long as the files of the
-        dataset agree; a dataset without files has an empty schema.
+        The schema of the batches this iterator yields, after column projection and
+        `schema=` coercion, known before the first batch is pulled. For a dataset without
+        `schema=`, the schema of the first file still to be read (empty without files).
         """
 
 @final
@@ -246,26 +231,19 @@ class EnabledStatistics:
 class FileRecordBatchIterator:
     """
     Batched iterator over pyarrow RecordBatch objects for Parquet Files.
-
-    Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-    (`__arrow_c_stream__`), so it can be handed directly to anything that consumes Arrow streams,
-    e.g. `pyarrow.RecordBatchReader.from_stream(...)`, `pyarrow.table(...)` or
-    `polars.from_arrow(...)`, without a Python-level loop. Exporting the stream consumes the
-    iterator: the stream yields the batches not yet pulled with `next()`, and the iterator itself
-    cannot be used anymore afterwards.
     """
     def __arrow_c_stream__(self, /, requested_schema: CapsuleType | None = None) -> CapsuleType:
         """
         Export the remaining batches as an Arrow C stream (Arrow PyCapsule interface).
 
-        This consumes the iterator: afterwards, `next()` and a second export raise `ValueError`.
-        The stream may be read from any thread. Errors while reading are raised by the consumer of
-        the stream.
+        This consumes the iterator: afterwards, `next()` and a second export raise
+        `ValueError`. The stream may be read from any thread. Errors while reading, and a
+        dataset batch whose layout differs from `schema`, are raised by the consumer.
 
         Args:
-            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would like.
-                If it differs from `schema`, every batch is coerced to it the same way `schema=`
-                coerces them, and a batch that cannot be coerced is an error of the stream.
+            requested_schema: An `arrow_schema` PyCapsule with the schema the consumer would
+                like. If it differs from `schema`, every batch is coerced to it as `schema=`
+                coerces them.
 
         Returns:
             An `arrow_array_stream` PyCapsule.
@@ -275,11 +253,9 @@ class FileRecordBatchIterator:
     @property
     def schema(self, /) -> Schema:
         """
-        The schema of the batches this iterator yields, after column projection and `schema=`
-        coercion.
-
-        Available before the first batch is pulled; for a remote file without `schema=` this reads
-        the footer if it is not cached yet.
+        The schema of the batches this iterator yields, after column projection and
+        `schema=` coercion, known before the first batch is pulled. For a dataset without
+        `schema=`, the schema of the first file still to be read (empty without files).
         """
 
 @final
@@ -344,15 +320,23 @@ class ParquetDataset:
             pays off for datasets of many files on storage with slow access, at the cost of
             holding the whole sidecar in memory.
         exclude_files: Files to leave out of the dataset.
-        max_concurrent_io_ops: How many IO operations to run concurrently at most, e.g. footer
-            reads. Lower it for storage that is easily overloaded, such as network filesystems.
-        prefetch_files: For a URL `source`: how many files to open and start fetching ahead of the
-            one being read, hiding the latency of opening each. Defaults to 0.
-        read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
-            ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
-            Defaults to 1.
+        max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads
+            for `metadata()`, and row groups `read()` reads and decodes at once (at most four for
+            a local `source`). Lower it for storage that is easily overloaded, such as network
+            filesystems; 1 reads serially.
+        prefetch_files: How many files iterating opens and starts reading and decoding ahead
+            of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
+            to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
+            its share of memory; 0 reads one file after another. For a URL `source`, open files
+            share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
+            group and decoded batches.
+        read_ahead_batches: How many decoded batches to buffer per open file ahead of the
+            consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+            0 decodes a local dataset's files on the consumer's thread.
+        read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
+            the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
     """
-    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex = ..., read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ..., read_ahead_bytes: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -464,6 +448,10 @@ class ParquetDatasetWriter:
     the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
     multiple `.write_batch` calls.
 
+    Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
+    produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+    therefore raised by a later `.write_batch` or by `.close()`.
+
     Finalizing the writer can lead to the last row group and/or file having less than expected rows,
     if you didn't write enough rows to allow for this.
 
@@ -559,6 +547,12 @@ class ParquetDatasetWriter:
             `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
             sidecar is only written once every part file has been finalised successfully, so a
             failed write leaves none behind.
+        max_concurrent_files: How many part files to encode at once, each on a thread of its own and
+            each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
+            write faster on enough cores.
+        max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
+            an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+            save memory on fast networks; higher values help over slow, long-distance links.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
@@ -566,7 +560,7 @@ class ParquetDatasetWriter:
         Closes the writer. When the block raised, an object store upload is aborted instead of
         completed, so that no partial object becomes visible; a local file is finalised as usual.
         """
-    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ...) -> ParquetDatasetWriter: ...
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ..., max_concurrent_files: SupportsIndex = ..., max_concurrent_io_ops: SupportsIndex = ...) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
@@ -652,24 +646,37 @@ class ParquetFile:
             seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
             and the column chunks a read needs, so it must stay open while the `ParquetFile` is
             used, and its position is moved by every read. A file-like object that cannot seek
-            is read completely, here, from its start. A text-mode stream or one that cannot be
+            is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
             `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
             "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
             `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
             given here are read from the environment. Not allowed for any other `source`.
+        max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
+            its share of memory while it is decoded. Defaults to 4 for a local file (also the most
+            it uses) and to 8 for a URL; 1 reads one row group after another.
+        read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
+            Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+        read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
+            current one is decoded, in addition to that row group. Defaults to 64 MiB.
     """
-    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None) -> ParquetFile: ...
+    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     def clear_metadata_cache(self, /) -> None:
         """
-        Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
+        Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`, and
+        forget the footer read before.
+
+        A `ParquetFile` reads its footer once and keeps it for `metadata()` and every read. Clear it
+        if the file was rewritten since.
         """
     def metadata(self, /) -> ParquetMetadata:
         """
         Will read & parse the parquet file footer and store it in a queryable Python object.
+
+        The footer is read once, by the first call or read, and kept.
         """
     def populate_metadata_cache(self, /, column_index_policy: PageIndexPolicy | None = None, offset_index_policy: PageIndexPolicy | None = None) -> None:
         """
@@ -773,19 +780,11 @@ class ParquetFile:
     def read_row_groups(self, /, row_group_ids: SupportsGetItem[int, SupportsIndex], *, column_names: SupportsGetItem[int, str] | None = None, schema: Schema | ArrowSchemaExportable | None = None, row_selection: RowSelection | None = None, row_selection_policy: RowSelectionPolicy | None = None) -> Table:
         """
         Read the given row groups as one `pyarrow.Table`, like
-        `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
+        `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`; see
+        `read` for the other arguments.
 
         Args:
             row_group_ids: The ids of the row groups to read, in the order to read them in.
-            column_names: An optional list of column names to load. Defaults to None, which means
-                every column is loaded.
-            schema: An optional schema to which to coerce the data, if possible. In the
-                case that the explicit schema differs in unresolvable ways from the contents of
-                the actual file's data, this will result in a SchemaCoercionError.
-            row_selection: An optional RowSelection to specify which rows to read, relative to the
-                concatenation of the row groups in `row_group_ids`.
-            row_selection_policy: [Experimental] Configure how row selections should be materialised
-                during execution.
 
         Returns:
             The rows of the given row groups as a `pyarrow.Table`.
@@ -886,6 +885,9 @@ class ParquetFileWriter:
               read by more readers, but potentially lose information in the process, for example by
               renaming the internal field names of `List` and `Map` types if necessary to match what
               is required by the newest Parquet specification.
+        max_concurrent_io_ops: How many parts of 10 MiB to upload at once when writing to an object
+            store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+            save memory on fast networks; higher values help over slow, long-distance links.
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
@@ -893,7 +895,7 @@ class ParquetFileWriter:
         Closes the writer. When the block raised, an object store upload is aborted instead of
         completed, so that no partial object becomes visible; a local file is finalised as usual.
         """
-    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
+    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, max_concurrent_io_ops: SupportsIndex = ...) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.

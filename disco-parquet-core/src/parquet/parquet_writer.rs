@@ -1,7 +1,8 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::constants::DEFAULT_PARQUET_FILE_EXTENSION;
 use crate::parquet::metadata_sidecar::{PartFileMetadata, encode_metadata_sidecar};
-use crate::parquet::output_sink::{FinishWrite, OutputSink, child_path};
+use crate::parquet::output_sink::{OutputSink, child_path};
+use crate::utils::runtime::spawn_blocking;
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Metadata, Schema, SchemaRef};
 use object_store::ObjectStore;
@@ -13,9 +14,11 @@ use parquet::file::metadata::{KeyValue, ParquetMetaData};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
 use parquet::schema::types::ColumnPath;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
 /// Copies Arrow schema metadata into Parquet footer key-value pairs.
@@ -73,7 +76,19 @@ pub struct DatasetWriterOptions {
     pub filename_index_digits: Option<usize>,
     /// When set, output filenames gain a `-of-{n}` suffix.
     pub num_expected_files: Option<usize>,
+    /// How many part files are encoded at once, each on a thread of its own and each holding a
+    /// row group in progress: the one being written to, and full ones being finished.
+    ///
+    /// Measured on 8 parts of 250 k rows: 1, 2 and 4 take 581, 386 and 277 ms, at 96, 165 and 227
+    /// MiB peak memory.
+    pub max_concurrent_files: NonZeroUsize,
+    /// How many parts of each file are uploaded at once to an object store, see
+    /// [`OutputSink::remote`].
+    pub max_concurrent_io_ops: NonZeroUsize,
 }
+
+/// The default of [`DatasetWriterOptions::max_concurrent_files`].
+pub const DEFAULT_MAX_CONCURRENT_FILES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
 ///
@@ -127,15 +142,11 @@ fn build_writer_properties(options: &WriterOptions, schema: &Schema) -> WriterPr
 /// in a different order would otherwise be written into the wrong columns. pyarrow's
 /// `ParquetWriter` refuses that as well.
 fn check_column_names(expected: &Schema, actual: &Schema) -> Result<(), DiscoParquetError> {
-    let names = |schema: &Schema| {
-        schema
-            .fields()
-            .iter()
-            .map(|field| field.name().clone())
-            .collect::<Vec<_>>()
-    };
-    let (expected, actual) = (names(expected), names(actual));
-    if expected != actual {
+    let names = |schema: &Schema| schema.fields().iter().map(|f| f.name().clone()).collect();
+    if expected.fields().len() != actual.fields().len()
+        || (expected.fields().iter().zip(actual.fields())).any(|(e, a)| e.name() != a.name())
+    {
+        let (expected, actual): (Vec<String>, Vec<String>) = (names(expected), names(actual));
         return Err(DiscoParquetError::InvalidParameters(format!(
             "the data's columns {actual:?} do not match the writer's schema columns {expected:?}"
         )));
@@ -143,14 +154,14 @@ fn check_column_names(expected: &Schema, actual: &Schema) -> Result<(), DiscoPar
     Ok(())
 }
 
-pub struct ParquetFileWriter<W: Write + Send> {
-    pub writer: Mutex<Option<ArrowWriter<W>>>,
+pub struct ParquetFileWriter {
+    writer: Mutex<Option<ArrowWriter<OutputSink>>>,
     schema: SchemaRef,
 }
 
-impl<W: FinishWrite> ParquetFileWriter<W> {
+impl ParquetFileWriter {
     pub fn try_new(
-        file: W,
+        file: OutputSink,
         schema: Schema,
         options: &WriterOptions,
     ) -> Result<Self, DiscoParquetError> {
@@ -173,7 +184,7 @@ impl<W: FinishWrite> ParquetFileWriter<W> {
             return Err(DiscoParquetError::WriterClosed);
         };
         // Nothing was written yet, so the writer stays usable.
-        check_column_names(&self.schema, &batch.schema())?;
+        check_column_names(&self.schema, batch.schema_ref())?;
         if let Err(err) = file.write(batch) {
             // A failed write can leave the file partially written, so drop the writer: later
             // writes then refuse instead of appending onto it, and finalising it would produce a
@@ -199,7 +210,7 @@ impl<W: FinishWrite> ParquetFileWriter<W> {
 
     /// Close the writer after the producer failed, e.g. on an exception inside a `with` block.
     ///
-    /// Sinks that can discard their output ([`FinishWrite::discards_on_error`], i.e. object store
+    /// Sinks that can discard their output ([`OutputSink::discards_on_error`], i.e. object store
     /// uploads) are aborted, so no partial object becomes visible. Others are finalised as by
     /// [`Self::close`]. Idempotent, like `close`.
     pub fn close_after_error(&mut self) -> Result<(), DiscoParquetError> {
@@ -235,30 +246,6 @@ impl<W: FinishWrite> ParquetFileWriter<W> {
     }
 }
 
-// TODO: Move this somewhere else
-// TODO: Generalize this over any Integer
-pub trait Log10Ceil {
-    fn log10_ceil(self) -> Self;
-}
-
-impl Log10Ceil for usize {
-    /// Returns 0 for an input of 0, whose logarithm is undefined. `ilog10` would panic there.
-    fn log10_ceil(self) -> Self {
-        // Calculate floor(log10(n)) using integer division
-        let Some(floor_log10) = self.checked_ilog10() else {
-            return 0;
-        };
-
-        // Check if n is exactly a power of 10
-        if self == 10_usize.pow(floor_log10) {
-            floor_log10 as Self
-        } else {
-            // Otherwise, add 1 for ceiling
-            (floor_log10 + 1) as Self
-        }
-    }
-}
-
 pub struct IndexedWriter {
     pub writer: ArrowWriter<OutputSink>,
     pub index: usize,
@@ -271,9 +258,104 @@ impl IndexedWriter {
     /// the footer a second time, so the sink is completed in place.
     fn finish(mut self) -> Result<ParquetMetaData, DiscoParquetError> {
         let metadata = self.writer.finish()?;
-        self.writer.inner_mut().finish_in_place()?;
+        self.writer.inner_mut().finish()?;
         Ok(metadata)
     }
+}
+
+/// How many batches, or slices of one, may wait for a part's encoder before `write_batch` blocks.
+const QUEUED_BATCHES_PER_PART: usize = 4;
+
+type PartResult = Result<ParquetMetaData, DiscoParquetError>;
+
+/// A part file encoded on a thread of its own, fed through a bounded channel. `None` on the channel
+/// finishes the file; a channel closed without it abandons the file.
+struct PartWorker {
+    index: usize,
+    /// Rows sent to the encoder so far.
+    rows: usize,
+    /// `None` once the part is finished or abandoned.
+    sender: Option<SyncSender<Option<RecordBatch>>>,
+    /// Where the encoder reports how it ended.
+    result: Option<Receiver<PartResult>>,
+}
+
+impl PartWorker {
+    fn spawn(mut writer: IndexedWriter) -> Self {
+        let index = writer.index;
+        let (sender, receiver) = sync_channel(QUEUED_BATCHES_PER_PART);
+        let (report, result) = sync_channel(1);
+        // On the runtime's blocking threads, which outlive a part: a fresh thread for every part
+        // would also start with a fresh allocator heap, and fault all of its memory in again.
+        drop(spawn_blocking(move || {
+            let encode = || loop {
+                match receiver.recv() {
+                    Ok(Some(batch)) => writer.writer.write(&batch)?,
+                    Ok(None) => return writer.finish(),
+                    Err(_) => return Err(DiscoParquetError::WriterClosed),
+                }
+            };
+            let _ = report.send(encode());
+        }));
+        Self {
+            index,
+            rows: 0,
+            sender: Some(sender),
+            result: Some(result),
+        }
+    }
+
+    /// Queue `batch` for the encoder. Fails with the encoder's error if it stopped on one.
+    fn write(&mut self, batch: RecordBatch) -> Result<(), DiscoParquetError> {
+        self.rows += batch.num_rows();
+        match &self.sender {
+            Some(sender) if sender.send(Some(batch)).is_ok() => Ok(()),
+            // The encoder only stops reading early on an error.
+            _ => Err(self.join().err().unwrap_or(DiscoParquetError::WriterClosed)),
+        }
+    }
+
+    /// Let the encoder finish the file once it has encoded what is queued.
+    fn close_input(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            let _ = sender.send(None);
+        }
+    }
+
+    /// Let the encoder finish the file, and return its footer.
+    fn finish(mut self) -> PartResult {
+        self.close_input();
+        self.join()
+    }
+
+    /// Wait for the encoder, abandoning the file unless its input was closed.
+    fn join(&mut self) -> PartResult {
+        self.sender = None;
+        let result = self.result.take().ok_or(DiscoParquetError::WriterClosed)?;
+        result.recv().unwrap_or_else(|_| {
+            Err(std::io::Error::other(format!(
+                "the encoder of part file {} panicked",
+                self.index + 1
+            ))
+            .into())
+        })
+    }
+}
+
+impl Drop for PartWorker {
+    /// Wait for the encoder. A part still being written to is abandoned, one that is full is
+    /// finished, like rolling over did before parts were encoded in parallel.
+    fn drop(&mut self) {
+        let _ = self.join();
+    }
+}
+
+/// The part files of a [`ParquetDatasetWriter`] being encoded.
+struct OpenParts {
+    /// Full parts whose encoders are still finishing them, oldest first.
+    finishing: VecDeque<PartWorker>,
+    /// The part being written to.
+    current: PartWorker,
 }
 
 /// Where a [`ParquetDatasetWriter`] puts its files.
@@ -288,18 +370,13 @@ pub enum DatasetLocation {
     },
 }
 
-/// Lifecycle of the dataset writer's current output file.
-///
-/// A bare `Option<IndexedWriter>` cannot express this: `None` would mean both "no batch written
-/// yet" and "already closed". That conflation made `is_closed` report `true` for a brand-new
-/// writer, and let `write_batch` after `close` silently reopen and truncate the first part file.
+/// Lifecycle of the dataset writer's output files: unlike an `Option`, tells "nothing written yet"
+/// apart from "closed".
 enum DatasetWriterState {
     /// Nothing written yet. The first `write_batch` — or `close`, which still has to emit one
     /// empty output file — opens the first part.
     Unopened,
-    /// Boxed only to keep the variants a similar size; an `IndexedWriter` is several hundred
-    /// bytes, and this costs one allocation per output file.
-    Open(Box<IndexedWriter>),
+    Open(OpenParts),
     /// Finalised, or abandoned after a failed write. Either way, no further writes are accepted.
     Closed,
 }
@@ -309,6 +386,8 @@ struct DatasetWriterProperties {
     target_rows_per_file: NonZeroUsize,
     filename_index_digits: Option<usize>,
     num_expected_files: Option<usize>,
+    max_concurrent_files: NonZeroUsize,
+    max_concurrent_io_ops: NonZeroUsize,
 }
 
 pub struct ParquetDatasetWriter {
@@ -326,21 +405,6 @@ pub struct ParquetDatasetWriter {
 
 impl ParquetDatasetWriter {
     pub fn try_new(
-        directory: PathBuf,
-        schema: SchemaRef,
-        options: &WriterOptions,
-        dataset_options: DatasetWriterOptions,
-    ) -> Result<Self, DiscoParquetError> {
-        Self::try_new_at(
-            DatasetLocation::Local(directory),
-            schema,
-            options,
-            dataset_options,
-        )
-    }
-
-    /// Like [`Self::try_new`], but writing to any [`DatasetLocation`], e.g. an object store prefix.
-    pub fn try_new_at(
         location: DatasetLocation,
         schema: SchemaRef,
         options: &WriterOptions,
@@ -359,8 +423,10 @@ impl ParquetDatasetWriter {
             target_rows_per_file: dataset_options.target_rows_per_file,
             filename_index_digits: dataset_options.filename_index_digits.or(dataset_options
                 .num_expected_files
-                .map(|num| (num + 1).log10_ceil())),
+                .map(|num| num.to_string().len())),
             num_expected_files: dataset_options.num_expected_files,
+            max_concurrent_files: dataset_options.max_concurrent_files,
+            max_concurrent_io_ops: dataset_options.max_concurrent_io_ops,
         };
 
         // Create the output directory once, here, rather than each time a part file is opened.
@@ -419,39 +485,29 @@ impl ParquetDatasetWriter {
         Ok(self)
     }
 
-    fn part_file_name(
-        index: usize,
-        index_padding: Option<usize>,
-        total_files: Option<usize>,
-    ) -> String {
-        let suffix_str = match total_files {
-            Some(total_fs) => format!("-of-{total_fs}"),
-            None => String::new(),
-        };
-        let part_number = index + 1;
-        let part_index_str = match index_padding {
-            Some(padding) => format!("{part_number:0padding$}"),
-            None => part_number.to_string(),
-        };
-        format!("part-{part_index_str}{suffix_str}.parquet")
+    /// `part-{index + 1}[-of-{num_expected_files}].parquet`, the index zero-padded if asked to.
+    fn part_file_name(&self, index: usize) -> String {
+        let width = self.props.filename_index_digits.unwrap_or(0);
+        let suffix =
+            (self.props.num_expected_files).map_or_else(String::new, |n| format!("-of-{n}"));
+        format!("part-{:0width$}{suffix}.parquet", index + 1)
     }
 
     /// Create the output file `relative_name` within the dataset: a file in the local directory,
     /// or an upload under the object store prefix. `relative_name` may contain `/`.
     ///
     /// Part files are created through this, and so can any other file that belongs to the dataset.
-    /// Whatever is written becomes visible only after [`FinishWrite::finish`] for remote datasets;
+    /// Whatever is written becomes visible only after [`OutputSink::finish`] for remote datasets;
     /// dropping the sink unfinished aborts the upload.
     pub fn create_output(&self, relative_name: &str) -> Result<OutputSink, DiscoParquetError> {
         match &self.location {
-            // Unbuffered on purpose: arrow-rs already wraps every sink in a `BufWriter`
-            // (`TrackedWrite`), so a second buffer here only copied the bytes once more.
             DatasetLocation::Local(directory) => {
                 OutputSink::create_local(directory.join(relative_name))
             }
             DatasetLocation::Remote { store, prefix } => Ok(OutputSink::remote(
                 Arc::clone(store),
                 child_path(prefix, relative_name),
+                self.props.max_concurrent_io_ops,
             )),
         }
     }
@@ -459,11 +515,7 @@ impl ParquetDatasetWriter {
     pub fn try_get_indexed_writer(&self, index: usize) -> Result<IndexedWriter, DiscoParquetError> {
         Ok(IndexedWriter {
             writer: ArrowWriter::try_new(
-                self.create_output(&Self::part_file_name(
-                    index,
-                    self.props.filename_index_digits,
-                    self.props.num_expected_files,
-                ))?,
+                self.create_output(&self.part_file_name(index))?,
                 Arc::clone(&self.schema),
                 Some(self.props.file_writer_properties.clone()),
             )?,
@@ -473,7 +525,7 @@ impl ParquetDatasetWriter {
 
     pub fn write_batch(&self, record_batch: &RecordBatch) -> Result<(), DiscoParquetError> {
         // Nothing was written yet, so the writer stays usable.
-        self.check_schema(&record_batch.schema())?;
+        self.check_schema(record_batch.schema_ref())?;
         // Hold the lock for the entirety of this call: two concurrent writers must not both decide
         // to roll over to a new file.
         let mut state = self.state.lock()?;
@@ -482,85 +534,104 @@ impl ParquetDatasetWriter {
         // slot is left `Closed` for now so that any failure below leaves the writer unusable: a
         // later `write_batch` then refuses rather than appending onto a half-written file, while
         // `close` stays a no-op and so never masks the original error.
-        let writer = match std::mem::replace(&mut *state, DatasetWriterState::Closed) {
-            DatasetWriterState::Open(writer) => *writer,
-            DatasetWriterState::Unopened => self.try_get_indexed_writer(0)?,
+        let mut parts = match std::mem::replace(&mut *state, DatasetWriterState::Closed) {
+            DatasetWriterState::Open(parts) => parts,
+            DatasetWriterState::Unopened => OpenParts {
+                finishing: VecDeque::new(),
+                current: self.spawn_part(0)?,
+            },
             DatasetWriterState::Closed => return Err(DiscoParquetError::WriterClosed),
         };
 
-        *state = DatasetWriterState::Open(Box::new(self.write_batch_into(writer, record_batch)?));
+        self.write_batch_into(&mut parts, record_batch)?;
+        *state = DatasetWriterState::Open(parts);
         Ok(())
     }
 
-    /// Write `record_batch` through `writer`, rolling over to fresh files whenever
+    fn spawn_part(&self, index: usize) -> Result<PartWorker, DiscoParquetError> {
+        Ok(PartWorker::spawn(self.try_get_indexed_writer(index)?))
+    }
+
+    /// Queue `record_batch` for the current part, rolling over to fresh parts whenever
     /// `target_rows_per_file` is reached.
-    ///
-    /// Takes and returns the writer by value because finalising a file consumes its
-    /// `ArrowWriter`. The returned writer is the last (still open) file used.
     fn write_batch_into(
         &self,
-        mut writer: IndexedWriter,
+        parts: &mut OpenParts,
         record_batch: &RecordBatch,
-    ) -> Result<IndexedWriter, DiscoParquetError> {
-        let rows_in_current_file = writer.writer.in_progress_rows()
-            + writer
-                .writer
-                .flushed_row_groups()
-                .iter()
-                .map(|row_group| row_group.num_rows() as usize)
-                .sum::<usize>();
-        let target_rows_per_file = self.props.target_rows_per_file.get();
-        let capacity_left = target_rows_per_file.saturating_sub(rows_in_current_file);
-
-        if capacity_left >= record_batch.num_rows() {
-            // The whole batch fits in the current file.
-            writer.writer.write(record_batch)?;
-            return Ok(writer);
-        }
-
-        // Otherwise split the batch across files, first topping up the current one.
-        let total_rows = record_batch.num_rows();
-        let mut current_row_index = capacity_left;
-        if capacity_left != 0 {
-            writer.writer.write(&record_batch.slice(0, capacity_left))?;
-        }
-        writer = self.roll_over(writer)?;
-
-        while current_row_index < total_rows {
-            let rows_to_write = (total_rows - current_row_index).min(target_rows_per_file);
-            writer
-                .writer
-                .write(&record_batch.slice(current_row_index, rows_to_write))?;
-            current_row_index += rows_to_write;
-
-            if current_row_index < total_rows {
-                writer = self.roll_over(writer)?;
+    ) -> Result<(), DiscoParquetError> {
+        // The encoders run on other threads, so a batch they would refuse is refused here, while
+        // the caller still waits for the outcome. This is the check `ArrowWriter::write` makes.
+        for (field, column) in self.schema.fields().iter().zip(record_batch.columns()) {
+            if !field.data_type().equals_datatype(column.data_type()) {
+                return Err(DiscoParquetError::InvalidParameters(format!(
+                    "Incompatible type. Field '{}' has type {}, array has type {}",
+                    field.name(),
+                    field.data_type(),
+                    column.data_type()
+                )));
             }
         }
-        Ok(writer)
+        let target_rows_per_file = self.props.target_rows_per_file.get();
+        let total_rows = record_batch.num_rows();
+        let mut offset = 0;
+        while offset < total_rows {
+            let capacity_left = target_rows_per_file.saturating_sub(parts.current.rows);
+            if capacity_left == 0 {
+                // Only roll over once there are rows for the next part: closing never leaves an
+                // empty last part behind.
+                self.roll_over(parts)?;
+                continue;
+            }
+            let rows = (total_rows - offset).min(capacity_left);
+            parts.current.write(if rows == total_rows {
+                record_batch.clone()
+            } else {
+                record_batch.slice(offset, rows)
+            })?;
+            if rows == capacity_left {
+                // Full: the encoder can finish the file while the caller produces more rows.
+                parts.current.close_input();
+            }
+            offset += rows;
+        }
+        Ok(())
     }
 
-    /// Finalise `writer`'s file and open the next part file.
-    fn roll_over(&self, writer: IndexedWriter) -> Result<IndexedWriter, DiscoParquetError> {
-        let next_index = writer.index + 1;
-        self.finish_part(writer)?;
-        self.try_get_indexed_writer(next_index)
+    /// Let the current part's encoder finish its file, and open the next part. Waits for the
+    /// oldest parts if more than [`DatasetWriterOptions::max_concurrent_files`] would be encoded at
+    /// once.
+    fn roll_over(&self, parts: &mut OpenParts) -> Result<(), DiscoParquetError> {
+        let next = self.spawn_part(parts.current.index + 1)?;
+        let full = std::mem::replace(&mut parts.current, next);
+        parts.finishing.push_back(full);
+        while parts.finishing.len() >= self.props.max_concurrent_files.get() {
+            if let Some(oldest) = parts.finishing.pop_front() {
+                self.finish_part(oldest)?;
+            }
+        }
+        Ok(())
     }
 
-    /// Finalise `writer`'s file, keeping its footer if a metadata sidecar is to be written.
-    fn finish_part(&self, writer: IndexedWriter) -> Result<(), DiscoParquetError> {
-        let index = writer.index;
-        let metadata = writer.finish()?;
+    /// Finish every part, in order, keeping their footers if a metadata sidecar is to be written.
+    fn finish_parts(&self, parts: OpenParts) -> Result<(), DiscoParquetError> {
+        let OpenParts { finishing, current } = parts;
+        for part in finishing.into_iter().chain([current]) {
+            self.finish_part(part)?;
+        }
+        Ok(())
+    }
+
+    /// Wait for `part`'s file to be finished, keeping its footer if a metadata sidecar is to be
+    /// written.
+    fn finish_part(&self, part: PartWorker) -> Result<(), DiscoParquetError> {
+        let index = part.index;
+        let metadata = part.finish()?;
         if self.metadata_sidecar_file.is_some() {
-            // Relative to the dataset directory, which is what `file_path` in the sidecar means.
-            let relative_path = Self::part_file_name(
-                index,
-                self.props.filename_index_digits,
-                self.props.num_expected_files,
-            );
             self.part_metadata.lock()?.push(PartFileMetadata {
-                relative_path,
-                metadata,
+                // Relative to the dataset directory, which is what `file_path` in the sidecar means.
+                relative_path: self.part_file_name(index),
+                // The sidecar has no page indexes; don't hold them for every part until `close`.
+                metadata: metadata.into_builder().set_page_index(None).build(),
             });
         }
         Ok(())
@@ -573,25 +644,10 @@ impl ParquetDatasetWriter {
             return Ok(());
         };
         let parts = std::mem::take(self.part_metadata.get_mut()?);
-        let bytes = encode_metadata_sidecar(&parts)?;
-        self.put_metadata_sidecar(file_name, &bytes)
-    }
-
-    /// Store the encoded sidecar as `file_name` in the dataset, locally or in the object store.
-    fn put_metadata_sidecar(&self, file_name: &str, bytes: &[u8]) -> Result<(), DiscoParquetError> {
+        // Dropped unfinished on an error, the sink removes the file or aborts the upload.
         let mut sink = self.create_output(file_name)?;
-        let written = sink
-            .write_all(bytes)
-            .map_err(DiscoParquetError::from)
-            .and_then(|()| sink.finish());
-        if written.is_err()
-            && let DatasetLocation::Local(directory) = &self.location
-        {
-            // Don't leave a truncated sidecar behind for readers to trip over. (An upload that
-            // failed is aborted by the sink and never becomes visible.)
-            let _ = fs_err::remove_file(directory.join(file_name));
-        }
-        written
+        sink.write_all(&encode_metadata_sidecar(parts)?)?;
+        sink.finish()
     }
 
     /// Finalise the dataset, writing the footer of the currently open file and then, if requested,
@@ -604,13 +660,11 @@ impl ParquetDatasetWriter {
         // `try_get_indexed_writer` needs to borrow `self` again.
         let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
         match previous {
-            DatasetWriterState::Open(writer) => {
-                self.finish_part(*writer)?;
-            }
+            DatasetWriterState::Open(parts) => self.finish_parts(parts)?,
             // Not a single row was written, but still emit one empty output file: downstream
             // workflows generally expect a dataset directory to exist and to be readable.
             DatasetWriterState::Unopened => {
-                self.finish_part(self.try_get_indexed_writer(0)?)?;
+                self.finish_part(self.spawn_part(0)?)?;
             }
             // Already closed, or abandoned after a failed write: either way there is no complete
             // dataset to describe, so no sidecar is written.
@@ -631,10 +685,10 @@ impl ParquetDatasetWriter {
             return self.abandon();
         }
         let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
-        if let DatasetWriterState::Open(writer) = previous {
-            writer.finish()?;
+        match previous {
+            DatasetWriterState::Open(parts) => self.finish_parts(parts),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     pub fn is_closed(&self) -> Result<bool, DiscoParquetError> {

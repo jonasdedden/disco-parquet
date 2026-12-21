@@ -157,11 +157,15 @@ def test_file_writer_s3_aborts_on_exception(s3_dataset_mutable: S3DatasetFixture
     assert not pending_multipart_uploads(fixture, "aborted/")
 
 
-def test_file_writer_s3_aborts_on_failed_write(s3_dataset_mutable: S3DatasetFixture) -> None:
+@pytest.mark.parametrize("writer_type", [ParquetFileWriter, ParquetDatasetWriter])
+def test_s3_aborts_on_failed_write(
+    s3_dataset_mutable: S3DatasetFixture, writer_type: type[ParquetFileWriter | ParquetDatasetWriter]
+) -> None:
     fixture = s3_dataset_mutable
-    key = "failed/failed.parquet"
-    writer = ParquetFileWriter(
-        f"s3://{fixture.bucket}/{key}",
+    prefix = f"failed-{writer_type.__name__}/"
+    name = "failed.parquet" if writer_type is ParquetFileWriter else ""
+    writer = writer_type(
+        f"s3://{fixture.bucket}/{prefix}{name}",
         LARGE_SCHEMA,
         storage_options=s3_options(fixture),
         compression=None,
@@ -172,8 +176,8 @@ def test_file_writer_s3_aborts_on_failed_write(s3_dataset_mutable: S3DatasetFixt
         writer.write_batch(wrong_types_batch())
     writer.close()
 
-    assert keys(fixture, "failed/") == []
-    assert not pending_multipart_uploads(fixture, "failed/")
+    assert keys(fixture, prefix) == []
+    assert not pending_multipart_uploads(fixture, prefix)
 
 
 def test_file_writer_s3_dropped_without_close(s3_dataset_mutable: S3DatasetFixture) -> None:
@@ -288,25 +292,6 @@ def test_dataset_writer_s3_aborts_open_part_on_exception(s3_dataset_mutable: S3D
         rows(ParquetFile(s3_url(fixture, f"{prefix}part-1.parquet"), storage_options=s3_options(fixture)))
         == batch(0, 40).to_pylist()
     )
-    assert not pending_multipart_uploads(fixture, prefix)
-
-
-def test_dataset_writer_s3_aborts_on_failed_write(s3_dataset_mutable: S3DatasetFixture) -> None:
-    fixture = s3_dataset_mutable
-    prefix = "failed-dataset/"
-    writer = ParquetDatasetWriter(
-        f"s3://{fixture.bucket}/{prefix}",
-        LARGE_SCHEMA,
-        storage_options=s3_options(fixture),
-        compression=None,
-        target_rows_per_row_group=500,
-    )
-    writer.write_batch(large_batch())
-    with pytest.raises(ValueError):
-        writer.write_batch(wrong_types_batch())
-    writer.close()
-
-    assert keys(fixture, prefix) == []
     assert not pending_multipart_uploads(fixture, prefix)
 
 

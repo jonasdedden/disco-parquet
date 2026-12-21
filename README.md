@@ -44,6 +44,10 @@ consumption. A problem with the upstream `pyarrow` package is that it is pretty 
 available RAM and also suffers from a surprising amount of memory leaks. Much importance is given to never hold more
 data in RAM than absolutely necessary and only if not doing it would inflict not acceptable performance drawbacks.
 
+For the same reason the extension uses the system allocator. Built from source with
+`maturin build --release --features mimalloc` (in `disco-parquet-pyo3/`), it allocates with mimalloc instead: whole-file
+reads take up to a quarter less time, at 1.5 to 2.5 times the peak memory.
+
 #### Correctness
 
 Although we can't guarantee perfectness, we try to strive for seamless and fully correct roundtrips of data between

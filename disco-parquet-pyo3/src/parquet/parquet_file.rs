@@ -9,7 +9,8 @@ use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
-use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
+use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile, ReadLimits};
+use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 use disco_parquet_core::parquet::record_data_reader::{ReadBatches, ReadOptions};
 use disco_parquet_core::storage::is_url;
 use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
@@ -23,6 +24,7 @@ use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::{BoundPyBinaryReadSeek, PyBinaryRead, PyBinaryReadSeek};
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -61,12 +63,12 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
             return Ok(Self::Path(obj.extract()?));
         }
         if let Ok(data) = buffer_to_bytes(obj) {
-            return Ok(Self::Reader(data.into(), "<bytes>"));
+            return Ok(Self::Reader(Arc::new(data), "<bytes>"));
         }
         if obj.hasattr(intern!(py, "read"))? {
             return match PyBinaryReadSeek::py_new(obj.to_owned()) {
                 Ok(file) => Ok(Self::Reader(
-                    SharedReadAt::new(PyFileLikeReadAt::new(py, file)?),
+                    Arc::new(PyFileLikeReadAt::new(py, file)?),
                     "<file-like>",
                 )),
                 // A stream without random access (a pipe, a socket, a decompressing reader):
@@ -83,7 +85,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
                     PyBinaryRead::py_new(obj.to_owned())?
                         .into_bound(py)
                         .read_to_end(&mut data)?;
-                    Ok(Self::Reader(Bytes::from(data).into(), "<file-like>"))
+                    Ok(Self::Reader(Arc::new(Bytes::from(data)), "<file-like>"))
                 }
                 Err(err) => Err(err.into()),
             };
@@ -152,21 +154,20 @@ impl ReadAt for PyFileLikeReadAt {
         self.size
     }
 
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        self.read_from(offset, |file| file.read(buf))
-    }
-
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
-        let mut data = vec![0; length];
-        self.read_from(offset, |file| file.read_exact(&mut data))
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::UnexpectedEof => io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    format!("expected {length} bytes at offset {offset}, the file ended before"),
-                ),
-                _ => err,
-            })?;
-        Ok(data.into())
+        // Keep the `bytes` Python returns (or that a readinto-only file-like filled) instead of
+        // copying it into a zeroed Vec.
+        self.read_from(offset, |file| {
+            let data = file.read_bytes_exact(length)?;
+            Ok(Bytes::from_owner(PyBackedBytes::from(data)))
+        })
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::UnexpectedEof => io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("expected {length} bytes at offset {offset}, the file ended before"),
+            ),
+            _ => err,
+        })
     }
 }
 
@@ -202,13 +203,20 @@ impl ReadAt for PyFileLikeReadAt {
 ///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
 ///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
 ///         used, and its position is moved by every read. A file-like object that cannot seek
-///         is read completely, here, from its start. A text-mode stream or one that cannot be
+///         is read completely, here, from its current position. A text-mode stream or one that cannot be
 ///         read raises `TypeError`, a closed file `ValueError`.
 ///     storage_options: Options for the object store of a URL `source`, passed to
 ///         `object_store`'s builder for its scheme, e.g. `{"aws_region": "eu-west-1",
 ///         "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
 ///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
 ///         given here are read from the environment. Not allowed for any other `source`.
+///     max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
+///         its share of memory while it is decoded. Defaults to 4 for a local file (also the most
+///         it uses) and to 8 for a URL; 1 reads one row group after another.
+///     read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
+///         Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
+///         current one is decoded, in addition to that row group. Defaults to 64 MiB.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -223,24 +231,37 @@ impl PyParquetFile {
     }
 
     #[new]
-    #[pyo3(signature = (source, *, storage_options=None))]
+    #[pyo3(signature = (
+        source,
+        *,
+        storage_options=None,
+        max_concurrent_io_ops=None,
+        read_ahead_batches=None,
+        read_ahead_bytes=READ_AHEAD_BYTES,
+    ))]
     pub fn new(
         source: PyParquetFileSource,
         storage_options: Option<HashMap<String, String>>,
+        max_concurrent_io_ops: Option<NonZeroUsize>,
+        read_ahead_batches: Option<usize>,
+        read_ahead_bytes: u64,
     ) -> PyResult<Self> {
-        if let PyParquetFileSource::Url(url) = source {
-            return Ok(Self(
-                ParquetFile::from_url(&url, storage_options.unwrap_or_default()).into_py()?,
-            ));
+        if !matches!(source, PyParquetFileSource::Url(_)) {
+            reject_storage_options(storage_options.as_ref())?;
         }
-        reject_storage_options(storage_options.as_ref())?;
-        match source {
-            PyParquetFileSource::Path(path) => Ok(Self(ParquetFile::new(path).into_py()?)),
-            PyParquetFileSource::Reader(reader, name) => {
-                Ok(Self(ParquetFile::from_reader(reader, name)))
+        let mut file = match source {
+            PyParquetFileSource::Url(url) => {
+                ParquetFile::from_url(&url, storage_options.unwrap_or_default()).into_py()?
             }
-            PyParquetFileSource::Url(_) => unreachable!("handled above"),
-        }
+            PyParquetFileSource::Path(path) => ParquetFile::new(path).into_py()?,
+            PyParquetFileSource::Reader(reader, name) => ParquetFile::from_reader(reader, name),
+        };
+        file.limits = ReadLimits {
+            max_concurrent_io_ops: max_concurrent_io_ops.map(NonZeroUsize::get),
+            read_ahead_batches,
+            read_ahead_bytes,
+        };
+        Ok(Self(file))
     }
 
     /// Experimental: Populate the metadata cache for faster repeated access to rows or row groups
@@ -261,18 +282,24 @@ impl PyParquetFile {
     #[pyo3(signature = (column_index_policy=None, offset_index_policy=None))]
     pub fn populate_metadata_cache(
         &mut self,
+        py: Python<'_>,
         column_index_policy: Option<PyPageIndexPolicy>,
         offset_index_policy: Option<PyPageIndexPolicy>,
     ) -> PyResult<()> {
-        self.0
-            .populate_metadata_cache(
+        py.detach(|| {
+            self.0.populate_metadata_cache(
                 column_index_policy.map(std::convert::Into::into),
                 offset_index_policy.map(std::convert::Into::into),
             )
-            .into_py()
+        })
+        .into_py()
     }
 
-    /// Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`.
+    /// Experimental: Clear the metadata cache populated with `.populate_metadata_cache()`, and
+    /// forget the footer read before.
+    ///
+    /// A `ParquetFile` reads its footer once and keeps it for `metadata()` and every read. Clear it
+    /// if the file was rewritten since.
     pub fn clear_metadata_cache(&mut self) {
         self.0.clear_metadata_cache()
     }
@@ -317,7 +344,7 @@ impl PyParquetFile {
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyFileRecordBatchIterator> {
-        let options = Self::read_options(
+        let options = read_options(
             row_group_ids,
             batch_size,
             column_names,
@@ -368,7 +395,7 @@ impl PyParquetFile {
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyArrow<Table>> {
         // No `batch_size`: `read_all` then sizes the table's chunks by row group.
-        let options = Self::read_options(
+        let options = read_options(
             row_group_ids,
             None,
             column_names,
@@ -380,19 +407,11 @@ impl PyParquetFile {
     }
 
     /// Read the given row groups as one `pyarrow.Table`, like
-    /// `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`.
+    /// `pyarrow.parquet.ParquetFile.read_row_groups`. The same as `read(row_group_ids=...)`; see
+    /// `read` for the other arguments.
     ///
     /// Args:
     ///     row_group_ids: The ids of the row groups to read, in the order to read them in.
-    ///     column_names: An optional list of column names to load. Defaults to None, which means
-    ///         every column is loaded.
-    ///     schema: An optional schema to which to coerce the data, if possible. In the
-    ///         case that the explicit schema differs in unresolvable ways from the contents of
-    ///         the actual file's data, this will result in a SchemaCoercionError.
-    ///     row_selection: An optional RowSelection to specify which rows to read, relative to the
-    ///         concatenation of the row groups in `row_group_ids`.
-    ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
-    ///         during execution.
     ///
     /// Returns:
     ///     The rows of the given row groups as a `pyarrow.Table`.
@@ -448,31 +467,20 @@ impl PyParquetFile {
         row_selection: Option<PyRowSelection>,
         row_selection_policy: Option<PyRowSelectionPolicy>,
     ) -> PyResult<PyArrow<Table>> {
-        // `read_row_group` sets the row group and the batch size itself.
-        let options = Self::read_options(
-            None,
-            None,
+        let options = read_options(
+            Some(vec![row_group_id]),
+            table_batch_size,
             column_names,
             schema,
             row_selection,
             row_selection_policy,
         );
-        py.detach(|| {
-            let batches = self
-                .0
-                .read_row_group(row_group_id, table_batch_size, options)
-                .into_py()?;
-            // `read_row_group` never returns an empty `Vec`, so `batches[0]` exists.
-            let schema = batches[0].schema();
-            Ok(PyArrow(
-                Table::try_new(batches, schema)
-                    .map_err(DiscoParquetError::from)
-                    .into_py()?,
-            ))
-        })
+        py.detach(|| into_table(self.0.read_all(options)))
     }
 
     /// Will read & parse the parquet file footer and store it in a queryable Python object.
+    ///
+    /// The footer is read once, by the first call or read, and kept.
     fn metadata(&self, py: Python<'_>) -> PyResult<PyParquetMetadata> {
         py.detach(|| {
             self.0
@@ -496,27 +504,25 @@ impl PyParquetFile {
     }
 }
 
-impl PyParquetFile {
-    /// The read request the reading methods' keyword arguments describe.
-    ///
-    /// Every reading method builds its `ReadOptions` here, so that an option is threaded through
-    /// in exactly one place.
-    fn read_options(
-        row_group_ids: Option<Vec<usize>>,
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<PyArrow<Schema>>,
-        row_selection: Option<PyRowSelection>,
-        row_selection_policy: Option<PyRowSelectionPolicy>,
-    ) -> ReadOptions {
-        ReadOptions {
-            row_group_ids,
-            batch_size,
-            column_names,
-            schema: schema.map(|py_schema| py_schema.0),
-            row_selection: row_selection.map(|sel| sel.0),
-            row_selection_policy: row_selection_policy.map(std::convert::Into::into),
-        }
+/// The read request the reading methods' keyword arguments describe.
+///
+/// Every reading method builds its `ReadOptions` here, so that an option is threaded through in
+/// exactly one place.
+pub(crate) fn read_options(
+    row_group_ids: Option<Vec<usize>>,
+    batch_size: Option<usize>,
+    column_names: Option<Vec<String>>,
+    schema: Option<PyArrow<Schema>>,
+    row_selection: Option<PyRowSelection>,
+    row_selection_policy: Option<PyRowSelectionPolicy>,
+) -> ReadOptions {
+    ReadOptions {
+        row_group_ids,
+        batch_size,
+        column_names,
+        schema: schema.map(|py_schema| Arc::new(py_schema.0)),
+        row_selection: row_selection.map(|sel| sel.0),
+        row_selection_policy: row_selection_policy.map(std::convert::Into::into),
     }
 }
 

@@ -39,16 +39,6 @@ use std::str::FromStr;
 #[pyo3(name = "Compression")]
 pub struct PyCompression(pub Compression);
 
-// LZ4 is deprecated in the parquet standard in favour of LZ4_RAW.
-// To make this clearer, the Python interface exposes "lz4" under the name "lz4_raw" and "lz4_raw"
-// under the name "lz4". This is consistent with the PyArrow interface for compression, which even
-// disallows using LZ4 entirely, and maps the name "LZ4" internally to the LZ4_RAW codec with no
-// way to use the deprecated LZ4.
-const PY_TO_RUST_CODECS: [(&str, Compression); 2] = [
-    ("lz4_legacy", Compression::LZ4),
-    ("lz4", Compression::LZ4_RAW),
-];
-
 #[pymethods]
 impl PyCompression {
     #[new]
@@ -95,12 +85,11 @@ impl PyCompression {
     }
 
     pub fn __str__(&self) -> String {
-        format!(
-            "{}{}",
-            self.codec_to_string(),
-            self.compression_level()
-                .map_or("".to_owned(), |level| format!("({level})"))
-        )
+        let name = self.compression();
+        match self.compression_level() {
+            Some(level) => format!("{name}({level})"),
+            None => name.to_owned(),
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -109,35 +98,22 @@ impl PyCompression {
     }
 
     #[getter]
-    pub fn compression(&self) -> String {
-        self.codec_to_string()
+    pub fn compression(&self) -> &'static str {
+        match self.0 {
+            Compression::UNCOMPRESSED => "uncompressed",
+            Compression::SNAPPY => "snappy",
+            Compression::GZIP(_) => "gzip",
+            Compression::LZO => "lzo",
+            Compression::BROTLI(_) => "brotli",
+            Compression::ZSTD(_) => "zstd",
+            // Like PyArrow, "lz4" means LZ4_RAW, not the deprecated Hadoop framing.
+            Compression::LZ4_RAW => "lz4",
+            Compression::LZ4 => "lz4_legacy",
+        }
     }
 
     #[getter]
     pub fn compression_level(&self) -> Option<u32> {
-        self.level()
-    }
-}
-
-impl PyCompression {
-    fn codec_to_string(&self) -> String {
-        let wrapped = self.0;
-        match PY_TO_RUST_CODECS
-            .iter()
-            .find(|(_, rust_enum)| *rust_enum == wrapped)
-            .map(|(py_name, _)| py_name)
-        {
-            Some(remapped_codec) => remapped_codec.to_string(),
-            None => wrapped
-                .to_string()
-                .split('(')
-                .next()
-                .unwrap()
-                .to_lowercase(),
-        }
-    }
-
-    fn level(&self) -> Option<u32> {
         match self.0 {
             Compression::ZSTD(level) => Some(level.compression_level() as u32),
             Compression::GZIP(level) => Some(level.compression_level()),
@@ -176,14 +152,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyCompression {
 impl TryFrom<&str> for PyCompression {
     type Error = ParquetError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        if let Some(remapped_codec) = PY_TO_RUST_CODECS
-            .iter()
-            .find(|(py_name, _)| *py_name == value)
-            .map(|(_, rust_codec)| rust_codec)
-        {
-            return Ok(Self(*remapped_codec));
-        }
         match value {
+            "lz4_legacy" => Ok(Self(Compression::LZ4)),
+            "lz4" => Ok(Self(Compression::LZ4_RAW)),
             "GZIP" | "gzip" => {
                 warn!(
                     "No compression level supplied for 'gzip': choosing default level {:?}",

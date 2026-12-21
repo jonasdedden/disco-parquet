@@ -5,13 +5,11 @@ use arrow::array::Array;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::ToPyArrow;
 use disco_parquet_core::parquet::column_statistics::{
-    decode_statistics_value, effective_logical_type, footer_statistics, has_min_max,
-    logical_type_name,
+    decode_statistics_value, footer_statistics, has_min_max, logical_type_name,
 };
 use disco_parquet_core::parquet::metadata_reader::ParquetMetadata;
 use disco_parquet_core::parquet::metadata_reader::RowGroupMetadata;
-use parquet::basic::Compression;
-use parquet::file::metadata::{ColumnChunkMetaData, RowGroupMetaData};
+use parquet::file::metadata::ColumnChunkMetaData;
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::ColumnDescPtr;
 use pyo3::exceptions::PyIndexError;
@@ -169,23 +167,19 @@ impl PyStatistics {
     /// `pyarrow.parquet.ParquetLogicalType.type` spells it, or `None` if the column has none.
     #[getter]
     fn logical_type(&self) -> Option<&'static str> {
-        logical_type_name(effective_logical_type(&self.descr).as_ref())
+        logical_type_name(&self.descr)
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {
         let repr = |value: PyResult<Option<PyValue>>| match value {
-            Ok(Some(value)) => value
-                .0
-                .bind(py)
-                .repr()
-                .map_or_else(|_| String::from("?"), |repr| repr.to_string()),
+            Ok(Some(value)) => format!("{:?}", value.0.bind(py)),
             Ok(None) => String::from("None"),
             Err(_) => String::from("?"),
         };
         format!(
             "Statistics(has_min_max={}, min={}, max={}, null_count={}, distinct_count={}, \
              physical_type={}, logical_type={})",
-            if self.has_min_max() { "True" } else { "False" },
+            py_bool(self.has_min_max()),
             repr(self.min(py)),
             repr(self.max(py)),
             display_or_none(self.null_count()),
@@ -203,14 +197,14 @@ impl PyStatistics {
 #[pyo3(name = "ColumnChunkMetadata")]
 pub struct PyColumnChunkMetadata {
     /// The whole row group, shared with its `RowGroupMetadata`, so a column chunk costs no copy.
-    row_group: Arc<RowGroupMetaData>,
+    group: RowGroupMetadata,
     /// Always in bounds: checked when this is created.
     index: usize,
 }
 
 impl PyColumnChunkMetadata {
     fn chunk(&self) -> &ColumnChunkMetaData {
-        self.row_group.column(self.index)
+        self.group.row_group().column(self.index)
     }
 
     fn encoding_names(&self) -> Vec<String> {
@@ -218,22 +212,6 @@ impl PyColumnChunkMetadata {
             .encodings()
             .map(|encoding| encoding.to_string())
             .collect()
-    }
-}
-
-/// The codec's name as `pyarrow.parquet.ColumnChunkMetaData.compression` spells it.
-fn compression_name(compression: Compression) -> &'static str {
-    match compression {
-        Compression::UNCOMPRESSED => "UNCOMPRESSED",
-        Compression::SNAPPY => "SNAPPY",
-        Compression::GZIP(_) => "GZIP",
-        Compression::LZO => "LZO",
-        Compression::BROTLI(_) => "BROTLI",
-        // pyarrow calls `LZ4_RAW` "LZ4", and has no name for the deprecated, Hadoop-framed `LZ4`
-        // ("UNKNOWN"). That one is called "LZ4_LEGACY" here, as `Compression("lz4_legacy")` is.
-        Compression::LZ4_RAW => "LZ4",
-        Compression::LZ4 => "LZ4_LEGACY",
-        Compression::ZSTD(_) => "ZSTD",
     }
 }
 
@@ -259,16 +237,14 @@ impl PyColumnChunkMetadata {
         self.chunk().column_type().to_string()
     }
 
-    /// Compression codec of the column chunk, spelled as pyarrow spells it: `"UNCOMPRESSED"`,
-    /// `"SNAPPY"`, `"GZIP"`, `"LZO"`, `"BROTLI"`, `"LZ4"` (the `LZ4_RAW` codec), `"ZSTD"`, or
-    /// `"LZ4_LEGACY"` for the deprecated Hadoop-framed `LZ4` codec, which pyarrow calls
-    /// `"UNKNOWN"`.
-    ///
-    /// Unlike `ParquetMetadata.column_compression`, which names codecs as `Compression` does
-    /// (lowercase, `"uncompressed"`, `"lz4"`, `"lz4_legacy"`, ...).
+    /// Compression codec of the column chunk, spelled as pyarrow spells it (`"SNAPPY"`, `"LZ4"`
+    /// for `LZ4_RAW`, ...), except for the deprecated Hadoop-framed `LZ4`: `"LZ4_LEGACY"`, where
+    /// pyarrow says `"UNKNOWN"`. The names of `Compression`, in upper case.
     #[getter]
-    fn compression(&self) -> &'static str {
-        compression_name(self.chunk().compression())
+    fn compression(&self) -> String {
+        PyCompression(self.chunk().compression())
+            .compression()
+            .to_ascii_uppercase()
     }
 
     /// Encodings used in the column chunk, e.g. `("PLAIN", "RLE", "RLE_DICTIONARY")`.
@@ -367,11 +343,7 @@ impl PyColumnChunkMetadata {
             self.num_values(),
             self.total_compressed_size(),
             self.total_uncompressed_size(),
-            if footer_statistics(self.chunk()).is_some() {
-                "True"
-            } else {
-                "False"
-            },
+            py_bool(footer_statistics(self.chunk()).is_some()),
         )
     }
 }
@@ -383,6 +355,21 @@ impl PyColumnChunkMetadata {
 #[pyo3(name = "RowGroupMetadata")]
 #[derive(Clone)]
 pub struct PyRowGroupMetadata(pub RowGroupMetadata);
+
+impl PyRowGroupMetadata {
+    /// Column chunk `index`, which must be in bounds.
+    fn chunk_at(&self, index: usize) -> PyColumnChunkMetadata {
+        PyColumnChunkMetadata {
+            group: self.0.clone(),
+            index,
+        }
+    }
+}
+
+/// `True` or `False`, as Python spells them.
+const fn py_bool(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
+}
 
 #[pymethods]
 impl PyRowGroupMetadata {
@@ -398,48 +385,45 @@ impl PyRowGroupMetadata {
     /// Number of rows in the row group.
     #[getter]
     fn num_rows(&self) -> i64 {
-        self.0.num_rows
+        self.0.row_group().num_rows()
     }
 
     /// Size of the row group's data in bytes.
     #[getter]
     fn total_byte_size(&self) -> i64 {
-        self.0.total_byte_size
+        self.0.row_group().total_byte_size()
     }
 
     /// Offset in bytes where the row group begins in the file.
     #[getter]
     fn file_offset(&self) -> Option<i64> {
-        self.0.file_offset
+        self.0.row_group().file_offset()
     }
 
     /// One-indexed ordinal location of the row group in the file.
     #[getter]
     fn ordinal(&self) -> Option<i32> {
-        self.0.ordinal
+        self.0.row_group().ordinal()
     }
 
     /// Number of column chunks in the row group, one per leaf column of the schema.
     #[getter]
     fn num_columns(&self) -> usize {
-        self.0.row_group.num_columns()
+        self.0.row_group().num_columns()
     }
 
     /// Size of the row group's data in bytes, compressed, as stored in the file: the sum of its
     /// column chunks' `total_compressed_size`.
     #[getter]
     fn total_compressed_size(&self) -> i64 {
-        self.0.row_group.compressed_size()
+        self.0.row_group().compressed_size()
     }
 
     /// Metadata of every column chunk in the row group, in schema order.
     #[getter]
     fn columns(&self) -> Vec<PyColumnChunkMetadata> {
-        (0..self.0.row_group.num_columns())
-            .map(|index| PyColumnChunkMetadata {
-                row_group: Arc::clone(&self.0.row_group),
-                index,
-            })
+        (0..self.num_columns())
+            .map(|index| self.chunk_at(index))
             .collect()
     }
 
@@ -454,12 +438,9 @@ impl PyRowGroupMetadata {
     /// Raises:
     ///     IndexError: If `i` is not in `range(num_columns)`.
     fn column(&self, i: isize) -> PyResult<PyColumnChunkMetadata> {
-        let num_columns = self.0.row_group.num_columns();
+        let num_columns = self.num_columns();
         match usize::try_from(i) {
-            Ok(index) if index < num_columns => Ok(PyColumnChunkMetadata {
-                row_group: Arc::clone(&self.0.row_group),
-                index,
-            }),
+            Ok(index) if index < num_columns => Ok(self.chunk_at(index)),
             _ => Err(PyIndexError::new_err(format!(
                 "Column index {i} out of range for a row group with {num_columns} columns"
             ))),
@@ -470,14 +451,10 @@ impl PyRowGroupMetadata {
         format!(
             "RowGroupMetadata(file={}, num_rows={}, total_byte_size={}, file_offset={}, ordinal={})",
             self.0.file_name.display(),
-            self.0.num_rows,
-            self.0.total_byte_size,
-            self.0
-                .file_offset
-                .map_or(String::from("None"), |x| x.to_string()),
-            self.0
-                .ordinal
-                .map_or(String::from("None"), |x| x.to_string())
+            self.num_rows(),
+            self.total_byte_size(),
+            display_or_none(self.file_offset()),
+            display_or_none(self.ordinal())
         )
     }
 
@@ -518,13 +495,13 @@ impl PyParquetMetadata {
     /// Number of row groups in the file or dataset.
     #[getter]
     fn num_row_groups(&self) -> usize {
-        self.0.num_row_groups
+        self.0.row_groups.len()
     }
 
     /// Schema for the file or dataset.
     #[getter]
     fn schema(&self) -> PyArrow<Schema> {
-        PyArrow(self.0.schema.clone())
+        PyArrow(self.0.schema.as_ref().clone())
     }
 
     /// Information about each row group of the file or dataset.
@@ -540,24 +517,27 @@ impl PyParquetMetadata {
 
     /// Details about which column used which compression.
     #[getter]
-    fn column_compression(&self) -> Option<HashMap<String, String>> {
-        self.0.column_compression.as_ref().map(|compression_map| {
-            compression_map
-                .0
+    fn column_compression(&self) -> Option<HashMap<String, &'static str>> {
+        self.0.first_row_group().map(|group| {
+            group
+                .columns()
                 .iter()
-                .map(|(path, compression)| {
-                    (path.string(), PyCompression(*compression).compression())
+                .map(|column| {
+                    (
+                        column.column_descr().path().string(),
+                        PyCompression(column.compression()).compression(),
+                    )
                 })
-                .collect::<HashMap<String, String>>()
+                .collect()
         })
     }
 
     fn __str__(&self) -> String {
         format!(
             "ParquetMetadata(created_by={}, num_rows={}, num_row_groups={})",
-            self.0.created_by.clone().unwrap_or(String::from("None")),
+            self.0.created_by.as_deref().unwrap_or("None"),
             self.0.num_rows,
-            self.0.num_row_groups,
+            self.num_row_groups(),
         )
     }
 

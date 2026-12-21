@@ -12,14 +12,14 @@ use std::path::PathBuf;
 
 use crate::errors::{IntoPyResult, PyDiscoParquetError};
 use crate::parquet::metadata_reader::PyParquetMetadata;
-use crate::parquet::parquet_file::into_table;
+use crate::parquet::parquet_file::{into_table, read_options};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
     DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
-use disco_parquet_core::parquet::record_data_reader::ReadOptions;
+use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 
 /// Reader for a directory of parquet files (a parquet dataset).
 ///
@@ -60,13 +60,21 @@ use disco_parquet_core::parquet::record_data_reader::ReadOptions;
 ///         pays off for datasets of many files on storage with slow access, at the cost of
 ///         holding the whole sidecar in memory.
 ///     exclude_files: Files to leave out of the dataset.
-///     max_concurrent_io_ops: How many IO operations to run concurrently at most, e.g. footer
-///         reads. Lower it for storage that is easily overloaded, such as network filesystems.
-///     prefetch_files: For a URL `source`: how many files to open and start fetching ahead of the
-///         one being read, hiding the latency of opening each. Defaults to 0.
-///     read_ahead_batches: For a URL `source`: how many decoded batches to buffer per open file
-///         ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
-///         Defaults to 1.
+///     max_concurrent_io_ops: How many IO operations to run concurrently at most: footer reads
+///         for `metadata()`, and row groups `read()` reads and decodes at once (at most four for
+///         a local `source`). Lower it for storage that is easily overloaded, such as network
+///         filesystems; 1 reads serially.
+///     prefetch_files: How many files iterating opens and starts reading and decoding ahead
+///         of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
+///         to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
+///         its share of memory; 0 reads one file after another. For a URL `source`, open files
+///         share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
+///         group and decoded batches.
+///     read_ahead_batches: How many decoded batches to buffer per open file ahead of the
+///         consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+///         0 decodes a local dataset's files on the consumer's thread.
+///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
+///         the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetDataset")]
 pub struct PyParquetDataset(pub ParquetDataset);
@@ -120,49 +128,55 @@ impl PyParquetDataset {
         metadata_sidecar_file=PyUseMetadataFileParam::Bool(false),
         exclude_files=None,
         max_concurrent_io_ops=DEFAULT_MAX_CONCURRENT_IO_OPS,
-        prefetch_files=DEFAULT_PREFETCH_FILES,
+        prefetch_files=None,
         read_ahead_batches=DEFAULT_READ_AHEAD_BATCHES,
+        read_ahead_bytes=READ_AHEAD_BYTES,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         source: PyDatasetSource,
         storage_options: Option<HashMap<String, String>>,
         metadata_sidecar_file: PyUseMetadataFileParam,
         exclude_files: Option<Vec<PathBuf>>,
         max_concurrent_io_ops: usize,
-        prefetch_files: usize,
+        prefetch_files: Option<usize>,
         read_ahead_batches: usize,
+        read_ahead_bytes: u64,
     ) -> PyResult<Self> {
-        match source {
-            PyDatasetSource::Url(url) => Ok(Self(
-                ParquetDataset::from_url(
-                    &url,
-                    storage_options.unwrap_or_default(),
-                    max_concurrent_io_ops,
-                    exclude_files.map(|names| {
-                        names
-                            .iter()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .collect()
-                    }),
-                    UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
-                    prefetch_files,
-                    read_ahead_batches,
-                )
-                .into_py()?,
-            )),
+        let mut dataset = match source {
+            PyDatasetSource::Url(url) => ParquetDataset::from_url(
+                &url,
+                storage_options.unwrap_or_default(),
+                max_concurrent_io_ops,
+                exclude_files.map(|names| {
+                    names
+                        .iter()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .collect()
+                }),
+                UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
+                prefetch_files.unwrap_or(DEFAULT_PREFETCH_FILES),
+                read_ahead_batches,
+            )
+            .into_py()?,
             PyDatasetSource::Path(path) => {
                 reject_storage_options(storage_options.as_ref())?;
-                Ok(Self(
-                    ParquetDataset::new(
-                        path,
-                        metadata_sidecar_file.into(),
-                        max_concurrent_io_ops,
-                        exclude_files,
-                    )
-                    .map_err(PyDiscoParquetError::from)?,
-                ))
+                let mut dataset = ParquetDataset::new(
+                    path,
+                    metadata_sidecar_file.into(),
+                    max_concurrent_io_ops,
+                    exclude_files,
+                )
+                .map_err(PyDiscoParquetError::from)?;
+                if let Some(prefetch_files) = prefetch_files {
+                    dataset.prefetch_files = prefetch_files;
+                }
+                dataset.read_ahead_batches = read_ahead_batches;
+                dataset
             }
-        }
+        };
+        dataset.read_ahead_bytes = read_ahead_bytes;
+        Ok(Self(dataset))
     }
 
     /// Given a parquet directory, return a batched iterator over batches of rows
@@ -199,7 +213,7 @@ impl PyParquetDataset {
         schema: Option<PyArrow<Schema>>,
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
-        let options = Self::read_options(batch_size, column_names, schema, row_selection);
+        let options = read_options(None, batch_size, column_names, schema, row_selection, None);
         py.detach(|| {
             self.0
                 .read_row_batches(options)
@@ -238,7 +252,7 @@ impl PyParquetDataset {
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyArrow<Table>> {
         // No `batch_size`: `read_all` then sizes the table's chunks by row group.
-        let options = Self::read_options(None, column_names, schema, row_selection);
+        let options = read_options(None, None, column_names, schema, row_selection, None);
         py.detach(|| into_table(self.0.read_all(&options)))
     }
 
@@ -296,31 +310,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyDatasetSource {
 pub fn reject_storage_options(storage_options: Option<&HashMap<String, String>>) -> PyResult<()> {
     if storage_options.is_some_and(|options| !options.is_empty()) {
         return Err(PyValueError::new_err(
-            "`storage_options` only apply to a URL source, not to a local path",
+            "`storage_options` only apply to a URL source",
         ));
     }
     Ok(())
-}
-
-impl PyParquetDataset {
-    /// The read request the reading methods' keyword arguments describe.
-    ///
-    /// Every reading method builds its `ReadOptions` here, so that an option is threaded through
-    /// in exactly one place.
-    fn read_options(
-        batch_size: Option<usize>,
-        column_names: Option<Vec<String>>,
-        schema: Option<PyArrow<Schema>>,
-        row_selection: Option<PyRowSelection>,
-    ) -> ReadOptions {
-        ReadOptions {
-            batch_size,
-            column_names,
-            schema: schema.map(|py_schema| py_schema.0),
-            row_selection: row_selection.map(|sel| sel.0),
-            ..Default::default()
-        }
-    }
 }
 
 /// `metadata_sidecar_file`: a path to the sidecar file, or whether to use the default one.
