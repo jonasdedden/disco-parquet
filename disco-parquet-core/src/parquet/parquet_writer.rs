@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::DEFAULT_PARQUET_FILE_EXTENSION;
 use crate::parquet::metadata_sidecar::{PartFileMetadata, encode_metadata_sidecar};
 use crate::parquet::output_sink::{OutputSink, child_path};
-use crate::utils::runtime::spawn_blocking;
+use crate::utils::runtime::{block_on, spawn_blocking};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Metadata, Schema, SchemaRef};
 use object_store::ObjectStore;
@@ -18,8 +18,9 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
+use tokio::task::JoinHandle;
 
 /// Copies Arrow schema metadata into Parquet footer key-value pairs.
 ///
@@ -88,7 +89,7 @@ pub struct DatasetWriterOptions {
 }
 
 /// The default of [`DatasetWriterOptions::max_concurrent_files`].
-pub const DEFAULT_MAX_CONCURRENT_FILES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+pub const DEFAULT_MAX_CONCURRENT_FILES: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
 /// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
 ///
@@ -276,32 +277,30 @@ struct PartWorker {
     rows: usize,
     /// `None` once the part is finished or abandoned.
     sender: Option<SyncSender<Option<RecordBatch>>>,
-    /// Where the encoder reports how it ended.
-    result: Option<Receiver<PartResult>>,
+    /// The encoder, until it was waited for.
+    encoder: Option<JoinHandle<PartResult>>,
 }
 
 impl PartWorker {
     fn spawn(mut writer: IndexedWriter) -> Self {
         let index = writer.index;
         let (sender, receiver) = sync_channel(QUEUED_BATCHES_PER_PART);
-        let (report, result) = sync_channel(1);
         // On the runtime's blocking threads, which outlive a part: a fresh thread for every part
         // would also start with a fresh allocator heap, and fault all of its memory in again.
-        drop(spawn_blocking(move || {
-            let encode = || loop {
+        let encoder = spawn_blocking(move || {
+            loop {
                 match receiver.recv() {
                     Ok(Some(batch)) => writer.writer.write(&batch)?,
                     Ok(None) => return writer.finish(),
                     Err(_) => return Err(DiscoParquetError::WriterClosed),
                 }
-            };
-            let _ = report.send(encode());
-        }));
+            }
+        });
         Self {
             index,
             rows: 0,
             sender: Some(sender),
-            result: Some(result),
+            encoder: Some(encoder),
         }
     }
 
@@ -331,14 +330,8 @@ impl PartWorker {
     /// Wait for the encoder, abandoning the file unless its input was closed.
     fn join(&mut self) -> PartResult {
         self.sender = None;
-        let result = self.result.take().ok_or(DiscoParquetError::WriterClosed)?;
-        result.recv().unwrap_or_else(|_| {
-            Err(std::io::Error::other(format!(
-                "the encoder of part file {} panicked",
-                self.index + 1
-            ))
-            .into())
-        })
+        let encoder = self.encoder.take().ok_or(DiscoParquetError::WriterClosed)?;
+        block_on(encoder)?
     }
 }
 

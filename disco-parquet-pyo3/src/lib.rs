@@ -1,26 +1,9 @@
 // The PyO3 boundary layer doesn't allow receiving references/slices from Python,
 // but everything has to be moved instead
 #![allow(clippy::needless_pass_by_value)]
+// Every option of a Python constructor or method is an argument of its own.
+#![allow(clippy::too_many_arguments)]
 
-// Opt-in, see the `mimalloc` feature in Cargo.toml.
-#[cfg(feature = "mimalloc")]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-#[cfg(feature = "mimalloc")]
-unsafe extern "C" {
-    /// mimalloc's: frees what other threads freed into this thread's heap, and returns memory
-    /// that has stayed unused to the operating system.
-    fn mi_collect(force: bool);
-}
-
-/// Run by a runtime thread out of work. Without it, an idle thread keeps the memory it allocated
-/// and others freed (a decoded row group, a fetched range) until it next allocates.
-#[cfg(feature = "mimalloc")]
-fn collect_idle_thread() {
-    // SAFETY: mi_collect only touches the calling thread's own heap.
-    unsafe { mi_collect(false) }
-}
 mod errors;
 mod parquet;
 mod utils;
@@ -29,8 +12,8 @@ mod utils;
 /// as well as Parquet datasets (directories of parquet files).
 ///
 /// This package is written in pure Rust, and its main intention is to be as small as possible in
-/// terms of resource footprint, specifically RAM consumption. Performance is only of
-/// second-highest importance as we're mostly single-threaded right now.
+/// terms of resource footprint, specifically RAM consumption. Performance comes
+/// second.
 ///
 /// While we right now are hardcoded to `pyarrow.RecordBatch` as our main means for input
 /// and output interactions with Python, in the long term we aim to support the general PyCapsule
@@ -78,8 +61,6 @@ mod _lib {
     #[pymodule_init]
     fn init() -> PyResult<()> {
         pyo3_log::init();
-        #[cfg(feature = "mimalloc")]
-        disco_parquet_core::utils::runtime::set_idle_hook(crate::collect_idle_thread);
         Ok(())
     }
 }

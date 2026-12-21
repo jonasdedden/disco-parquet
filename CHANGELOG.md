@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
     the upcoming row groups a URL source fetches ahead (64 MiB).
   - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
     parts of a file upload to an object store at once (8).
-  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (4).
 
   With all of them at their lowest, reading a remote file takes about half the memory, at two to
   three times the time.
@@ -119,6 +119,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- A panic in the background task that reads a remote file or dataset is raised by the iterator.
+  Before, iteration ended early as if the data were complete.
+- Remote objects whose keys contain `%`, `[`, `~` and similar characters are found, such as the
+  `%3A` in Hive partition names of timestamps. Before, a dataset silently read them as 0 rows, and
+  a file raised "not found".
+- Azure files (`az://`, `abfs[s]://`) can be read: Azure takes no suffix range requests, so their
+  footer is read with a `HEAD` and a bounded range instead.
+- Credentials and settings in `AWS_*`, `AZURE_*` and `GOOGLE_*` environment variables are used for
+  URLs, as documented; `storage_options` take precedence.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.
@@ -139,12 +148,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
   decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
   25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
-- `ParquetDatasetWriter` encodes each part file on a thread of its own, two parts at once: the
-  current one and the last full one, which is finished while the next is written. Writing 2 M rows
-  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+- `ParquetDatasetWriter` encodes each part file on a thread of its own, four parts at once: the
+  current one and the last full ones, which are finished while the next is written. Writing 2 M rows
+  into 8 local files went from 581 ms to 277 ms, for 131 MiB more peak memory.
   Batches whose column types don't match the schema are still refused by the `write_batch` call
   that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
   next `write_batch` or by `close`.
+- URLs of the same bucket and options share one object store client, and with it its connections and
+  TLS trust roots, for the life of the process (up to 16 clients). Opening another file from S3 and
+  reading its metadata went from 4.2 ms to 1.1 ms.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.

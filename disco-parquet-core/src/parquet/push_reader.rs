@@ -9,6 +9,7 @@
 //! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
+use crate::storage::RemoteFile;
 use crate::utils::metadata::{FOOTER_PREFETCH, footer_parser};
 use crate::utils::read_at::SharedReadAt;
 use arrow::array::RecordBatch;
@@ -202,18 +203,18 @@ impl Tail {
 pub async fn read_remote_footer(
     store: &Arc<dyn ObjectStore>,
     path: &ObjectStorePath,
-    content_length: Option<u64>,
     options: &ArrowReaderOptions,
 ) -> Result<(ParquetMetaData, Tail), DiscoParquetError> {
-    let range = match content_length {
-        Some(size) => GetRange::Bounded(size.saturating_sub(FOOTER_PREFETCH)..size),
-        None => GetRange::Suffix(FOOTER_PREFETCH),
+    let request = |range| store.get_opts(path, GetOptions::new().with_range(Some(range)));
+    let response = match request(GetRange::Suffix(FOOTER_PREFETCH)).await {
+        // Azure cannot count from the end: ask for the size first.
+        Err(object_store::Error::NotSupported { .. }) => {
+            let size = store.head(path).await?.size;
+            let range = size.saturating_sub(FOOTER_PREFETCH)..size;
+            request(GetRange::Bounded(range)).await?
+        }
+        response => response?,
     };
-    let request = GetOptions {
-        range: Some(range),
-        ..GetOptions::default()
-    };
-    let response = store.get_opts(path, request).await?;
     let size = response.meta.size;
     let mut start = response.range.start;
     let mut data = response.bytes().await?;
@@ -241,8 +242,7 @@ impl ReadAhead {
     /// Start fetching the first row groups `decoder` will read, keeping at most `budget` bytes
     /// ahead of the row group being decoded.
     pub(crate) fn new(
-        store: Arc<dyn ObjectStore>,
-        path: ObjectStorePath,
+        RemoteFile { store, path }: RemoteFile,
         decoder: &ParquetPushDecoder,
         tail: Option<Tail>,
         budget: u64,
@@ -496,7 +496,6 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let data = parquet_file(8);
-        let length = data.len() as u64;
         let memory = InMemory::new();
         block_on(memory.put(&ObjectStorePath::from("f.parquet"), PutPayload::from(data))).unwrap();
         let store = ThrottledStore::new(
@@ -508,8 +507,7 @@ mod tests {
         );
         let file = ParquetFile::from_remote(RemoteFile {
             store: Arc::new(store),
-            path: String::from("f.parquet"),
-            content_length: Some(length),
+            path: "f.parquet".into(),
         });
 
         let start = Instant::now();
@@ -530,6 +528,9 @@ mod tests {
     struct CountingStore {
         inner: object_store::memory::InMemory,
         gets: std::sync::atomic::AtomicUsize,
+        /// Refuse suffix requests, as Azure does.
+        no_suffix: bool,
+        panics: bool,
     }
 
     impl std::fmt::Display for CountingStore {
@@ -560,6 +561,11 @@ mod tests {
             location: &ObjectStorePath,
             options: GetOptions,
         ) -> object_store::Result<object_store::GetResult> {
+            assert!(!self.panics, "a bug");
+            if self.no_suffix && matches!(options.range, Some(GetRange::Suffix(_))) {
+                let source = "no suffix requests".into();
+                return Err(object_store::Error::NotSupported { source });
+            }
             self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.inner.get_opts(location, options).await
         }
@@ -599,6 +605,17 @@ mod tests {
         crate::parquet::parquet_file::ParquetFile,
         Arc<CountingStore>,
     ) {
+        file_in_store(data, false, false)
+    }
+
+    fn file_in_store(
+        data: Bytes,
+        no_suffix: bool,
+        panics: bool,
+    ) -> (
+        crate::parquet::parquet_file::ParquetFile,
+        Arc<CountingStore>,
+    ) {
         use crate::parquet::parquet_file::ParquetFile;
         use crate::storage::RemoteFile;
         use crate::utils::runtime::block_on;
@@ -606,16 +623,35 @@ mod tests {
         let store = Arc::new(CountingStore {
             inner: object_store::memory::InMemory::new(),
             gets: std::sync::atomic::AtomicUsize::new(0),
+            no_suffix,
+            panics,
         });
         let path = ObjectStorePath::from("f.parquet");
         block_on(store.put(&path, object_store::PutPayload::from(data))).unwrap();
         let store_dyn: Arc<dyn ObjectStore> = Arc::clone(&store) as Arc<dyn ObjectStore>;
         let file = ParquetFile::from_remote(RemoteFile {
             store: store_dyn,
-            path: String::from("f.parquet"),
-            content_length: None,
+            path,
         });
         (file, store)
+    }
+
+    #[test]
+    fn a_store_without_suffix_requests_is_read() {
+        for row_groups in [1, 2000] {
+            let (file, _) = file_in_store(parquet_file(row_groups), true, false);
+            let read = file.read_all(ReadOptions::default()).unwrap();
+            let rows: usize = read.batches.iter().map(RecordBatch::num_rows).sum();
+            assert_eq!(rows, row_groups * 1000);
+        }
+    }
+
+    #[test]
+    fn a_panic_in_the_background_is_not_the_end_of_the_file() {
+        let (file, _) = file_in_store(parquet_file(1), false, true);
+        let mut batches = file.iter_row_batches(ReadOptions::default()).unwrap();
+        assert!(batches.next().unwrap().is_err());
+        assert!(batches.next().is_none());
     }
 
     #[test]
@@ -659,8 +695,10 @@ mod tests {
             // Deliberately omit the tail and allow no speculative bytes: each group must be
             // fetched exactly once, and the next one still while the current one is decoded.
             let mut reader = ReadAhead::new(
-                Arc::<CountingStore>::clone(&store),
-                "f.parquet".into(),
+                RemoteFile {
+                    store: Arc::<CountingStore>::clone(&store),
+                    path: "f.parquet".into(),
+                },
                 &decoder,
                 None,
                 0,
@@ -691,16 +729,13 @@ mod tests {
             let key = ObjectStorePath::from(format!("broken/{i}.parquet"));
             block_on(store.put(&key, "not parquet".into())).unwrap();
         }
-        let dataset = ParquetDataset::from_remote(
+        let mut dataset = ParquetDataset::from_remote(
             Arc::<CountingStore>::clone(&store),
             "broken/".into(),
-            2,
             None,
             None,
-            0,
-            1,
-        )
-        .unwrap();
+        );
+        dataset.limits.max_concurrent_io_ops = Some(2);
         assert!(dataset.read_all(&ReadOptions::default()).is_err());
         // At most what the footer window and the part window hold, not all ten files.
         let gets = store.gets.load(Ordering::SeqCst);

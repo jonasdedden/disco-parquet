@@ -332,7 +332,6 @@ impl PyParquetFile {
     ///         of row groups 3 and 6.
     ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
     ///         during execution.
-    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (row_group_ids=None, batch_size=1024, column_names=None, schema=None, row_selection=None, row_selection_policy=None))]
     fn read_row_batches(
         &self,
@@ -455,7 +454,6 @@ impl PyParquetFile {
     ///         rows of your specified row group.
     ///     row_selection_policy: [Experimental] Configure how row selections should be materialised
     ///         during execution.
-    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (row_group_id, column_names=None, schema=None, *, table_batch_size=None, row_selection=None, row_selection_policy=None))]
     fn read_row_group(
         &self,
@@ -493,7 +491,7 @@ impl PyParquetFile {
     fn __str__(&self) -> String {
         match &self.0.source {
             FileSource::Reader { name, .. } => format!("ParquetFile:({name})"),
-            FileSource::Local(_) | FileSource::Remote { .. } => {
+            FileSource::Local(_) | FileSource::Remote(_) => {
                 format!("ParquetFile:('{}')", self.0.path())
             }
         }

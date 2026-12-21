@@ -4,13 +4,16 @@
 /// - `object_store` (https://docs.rs/object_store/latest/object_store/),
 /// - `OpenDAL` (https://opendal.apache.org/docs/rust/opendal/), or
 /// - `object_store_opendal` (https://crates.io/crates/object_store_opendal)
+use crate::errors::DiscoParquetError;
 use bytes::Bytes;
 use fs_err::File;
+use object_store::Error;
+use object_store::path::Path as Key;
 use parquet::errors::ParquetError;
 use parquet::file::reader::{ChunkReader, Length};
 use std::io;
 use std::io::{BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Read-ahead used for [`ChunkReader::get_read`].
@@ -130,16 +133,10 @@ impl FileReader {
     }
 }
 
-/// Recover an object-store key from the `PathBuf` the traversal API stores it in.
+/// The object-store key listed as `path`: remote datasets keep their keys as `PathBuf`s, so that
+/// local and remote sources share one listing type.
 ///
-/// Remote datasets keep their keys as `PathBuf` so that local and remote sources share one
-/// listing type. Keys originate as `String`s from the object store, so this conversion cannot
-/// actually fail; it returns a `Result` rather than panicking because the type system cannot say so.
-pub fn key_from_path(path: &std::path::Path) -> Result<&str, crate::errors::DiscoParquetError> {
-    path.to_str().ok_or_else(|| {
-        crate::errors::DiscoParquetError::InvalidParameters(format!(
-            "Object-store key is not valid UTF-8: {}",
-            path.display()
-        ))
-    })
+/// Parsed, not converted with `From`, which would percent-encode the characters of the key again.
+pub fn key_from_path(path: &Path) -> Result<Key, DiscoParquetError> {
+    Key::parse(path.to_string_lossy()).map_err(|err| DiscoParquetError::from(Error::from(err)))
 }

@@ -2,18 +2,22 @@ use std::sync::OnceLock;
 use tokio::runtime::Runtime;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-static IDLE_HOOK: OnceLock<fn()> = OnceLock::new();
 
-/// Set what a thread of the runtime runs when it runs out of work: the Python bindings return the
-/// memory the thread's allocator heap holds freed, which would otherwise stay with the idle
-/// thread. Takes effect only if set before the runtime is first used.
-pub fn set_idle_hook(hook: fn()) {
-    let _ = IDLE_HOOK.set(hook);
-}
+/// Opt-in, see the feature in the Cargo.toml of the Python bindings.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Run by a runtime thread out of work. An idle thread would otherwise keep the memory it
+/// allocated and others freed (a decoded row group, a fetched range) in its mimalloc heap.
 fn idle() {
-    if let Some(hook) = IDLE_HOOK.get() {
-        hook();
+    #[cfg(feature = "mimalloc")]
+    {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: mi_collect only touches the calling thread's own heap.
+        unsafe { mi_collect(false) }
     }
 }
 
@@ -35,7 +39,7 @@ pub fn runtime_handle() -> tokio::runtime::Handle {
 }
 
 /// Run blocking `work` on the runtime's blocking pool, then let the thread return its freed
-/// memory, see [`set_idle_hook`].
+/// memory, see [`idle`].
 pub fn spawn_blocking<R: Send + 'static>(
     work: impl FnOnce() -> R + Send + 'static,
 ) -> tokio::task::JoinHandle<R> {

@@ -3,8 +3,8 @@
 as well as Parquet datasets (directories of parquet files).
 
 This package is written in pure Rust, and its main intention is to be as small as possible in
-terms of resource footprint, specifically RAM consumption. Performance is only of
-second-highest importance as we're mostly single-threaded right now.
+terms of resource footprint, specifically RAM consumption. Performance comes
+second.
 
 While we right now are hardcoded to `pyarrow.RecordBatch` as our main means for input
 and output interactions with Python, in the long term we aim to support the general PyCapsule
@@ -548,8 +548,8 @@ class ParquetDatasetWriter:
             sidecar is only written once every part file has been finalised successfully, so a
             failed write leaves none behind.
         max_concurrent_files: How many part files to encode at once, each on a thread of its own and
-            each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
-            write faster on enough cores.
+            each holding a row group in progress. Defaults to 4; fewer take less memory, and
+            more write faster on enough cores.
         max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
             an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
             save memory on fast networks; higher values help over slow, long-distance links.

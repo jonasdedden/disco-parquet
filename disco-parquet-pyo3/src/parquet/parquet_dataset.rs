@@ -1,7 +1,6 @@
 use crate::utils::pyarrow::PyArrow;
 use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
-use disco_parquet_core::parquet::metadata_reader::UseMetadataFileParam;
 use disco_parquet_core::storage::is_url;
 use pyo3;
 use pyo3::exceptions::PyValueError;
@@ -10,15 +9,16 @@ use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, pyclass, pyme
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::errors::{IntoPyResult, PyDiscoParquetError};
+use crate::errors::IntoPyResult;
 use crate::parquet::metadata_reader::PyParquetMetadata;
 use crate::parquet::parquet_file::{into_table, read_options};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
+    DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
+use disco_parquet_core::parquet::parquet_file::ReadLimits;
 use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 
 /// Reader for a directory of parquet files (a parquet dataset).
@@ -95,15 +95,14 @@ impl PyParquetDataset {
 
     #[setter(metadata_sidecar_file)]
     fn set_metadata_sidecar_file(&mut self, metadata_sidecar_file: PyUseMetadataFileParam) {
-        self.0.set_metadata_sidecar_file(
-            UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
-        );
+        self.0
+            .set_metadata_sidecar_file(metadata_sidecar_file.file_name());
     }
 
     /// How many concurrent IO operations to do at maximum.
     #[getter]
     fn max_concurrent_io_ops(&self) -> usize {
-        self.0.max_concurrent_io_ops
+        self.0.max_concurrent_io_ops()
     }
 
     /// Files left out of the dataset, relative to `source` as `files` names them (or from the
@@ -132,7 +131,6 @@ impl PyParquetDataset {
         read_ahead_batches=DEFAULT_READ_AHEAD_BATCHES,
         read_ahead_bytes=READ_AHEAD_BYTES,
     ))]
-    #[allow(clippy::too_many_arguments)]
     fn new(
         source: PyDatasetSource,
         storage_options: Option<HashMap<String, String>>,
@@ -143,39 +141,37 @@ impl PyParquetDataset {
         read_ahead_batches: usize,
         read_ahead_bytes: u64,
     ) -> PyResult<Self> {
+        if max_concurrent_io_ops == 0 {
+            return Err(PyValueError::new_err(
+                "'max_concurrent_io_ops' must be at least 1",
+            ));
+        }
+        let sidecar = metadata_sidecar_file.file_name();
         let mut dataset = match source {
-            PyDatasetSource::Url(url) => ParquetDataset::from_url(
-                &url,
-                storage_options.unwrap_or_default(),
-                max_concurrent_io_ops,
-                exclude_files.map(|names| {
+            PyDatasetSource::Url(url) => {
+                let exclude_files = exclude_files.map(|names| {
                     names
                         .iter()
                         .map(|name| name.to_string_lossy().into_owned())
                         .collect()
-                }),
-                UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
-                prefetch_files.unwrap_or(DEFAULT_PREFETCH_FILES),
-                read_ahead_batches,
-            )
-            .into_py()?,
+                });
+                let options = storage_options.unwrap_or_default();
+                ParquetDataset::from_url(&url, options, exclude_files, sidecar)
+            }
             PyDatasetSource::Path(path) => {
                 reject_storage_options(storage_options.as_ref())?;
-                let mut dataset = ParquetDataset::new(
-                    path,
-                    metadata_sidecar_file.into(),
-                    max_concurrent_io_ops,
-                    exclude_files,
-                )
-                .map_err(PyDiscoParquetError::from)?;
-                if let Some(prefetch_files) = prefetch_files {
-                    dataset.prefetch_files = prefetch_files;
-                }
-                dataset.read_ahead_batches = read_ahead_batches;
-                dataset
+                ParquetDataset::new(path, exclude_files, sidecar)
             }
+        }
+        .into_py()?;
+        dataset.limits = ReadLimits {
+            max_concurrent_io_ops: Some(max_concurrent_io_ops),
+            read_ahead_batches: Some(read_ahead_batches),
+            read_ahead_bytes,
         };
-        dataset.read_ahead_bytes = read_ahead_bytes;
+        if let Some(prefetch_files) = prefetch_files {
+            dataset.prefetch_files = prefetch_files;
+        }
         Ok(Self(dataset))
     }
 
@@ -216,7 +212,7 @@ impl PyParquetDataset {
         let options = read_options(None, batch_size, column_names, schema, row_selection, None);
         py.detach(|| {
             self.0
-                .read_row_batches(options)
+                .iter_row_batches(options)
                 .into_py()
                 .map(PyDatasetRecordBatchIterator::new)
         })
@@ -323,11 +319,12 @@ pub enum PyUseMetadataFileParam {
     Bool(bool),
 }
 
-impl From<PyUseMetadataFileParam> for UseMetadataFileParam {
-    fn from(val: PyUseMetadataFileParam) -> Self {
-        match val {
-            PyUseMetadataFileParam::PathLike(path) => Self::PathLike(path),
-            PyUseMetadataFileParam::Bool(b) => Self::Bool(b),
+impl PyUseMetadataFileParam {
+    /// The sidecar's file name: the one given, the default one for `True`, none for `False`.
+    pub fn file_name(self) -> Option<String> {
+        match self {
+            Self::PathLike(name) => Some(name),
+            Self::Bool(default) => default.then(|| DEFAULT_METADATA_FILE_NAME.to_owned()),
         }
     }
 }
