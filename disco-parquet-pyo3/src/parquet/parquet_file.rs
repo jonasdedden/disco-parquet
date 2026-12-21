@@ -495,7 +495,7 @@ pub(crate) fn read_options(
         row_group_ids,
         batch_size,
         column_names,
-        schema: schema.map(|py_schema| py_schema.0),
+        schema: schema.map(|py_schema| Arc::new(py_schema.0)),
         row_selection: row_selection.map(|sel| sel.0),
         row_selection_policy: row_selection_policy.map(std::convert::Into::into),
     }

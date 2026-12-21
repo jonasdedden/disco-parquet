@@ -39,6 +39,13 @@ def dataset_files(path: Path) -> list[Path]:
     return [path / file for file in ParquetDataset(path).files]
 
 
+def test_coerce_to_empty_schema_preserves_rows(tmp_path: Path) -> None:
+    path = tmp_path / "data.parquet"
+    pyarrow.parquet.write_table(pyarrow.table({"a": [1, 2, 3]}), path)
+    table = ParquetFile(path).read(schema=pyarrow.schema([]))
+    assert table.shape == (3, 0)
+
+
 @pytest.mark.parametrize("policy", [RowSelectionPolicy.MASK, RowSelectionPolicy.SELECTORS])
 def test_stepped_selection_across_groups(tmp_path: Path, policy: RowSelectionPolicy) -> None:
     path = tmp_path / "data.parquet"

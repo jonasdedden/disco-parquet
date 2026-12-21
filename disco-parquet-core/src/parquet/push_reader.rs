@@ -364,7 +364,7 @@ impl ReadAhead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parquet::record_data_reader::{LocalFileRecordBatchReader, ReadOptions};
+    use crate::parquet::record_data_reader::ReadOptions;
     use crate::utils::read_at::ReadAt;
     use arrow::array::{Int64Array, StringArray};
     use arrow::datatypes::{DataType, Field, Schema};
@@ -448,12 +448,11 @@ mod tests {
             data: parquet_file(5),
             reads: AtomicUsize::new(0),
         });
-        let reader = LocalFileRecordBatchReader::try_from_reader(
-            Arc::<Counting>::clone(&source) as SharedReadAt,
-            None,
-            Arc::new(ReadOptions::default()),
-        )
-        .unwrap();
+        let file = crate::parquet::parquet_file::ParquetFile::from_reader(
+            Arc::<Counting>::clone(&source),
+            "<counting>",
+        );
+        let reader = file.iter_row_batches(ReadOptions::default()).unwrap();
         let rows: usize = reader.map(|batch| batch.unwrap().num_rows()).sum();
         assert_eq!(rows, 5000);
         // Pages of 100 rows: the synchronous reader made two reads per page, 100 per column.

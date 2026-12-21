@@ -1,6 +1,5 @@
 use crate::parquet::push_reader::{PushReader, READ_AHEAD_BYTES, ReadAhead};
 use crate::utils::fileutils::{FileReader, key_from_path};
-use crate::utils::metadata::read_footer;
 use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle};
 use crate::{
@@ -45,7 +44,7 @@ pub struct ReadOptions {
     /// Read only these columns. `None` reads all of them.
     pub column_names: Option<Vec<String>>,
     /// Coerce each batch to this schema.
-    pub schema: Option<Schema>,
+    pub schema: Option<SchemaRef>,
     /// Skip rows before fetching column data. For datasets this applies per file.
     pub row_selection: Option<RowSelection>,
     pub row_selection_policy: Option<RowSelectionPolicy>,
@@ -54,16 +53,13 @@ pub struct ReadOptions {
 /// Coerce `batch` to `target_schema` if set and if schemas differ; otherwise return as-is.
 pub(crate) fn coerce_batch(
     batch: RecordBatch,
-    target_schema: Option<&Schema>,
+    target_schema: Option<&SchemaRef>,
 ) -> Result<RecordBatch, DiscoParquetError> {
     match target_schema {
-        Some(schema) => {
-            if *schema == *batch.schema() {
-                return Ok(batch);
-            }
+        Some(schema) if schema != batch.schema_ref() => {
             coerce_record_batch_to_explicit_schema(&batch, schema)
         }
-        None => Ok(batch),
+        _ => Ok(batch),
     }
 }
 
@@ -225,7 +221,7 @@ impl DatasetRecordBatchIterator {
             return Ok(Arc::clone(schema));
         }
         let schema = if let Some(target) = &self.options.schema {
-            Arc::new(target.clone())
+            Arc::clone(target)
         } else if let Some(reader) = self.current_batch_reader.as_mut() {
             reader.schema()?
         } else if let Some(reader) = self.prefetched_readers.front_mut() {
@@ -327,17 +323,9 @@ impl LocalFileRecordBatchReader {
     /// Read a Parquet file from a random-access source, such as a buffer or a caller's stream.
     pub fn try_from_reader(
         reader: SharedReadAt,
-        cached_metadata: Option<ArrowReaderMetadata>,
+        metadata: ArrowReaderMetadata,
         options: Arc<ReadOptions>,
     ) -> Result<Self, DiscoParquetError> {
-        let (reader, metadata) = if let Some(meta) = cached_metadata {
-            (reader, meta)
-        } else {
-            let (raw, file) = read_footer(&reader, &ArrowReaderOptions::default())?;
-            let metadata =
-                ArrowReaderMetadata::try_new(Arc::new(raw), ArrowReaderOptions::default())?;
-            (file.map_or(reader, |file| Arc::new(file)), metadata)
-        };
         let schema = projected_schema(&metadata, &options)?;
         let builder = apply_read_options(
             ParquetPushDecoderBuilder::new_with_metadata(metadata),
@@ -352,14 +340,12 @@ impl LocalFileRecordBatchReader {
             options,
         })
     }
-}
 
-impl LocalFileRecordBatchReader {
     /// The schema of the batches this reader yields: the target schema of the read request if
     /// there is one, otherwise the projected schema of the file.
     pub fn schema(&self) -> SchemaRef {
         match (&self.options.schema, &self.reader) {
-            (Some(target), _) => Arc::new(target.clone()),
+            (Some(target), _) => Arc::clone(target),
             (None, LocalReader::File(reader)) => reader.schema(),
             (None, LocalReader::Push { schema, .. }) => Arc::clone(schema),
         }
@@ -570,7 +556,7 @@ impl RemoteFileRecordBatchReader {
     /// (and raises) the same error instead of yielding nothing.
     pub fn schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
         if let Some(target) = &self.options.schema {
-            return Ok(Arc::new(target.clone()));
+            return Ok(Arc::clone(target));
         }
         if let Some(schema) = &self.schema {
             return Ok(Arc::clone(schema));
@@ -727,7 +713,7 @@ impl ParquetFile {
                 Ok(FileRecordBatchIterator::Local(
                     LocalFileRecordBatchReader::try_from_reader(
                         footer.source(reader),
-                        Some(footer.metadata.clone()),
+                        footer.metadata.clone(),
                         options,
                     )?,
                 ))
