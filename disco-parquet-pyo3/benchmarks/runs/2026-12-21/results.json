@@ -40,6 +40,16 @@
    "operations": "read_file,stream_file,read_metadata,read_columns,read_row_group,read_dataset,read_small_files,write_file,write_dataset",
    "libraries": "pyarrow,arro3,disco-parquet,pyarrow-system,pyarrow-lowmem,pyarrow-jemalloc,disco-parquet-lowmem",
    "list": "False"
+  },
+  "merged": {
+   "cases": [
+    "stream_file/http/arro3",
+    "stream_file/http+20ms/arro3",
+    "stream_file/s3/arro3",
+    "stream_file/s3+20ms/arro3"
+   ],
+   "timeout": "300.0",
+   "note": "measured after the main run, with the same settings except the per-process timeout"
   }
  },
  "results": [
@@ -20074,6 +20084,332 @@
      "baseline_mib": 244.20703125,
      "rss_mib": 308.6640625,
      "peak_mib": 64.45703125,
+     "trial": 2
+    }
+   ]
+  },
+  {
+   "case": "stream_file/http/arro3",
+   "trials": [
+    {
+     "runs": [
+      {
+       "wall_s": 4.03461985100148,
+       "cpu_s": 3.0429605159999995,
+       "first_batch_s": 0.1982225629981258,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.235638031997951,
+       "cpu_s": 3.130119669,
+       "first_batch_s": 0.21052936199703254,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 3.973335760005284,
+       "cpu_s": 2.9968711379999995,
+       "first_batch_s": 0.17840681199595565,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.453125,
+     "rss_mib": 152.80859375,
+     "peak_mib": 47.35546875,
+     "trial": 0
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 3.8783401159962523,
+       "cpu_s": 2.925213415,
+       "first_batch_s": 0.2114362499996787,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 3.865570387999469,
+       "cpu_s": 2.9697495149999993,
+       "first_batch_s": 0.17056829800276319,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 3.924941368000873,
+       "cpu_s": 2.982762805,
+       "first_batch_s": 0.16900907600211212,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.62109375,
+     "rss_mib": 154.20703125,
+     "peak_mib": 48.5859375,
+     "trial": 1
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 4.099513927998487,
+       "cpu_s": 3.031779212,
+       "first_batch_s": 0.20378372100094566,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.229149452999991,
+       "cpu_s": 3.1378432730000005,
+       "first_batch_s": 0.192222571997263,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 3.951877011000761,
+       "cpu_s": 2.990896942999999,
+       "first_batch_s": 0.1799856389989145,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.70703125,
+     "rss_mib": 152.38671875,
+     "peak_mib": 46.6796875,
+     "trial": 2
+    }
+   ]
+  },
+  {
+   "case": "stream_file/http+20ms/arro3",
+   "trials": [
+    {
+     "runs": [
+      {
+       "wall_s": 52.31994819799729,
+       "cpu_s": 5.976474355000001,
+       "first_batch_s": 2.2564153080020333,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 51.96823849700013,
+       "cpu_s": 6.090014356999998,
+       "first_batch_s": 2.2269086290034465,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.52734375,
+     "rss_mib": 148.33203125,
+     "peak_mib": 42.8046875,
+     "trial": 0
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 52.52137767000386,
+       "cpu_s": 5.904287970000001,
+       "first_batch_s": 2.1610551260018838,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 52.99024902500241,
+       "cpu_s": 6.352473890000001,
+       "first_batch_s": 2.2038801820017397,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.5546875,
+     "rss_mib": 151.28125,
+     "peak_mib": 45.7265625,
+     "trial": 1
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 53.043073820001155,
+       "cpu_s": 6.080838733999999,
+       "first_batch_s": 2.2096330339991255,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 53.17119362900121,
+       "cpu_s": 6.0885695229999985,
+       "first_batch_s": 2.304505079999217,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.6015625,
+     "rss_mib": 151.09375,
+     "peak_mib": 45.4921875,
+     "trial": 2
+    }
+   ]
+  },
+  {
+   "case": "stream_file/s3/arro3",
+   "trials": [
+    {
+     "runs": [
+      {
+       "wall_s": 4.786315404999186,
+       "cpu_s": 3.135274664,
+       "first_batch_s": 0.22266414600017015,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.778341750003165,
+       "cpu_s": 3.129261626000001,
+       "first_batch_s": 0.22089238300395664,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.800847684004111,
+       "cpu_s": 3.147002853,
+       "first_batch_s": 0.21747418800077867,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.6328125,
+     "rss_mib": 158.0234375,
+     "peak_mib": 52.390625,
+     "trial": 0
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 4.885431741000502,
+       "cpu_s": 3.141794997,
+       "first_batch_s": 0.224923164001666,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.851475614996161,
+       "cpu_s": 3.4600537969999996,
+       "first_batch_s": 0.23585663799894974,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.3220170969943865,
+       "cpu_s": 3.110673739000001,
+       "first_batch_s": 0.2048141859995667,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.54296875,
+     "rss_mib": 154.609375,
+     "peak_mib": 49.06640625,
+     "trial": 1
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 4.906548999002553,
+       "cpu_s": 3.1929212789999997,
+       "first_batch_s": 0.2201784979988588,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.901597415999277,
+       "cpu_s": 3.1874637659999996,
+       "first_batch_s": 0.23267288700299105,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 4.812751522003964,
+       "cpu_s": 3.1392077270000005,
+       "first_batch_s": 0.22242968799400842,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.53125,
+     "rss_mib": 160.80078125,
+     "peak_mib": 55.26953125,
+     "trial": 2
+    }
+   ]
+  },
+  {
+   "case": "stream_file/s3+20ms/arro3",
+   "trials": [
+    {
+     "runs": [
+      {
+       "wall_s": 51.499762815001304,
+       "cpu_s": 5.1154058970000005,
+       "first_batch_s": 2.2459271990010166,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 51.8692293980057,
+       "cpu_s": 5.3071026969999995,
+       "first_batch_s": 2.051876038996852,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.6015625,
+     "rss_mib": 155.73828125,
+     "peak_mib": 50.13671875,
+     "trial": 0
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 54.70855121299974,
+       "cpu_s": 6.698961269,
+       "first_batch_s": 2.3380922919968725,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 54.77325296399795,
+       "cpu_s": 6.759295543999999,
+       "first_batch_s": 2.3055314650046057,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.59765625,
+     "rss_mib": 153.19921875,
+     "peak_mib": 47.6015625,
+     "trial": 1
+    },
+    {
+     "runs": [
+      {
+       "wall_s": 53.95893828000408,
+       "cpu_s": 6.171154381999999,
+       "first_batch_s": 2.244321439000487,
+       "calls": null,
+       "rows": 2000000
+      },
+      {
+       "wall_s": 54.38338749200193,
+       "cpu_s": 6.6136748669999985,
+       "first_batch_s": 2.254453184999875,
+       "calls": null,
+       "rows": 2000000
+      }
+     ],
+     "baseline_mib": 105.44921875,
+     "rss_mib": 153.20703125,
+     "peak_mib": 47.7578125,
      "trial": 2
     }
    ]

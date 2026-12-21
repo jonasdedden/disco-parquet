@@ -84,11 +84,12 @@ def test_every_operation_and_library_is_covered() -> None:
     }
 
 
-def test_arro3_only_uses_native_interfaces() -> None:
+def test_arro3_uses_no_adapters_of_our_own() -> None:
+    """arro3 gets the operations it or obstore (as fsspec for pyarrow) provides, no harness shims."""
     cases = {(c.operation, c.storage.split("+")[0]) for c in CASES if c.library == "arro3"}
     assert {op for op, _ in cases} == {"read_file", "stream_file", "write_file"}
     for remote in ("s3", "http"):
-        assert {op for op, storage in cases if storage == remote} == {"read_file"}
+        assert {op for op, storage in cases if storage == remote} == {"read_file", "stream_file"}
 
 
 def point(name: str, wall: float, cpu: float, rss: float) -> Result:

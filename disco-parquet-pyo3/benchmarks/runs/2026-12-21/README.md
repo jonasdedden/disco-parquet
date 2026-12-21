@@ -8,7 +8,9 @@ range-request server, `+20ms` adds a 20 ms round trip through a proxy.
 Each case ran in **3 fresh processes**, in a different random order per round. Each process did
 one warm-up and up to 3 timed runs. The numbers are the median over processes. Remote clients
 are created inside the timed code for every library. Writers read the same memory-mapped Arrow IPC
-input. arro3 appears only where it has a native API. [audit.md](audit.md) lists what was wrong
+input. Third-party adapters count, labelled, for either library: PyArrow reads HTTP through fsspec
+(it has no HTTP filesystem), arro3 streams remote files through obstore (it reads them only whole).
+Nothing written in the harness stands in for a missing API. [audit.md](audit.md) lists what was wrong
 with the first version of this report.
 
 Contents: five focused charts, [answers to the three questions](#questions), and
@@ -40,7 +42,7 @@ Elsewhere (see [tables.md](tables.md)):
 |---|---|---|---|
 | 100 small files, S3 +20 ms | **113 ms**, 33 MiB | 1,419 ms, 47 MiB | — |
 | whole file, S3 +20 ms | **183 ms**, 327 MiB, 0.17 CPU-s | 219 ms, 472 MiB, 0.21 CPU-s | 583 ms, **274 MiB**, 0.15 CPU-s |
-| stream a file, S3 +20 ms | **228 ms**, **145 MiB**, **0.14 CPU-s** | 261 ms, 360 MiB, 0.23 CPU-s | — |
+| stream a file, S3 +20 ms | **228 ms**, 145 MiB, **0.14 CPU-s** | 261 ms, 360 MiB, 0.23 CPU-s | 54 s, **48 MiB**, 6.4 CPU-s (+ obstore) |
 | write a file to S3 | **477 ms**, **50 MiB**, **0.43 CPU-s** | 565 ms, 114 MiB, 0.54 CPU-s | — |
 | last row group, S3 +20 ms | **78 ms**, **19 MiB** | 96 ms, 80 MiB | — |
 
@@ -50,12 +52,15 @@ Elsewhere (see [tables.md](tables.md)):
   the files in parallel. That costs it 1.9× the CPU and 3.4× the memory.
 - **Least memory for whole-file reads:** arro3 decodes on one thread and peaks up to 20% lower
   (not on S3 without latency), at about 3.5× the time.
+- **Least memory for remote streams:** arro3 + obstore peaks at 45-52 MiB against disco-parquet's
+  130-175 MiB (which fetches up to 64 MiB ahead), but takes 4-54 s instead of 0.1-0.23 s, at
+  23-47× the CPU: obstore's file-like turns each small read into a range request.
 - **Metadata from S3 without latency:** 3.8 ms against PyArrow's 2.0 ms. See below.
 - **A single row group locally or from S3 without latency:** PyArrow is 0.8-2.6 ms faster, at
   4-7× the memory.
 
 Across the 54 measured workloads, disco-parquet's default is on the time/CPU/memory Pareto frontier
-in 53 and clearly separated from every rival in 49 (PyArrow 24 and 11, arro3 16 and 13 of its 18).
+in 53 and clearly separated from every rival in 49 (PyArrow 24 and 11, arro3 20 and 17 of its 22).
 See [tables.md](tables.md) for the definitions.
 
 ## Questions
@@ -115,8 +120,8 @@ the row-group size. PyArrow's allocator peaks at 31 MiB but leaves its resident 
 
 ## Not covered
 
-- arro3 has no metadata, column, row-group, dataset, remote-stream or S3-write API, so it has no
-  results for those.
+- arro3 has no metadata, column, row-group or dataset API and can't write to S3 without a shim,
+  so it has no results for those.
 - This run measured defaults on every source, plus PyArrow's other allocators, PyArrow on one
   thread and disco-parquet's lowest limits. The low-memory configurations are in
   [tables.md](tables.md) where they are on the frontier. The other row-group sizes, many-file

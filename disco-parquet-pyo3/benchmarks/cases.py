@@ -374,9 +374,11 @@ class PyArrowLowMemory(PyArrowConfigured):
 class Arro3(Library):
     name = "arro3"
 
-    def _store(self, storage: str, env: Env) -> Any:
+    def _store(self, storage: str, env: Env, stores: Any = None) -> Any:
+        """An HTTP or S3 store, from arro3's own store classes unless `stores` names others."""
         from arro3.io import store as arro3_store  # type: ignore[attr-defined]  # not re-exported in its stub
 
+        arro3_store = stores or arro3_store
         kind = storage_kind(storage)
         if kind == "http":
             return arro3_store.HTTPStore.from_url(env.http[storage], client_options={"allow_http": "true"})
@@ -439,7 +441,17 @@ class Arro3(Library):
     def stream_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         import arro3.io
 
-        open_source = self._source(storage, env, env.file)
+        if storage_kind(storage) in ("http", "s3"):
+            import obstore
+
+            # arro3 has no remote streaming of its own; obstore (by arro3's author) opens a
+            # file-like on a store, which arro3 reads like any other. Its stores are separate
+            # classes from arro3's, so the client is built from the same settings.
+            def open_source() -> Any:
+                store = self._store(storage, env, obstore.store)
+                return obstore.open_reader(store, env.file)
+        else:
+            open_source = self._source(storage, env, env.file)
 
         def run() -> Outcome:
             start = time.perf_counter()
@@ -719,7 +731,8 @@ class Case:
 
 _ARRO3_SOURCES = {
     "read_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
-    "stream_file": {"local", "memory", "bytesio", "pyfile"},
+    # Remote: through obstore's file-like, a third-party adapter like fsspec is for pyarrow.
+    "stream_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
     "write_file": {"local", "bytesio", "pyfile"},
 }
 

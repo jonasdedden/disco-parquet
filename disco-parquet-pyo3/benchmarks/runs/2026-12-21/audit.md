@@ -14,8 +14,12 @@ same release source, not a combination of old and new rankings.
   streamed from remote file wrappers, two used a custom seekable S3 writer, and nine implemented
   datasets in the harness. A list of concurrently fetched tables is not a single assembled
   table. The other 18 use supported calls, including native async whole-file HTTP/S3 and native
-  file-like I/O. Only those 18 remain. PyArrow over HTTP is explicitly the **PyArrow + fsspec**
-  stack, not a claim that PyArrow implements HTTP.
+  file-like I/O.
+- **The rule for adapters:** third-party adapters are allowed, labelled, for both libraries; code
+  written in the harness is not. PyArrow has no HTTP filesystem, so its HTTP rows are the
+  **PyArrow + fsspec** stack. By the same rule the four remote streams are back as
+  **arro3 + obstore** (`obstore.open_reader`, by arro3's author), measured after the main run with
+  the same settings. Schema-as-metadata, the seekable S3 writer shim and the dataset loops stay out.
 - **Remote setup was charged asymmetrically.** `PyArrow._source()` constructed the filesystem
   outside timing. disco-parquet parsed the URL and built a store inside timing. The new primary
   test constructs clients in the timed operations; the separate S3 experiment also compares

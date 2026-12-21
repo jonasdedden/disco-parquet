@@ -10,12 +10,12 @@ The first three columns count results within 5% of the minimum. The last two tes
 
 | Scope | Library | Cases | Wall | CPU | ΔRSS | Pareto | Clear |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Available | disco-parquet | 54 | 37 | 45 | 35 | 53 | 49 |
+| Available | disco-parquet | 54 | 37 | 45 | 31 | 53 | 49 |
 | Available | PyArrow | 54 | 23 | 6 | 5 | 24 | 11 |
-| Available | arro3 | 18 | 0 | 8 | 16 | 16 | 13 |
-| All three | disco-parquet | 18 | 12 | 14 | 4 | 18 | 17 |
-| All three | PyArrow | 18 | 10 | 0 | 0 | 7 | 2 |
-| All three | arro3 | 18 | 0 | 8 | 16 | 16 | 13 |
+| Available | arro3 | 22 | 0 | 8 | 20 | 20 | 17 |
+| All three | disco-parquet | 22 | 16 | 18 | 4 | 22 | 21 |
+| All three | PyArrow | 22 | 10 | 0 | 0 | 7 | 2 |
+| All three | arro3 | 22 | 0 | 8 | 20 | 20 | 17 |
 
 ## By workload · frontier against all tested settings
 
@@ -70,12 +70,16 @@ The first three columns count results within 5% of the minimum. The last two tes
 | pyfile+1ms | arro3 | 4,712.374 | 0.452193 | 30.1 | 202.3 | 3,861 | **Clear** |
 | pyfile+1ms | disco-parquet | 109.745 | 0.090186 | 39.0 | 6.8 | 17 | yes |
 | pyfile+1ms | pyarrow | 95.338 | 0.210151 | 330.1 | 10.9 | 4 | yes |
+| http | arro3 | 4,034.620 | 3.031779 | 47.4 | 192.2 | — | **Clear** |
 | http | disco-parquet | 98.657 | 0.127205 | 172.1 | 17.5 | — | **Clear** |
 | http | pyarrow | 122.430 | 0.236591 | 384.4 | 25.0 | — | no |
+| http+20ms | arro3 | 52,755.813 | 6.084704 | 45.5 | 2241.7 | — | **Clear** |
 | http+20ms | disco-parquet | 231.207 | 0.132096 | 129.7 | 122.1 | — | **Clear** |
 | http+20ms | pyarrow | 291.134 | 0.244339 | 390.9 | 124.4 | — | no |
+| s3 | arro3 | 4,851.476 | 3.141795 | 52.4 | 222.4 | — | **Clear** |
 | s3 | disco-parquet | 108.379 | 0.135908 | 174.9 | 18.4 | — | **Clear** |
 | s3 | pyarrow | 114.360 | 0.228565 | 376.3 | 17.0 | — | no |
+| s3+20ms | arro3 | 54,171.163 | 6.392415 | 47.8 | 2249.4 | — | **Clear** |
 | s3+20ms | disco-parquet | 228.391 | 0.137541 | 145.2 | 114.4 | — | **Clear** |
 | s3+20ms | pyarrow | 261.376 | 0.231945 | 360.2 | 115.2 | — | no |
 

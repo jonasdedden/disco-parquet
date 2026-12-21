@@ -88,8 +88,10 @@ times opening a new remote client as well as opening the file. The servers and p
     store for whole files from HTTP and S3.
   - Local, memory and Python file-like cases use the public APIs directly. `pyfile` is the same
     instrumented binary object for all competitors, not a wrapper around a remote store.
-  - No substitute operations: no dataset loop, schema-as-metadata, remote stream, S3 sink,
-    projection or individual row-group benchmark for arro3.
+  - Streaming from HTTP/S3 goes through `obstore.open_reader`, since arro3 reads remote files
+    only whole: a third-party adapter, as fsspec is for pyarrow's HTTP.
+  - Nothing written in the harness stands in for a missing API: no dataset loop,
+    schema-as-metadata, seekable S3 writer, projection or row-group benchmark for arro3.
 - **disco-parquet:**
   - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
     `storage_options` for HTTP and S3.
