@@ -15,7 +15,7 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
 };
-use disco_parquet_core::parquet::output_sink::{FinishWrite, OutputSink};
+use disco_parquet_core::parquet::output_sink::OutputSink;
 use disco_parquet_core::parquet::parquet_writer::{
     DatasetLocation, DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
 };
@@ -30,65 +30,8 @@ use pyo3::{
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::PyBinaryWrite;
 use std::collections::HashMap;
-use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-
-/// Where a `ParquetFileWriter` writes to: a local file or object store upload, or a binary Python
-/// file-like object. Arrow's 8 KiB buffer is fine for local files, but still sends thousands of
-/// writes across the Python boundary. Batch only those writes, up to a typical Parquet page.
-enum PyFileWriter {
-    Sink(OutputSink),
-    FileLike(std::io::BufWriter<PyBinaryWrite>),
-}
-
-impl Write for PyFileWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Sink(sink) => sink.write(buf),
-            Self::FileLike(file) => file.write(buf),
-        }
-    }
-
-    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        match self {
-            Self::Sink(sink) => sink.write_all(buf),
-            Self::FileLike(file) => file.write_all(buf),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::Sink(sink) => sink.flush(),
-            Self::FileLike(file) => file.flush(),
-        }
-    }
-}
-
-impl FinishWrite for PyFileWriter {
-    fn finish(self) -> Result<(), DiscoParquetError> {
-        match self {
-            Self::Sink(sink) => sink.finish(),
-            // Drain the Rust buffer and propagate errors without closing the caller's file. On an
-            // error, `into_parts` drops the buffer without trying to write it a second time.
-            Self::FileLike(file) => match file.into_inner() {
-                Ok(_) => Ok(()),
-                Err(err) => {
-                    let (err, file) = err.into_parts();
-                    drop(file.into_parts());
-                    Err(err.into())
-                }
-            },
-        }
-    }
-
-    fn discards_on_error(&self) -> bool {
-        match self {
-            Self::Sink(sink) => sink.discards_on_error(),
-            Self::FileLike(_) => false,
-        }
-    }
-}
 
 /// Convert the Python-facing writer keyword arguments into core [`WriterOptions`].
 ///
@@ -325,7 +268,7 @@ fn write_stream(
 ///           is required by the newest Parquet specification.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetFileWriter")]
-pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
+pub struct PyParquetFileWriter(ParquetFileWriter);
 
 /// A writer garbage-collected without `close()` drops its output unfinished, as it always has.
 /// For an object store that means aborting the upload over the network, which must not hold the
@@ -333,18 +276,23 @@ pub struct PyParquetFileWriter(ParquetFileWriter<PyFileWriter>);
 impl Drop for PyParquetFileWriter {
     fn drop(&mut self) {
         if matches!(self.0.is_closed(), Ok(false)) {
-            Python::attach(|py| {
-                // A writer is often collected while an exception propagates (e.g. a failed call on
-                // a temporary). Abandoning can still call into Python, writing out what a
-                // file-like object's buffer holds, which must not run with that exception set.
-                let pending = PyErr::take(py);
-                py.detach(|| drop(self.0.abandon()));
-                if let Some(err) = pending {
-                    err.restore(py);
-                }
-            });
+            abandon_detached(|| drop(self.0.abandon()));
         }
     }
+}
+
+/// Run `abandon` detached, as a dropped writer does.
+fn abandon_detached(abandon: impl FnOnce() + Send) {
+    Python::attach(|py| {
+        // A writer is often collected while an exception propagates (e.g. a failed call on a
+        // temporary). Abandoning can still call into Python, writing out what a file-like object's
+        // buffer holds, which must not run with that exception set.
+        let pending = PyErr::take(py);
+        py.detach(abandon);
+        if let Some(err) = pending {
+            err.restore(py);
+        }
+    });
 }
 
 #[pymethods]
@@ -389,16 +337,16 @@ impl PyParquetFileWriter {
         let output = if let Some(url) = url {
             let (store, path) =
                 store_from_url(url, storage_options.unwrap_or_default()).into_py()?;
-            PyFileWriter::Sink(OutputSink::remote(store, path))
+            OutputSink::remote(store, path)
         } else {
             reject_storage_options(storage_options.as_ref())?;
             match file {
-                PyFileWriterInput::Path(path) => {
-                    PyFileWriter::Sink(OutputSink::create_local(path).into_py()?)
-                }
-                PyFileWriterInput::FileLike(file) => {
-                    PyFileWriter::FileLike(std::io::BufWriter::with_capacity(1024 * 1024, file))
-                }
+                PyFileWriterInput::Path(path) => OutputSink::create_local(path).into_py()?,
+                // Arrow's 8 KiB buffer would still send thousands of writes across the Python
+                // boundary: batch them up to a typical Parquet page.
+                PyFileWriterInput::FileLike(file) => OutputSink::Other(Box::new(
+                    std::io::BufWriter::with_capacity(1024 * 1024, file),
+                )),
             }
         };
         Ok(Self(
@@ -622,16 +570,7 @@ pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
 impl Drop for PyParquetDatasetWriter {
     fn drop(&mut self) {
         if matches!(self.0.is_closed(), Ok(false)) {
-            Python::attach(|py| {
-                // A writer is often collected while an exception propagates (e.g. a failed call on
-                // a temporary). Abandoning can still call into Python, writing out what a
-                // file-like object's buffer holds, which must not run with that exception set.
-                let pending = PyErr::take(py);
-                py.detach(|| drop(self.0.abandon()));
-                if let Some(err) = pending {
-                    err.restore(py);
-                }
-            });
+            abandon_detached(|| drop(self.0.abandon()));
         }
     }
 }
@@ -700,7 +639,7 @@ impl PyParquetDatasetWriter {
             }
         };
         Ok(Self(
-            ParquetDatasetWriter::try_new_at(
+            ParquetDatasetWriter::try_new(
                 location,
                 SchemaRef::new(schema.0),
                 &build_writer_options(
