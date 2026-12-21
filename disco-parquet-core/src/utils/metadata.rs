@@ -29,7 +29,7 @@ pub async fn get_metadata_for_path_async(
 /// Read a local file's footer on a blocking thread, as one dispatch.
 pub(crate) async fn read_local_metadata(path: &Path) -> Result<ParquetMetaData, DiscoParquetError> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || get_metadata_for_file(path)).await?
+    crate::utils::runtime::spawn_blocking(move || get_metadata_for_file(path)).await?
 }
 
 /// Synchronously read the Parquet metadata footer for a local file.

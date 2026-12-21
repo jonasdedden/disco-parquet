@@ -16,7 +16,7 @@ use crate::parquet::record_data_reader::{
 };
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::read_at::SharedReadAt;
-use crate::utils::runtime::{block_on, num_runtime_workers, runtime_handle};
+use crate::utils::runtime::{block_on, num_runtime_workers, runtime_handle, spawn_blocking};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Schema, SchemaRef};
 use futures::{Stream, StreamExt, stream};
@@ -190,7 +190,7 @@ impl FilePlan {
                     Ok(batches)
                 })
             }
-            _ => runtime_handle().spawn_blocking(move || self.read_part_blocking(index)),
+            _ => spawn_blocking(move || self.read_part_blocking(index)),
         };
         AbortOnDropHandle::new(task).await?
     }
@@ -209,9 +209,10 @@ impl FilePlan {
 fn read_plans(
     plans: impl Stream<Item = Result<Arc<FilePlan>, DiscoParquetError>>,
     limit: usize,
+    read_ahead_bytes: u64,
     mut each: impl FnMut(&FilePlan, ReadBatches) -> Result<(), DiscoParquetError>,
 ) -> Result<(), DiscoParquetError> {
-    let budget = read_ahead_budget(limit);
+    let budget = read_ahead_budget(read_ahead_bytes, limit);
     block_on(async {
         let parts = plans
             .flat_map(|plan| match plan {
@@ -249,13 +250,14 @@ impl ParquetFile {
     /// [`table_batch_size`].
     pub fn read_all(&self, options: ReadOptions) -> Result<ReadBatches, DiscoParquetError> {
         let options = Arc::new(options);
+        let requested = self.limits.max_concurrent_io_ops;
         let (source, metadata, limit) = match &self.source {
             FileSource::Local(path) => {
                 let (file, metadata) = open_local(path, Some(&self.footer))?;
                 (
                     PartSource::Local(file),
                     metadata,
-                    local_decodes(MAX_LOCAL_DECODES),
+                    local_decodes(requested.unwrap_or(MAX_LOCAL_DECODES)),
                 )
             }
             FileSource::Reader { reader, .. } => {
@@ -264,7 +266,7 @@ impl ParquetFile {
                 (
                     source,
                     footer.metadata.clone(),
-                    local_decodes(MAX_LOCAL_DECODES),
+                    local_decodes(requested.unwrap_or(MAX_LOCAL_DECODES)),
                 )
             }
             FileSource::Remote { store, path, .. } => {
@@ -275,7 +277,11 @@ impl ParquetFile {
                     path: ObjectStorePath::from(path.as_str()),
                     footer,
                 };
-                (source, metadata, READ_AHEAD_ROW_GROUPS)
+                (
+                    source,
+                    metadata,
+                    requested.unwrap_or(READ_AHEAD_ROW_GROUPS).max(1),
+                )
             }
         };
         // Twice as many parts as decoders evens out row groups of different sizes.
@@ -291,10 +297,16 @@ impl ParquetFile {
             return plan.finish(plan.read_part_blocking(0)?);
         }
         let mut result = None;
-        read_plans(stream::iter([Ok(Arc::new(plan))]), limit, |_, read| {
-            result = Some(read);
-            Ok(())
-        })?;
+        let bytes = self.limits.read_ahead_bytes;
+        read_plans(
+            stream::iter([Ok(Arc::new(plan))]),
+            limit,
+            bytes,
+            |_, read| {
+                result = Some(read);
+                Ok(())
+            },
+        )?;
         Ok(result.expect("the plan of the file was read"))
     }
 }
@@ -326,7 +338,7 @@ impl ParquetDataset {
             .map(|path| {
                 let options = Arc::clone(&options);
                 let task = match &self.source {
-                    DatasetSource::Local(_) => runtime_handle().spawn_blocking(move || {
+                    DatasetSource::Local(_) => spawn_blocking(move || {
                         let (file, metadata) = open_local(&path, None)?;
                         let source = PartSource::Local(file);
                         Ok::<_, DiscoParquetError>(FilePlan::new(
@@ -360,7 +372,7 @@ impl ParquetDataset {
 
         let mut schema: Option<SchemaRef> = None;
         let mut batches = Vec::new();
-        read_plans(plans, limit, |plan, read| {
+        read_plans(plans, limit, self.read_ahead_bytes, |plan, read| {
             match &schema {
                 None => schema = Some(read.schema),
                 Some(expected) if *expected != read.schema => {

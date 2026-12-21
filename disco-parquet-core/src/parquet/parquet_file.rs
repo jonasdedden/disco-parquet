@@ -1,5 +1,5 @@
 use crate::errors::DiscoParquetError;
-use crate::parquet::push_reader::{Tail, read_remote_footer};
+use crate::parquet::push_reader::{READ_AHEAD_BYTES, Tail, read_remote_footer};
 use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
@@ -74,9 +74,35 @@ impl FileFooter {
     }
 }
 
+/// How much a read of a [`ParquetFile`] does and holds at once. The defaults favour speed.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadLimits {
+    /// Row groups [`ParquetFile::read_all`] reads and decodes at once. `None`: up to
+    /// [`crate::parquet::table_reader::MAX_LOCAL_DECODES`] for local data,
+    /// [`crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS`] for a remote file.
+    pub max_concurrent_io_ops: Option<usize>,
+    /// Decoded batches iteration buffers ahead of the caller. `None`: 1, and 2 for a remote file.
+    /// 0 decodes a local file on the caller's thread.
+    pub read_ahead_batches: Option<usize>,
+    /// Bytes of upcoming row groups fetched ahead of decoding from a remote file, in addition to
+    /// the row group being decoded.
+    pub read_ahead_bytes: u64,
+}
+
+impl Default for ReadLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_io_ops: None,
+            read_ahead_batches: None,
+            read_ahead_bytes: READ_AHEAD_BYTES,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ParquetFile {
     pub source: FileSource,
+    pub limits: ReadLimits,
     /// Also shared by remote iterators, which read the footer lazily on a worker.
     pub(crate) footer: Arc<OnceLock<FileFooter>>,
     /// The URL the file was opened from, if it was, to show as its source.
@@ -92,6 +118,7 @@ impl ParquetFile {
         }
         Ok(Self {
             source: FileSource::Local(source),
+            limits: ReadLimits::default(),
             footer: Arc::default(),
             url: None,
         })
@@ -105,6 +132,7 @@ impl ParquetFile {
                 path: remote.path,
                 content_length: remote.content_length,
             },
+            limits: ReadLimits::default(),
             footer: Arc::default(),
             url: None,
         }
@@ -142,6 +170,7 @@ impl ParquetFile {
                 reader,
                 name: name.into(),
             },
+            limits: ReadLimits::default(),
             footer: Arc::default(),
             url: None,
         }

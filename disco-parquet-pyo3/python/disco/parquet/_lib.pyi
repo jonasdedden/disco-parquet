@@ -328,13 +328,15 @@ class ParquetDataset:
             of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
             to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
             its share of memory; 0 reads one file after another. For a URL `source`, open files
-            share 64 MiB of row-group read-ahead, in addition to each file's current row group and
-            decoded batches.
+            share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
+            group and decoded batches.
         read_ahead_batches: How many decoded batches to buffer per open file ahead of the
             consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
             0 decodes a local dataset's files on the consumer's thread.
+        read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
+            the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
     """
-    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ..., read_ahead_bytes: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -446,9 +448,9 @@ class ParquetDatasetWriter:
     the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
     multiple `.write_batch` calls.
 
-    Part files are encoded on threads of their own, two at once, while you produce the next
-    batches. A failure while encoding or writing a file, such as a full disk, is therefore raised by a
-    later `.write_batch` or by `.close()`.
+    Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
+    produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+    therefore raised by a later `.write_batch` or by `.close()`.
 
     Finalizing the writer can lead to the last row group and/or file having less than expected rows,
     if you didn't write enough rows to allow for this.
@@ -545,6 +547,12 @@ class ParquetDatasetWriter:
             `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
             sidecar is only written once every part file has been finalised successfully, so a
             failed write leaves none behind.
+        max_concurrent_files: How many part files to encode at once, each on a thread of its own and
+            each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
+            write faster on enough cores.
+        max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
+            an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+            save memory on fast networks; higher values help over slow, long-distance links.
     """
     def __enter__(self, /) -> ParquetDatasetWriter: ...
     def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
@@ -552,7 +560,7 @@ class ParquetDatasetWriter:
         Closes the writer. When the block raised, an object store upload is aborted instead of
         completed, so that no partial object becomes visible; a local file is finalised as usual.
         """
-    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ...) -> ParquetDatasetWriter: ...
+    def __new__(cls, /, directory: str | PathLike[str], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., target_rows_per_file: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, filename_index_digits: SupportsIndex | None = None, num_expected_files: SupportsIndex | None = None, metadata_sidecar_file: str | bool = ..., max_concurrent_files: SupportsIndex = ..., max_concurrent_io_ops: SupportsIndex = ...) -> ParquetDatasetWriter: ...
     def close(self, /) -> None:
         """
         Close this dataset writer. Will finalize the last (i.e. currently open) file of the dataset
@@ -645,8 +653,15 @@ class ParquetFile:
             "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
             `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
             given here are read from the environment. Not allowed for any other `source`.
+        max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
+            its share of memory while it is decoded. Defaults to 4 for a local file (also the most
+            it uses) and to 8 for a URL; 1 reads one row group after another.
+        read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
+            Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+        read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
+            current one is decoded, in addition to that row group. Defaults to 64 MiB.
     """
-    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None) -> ParquetFile: ...
+    def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     def clear_metadata_cache(self, /) -> None:
@@ -870,6 +885,9 @@ class ParquetFileWriter:
               read by more readers, but potentially lose information in the process, for example by
               renaming the internal field names of `List` and `Map` types if necessary to match what
               is required by the newest Parquet specification.
+        max_concurrent_io_ops: How many parts of 10 MiB to upload at once when writing to an object
+            store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+            save memory on fast networks; higher values help over slow, long-distance links.
     """
     def __enter__(self, /) -> ParquetFileWriter: ...
     def __exit__(self, /, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
@@ -877,7 +895,7 @@ class ParquetFileWriter:
         Closes the writer. When the block raised, an object store upload is aborted instead of
         completed, so that no partial object becomes visible; a local file is finalised as usual.
         """
-    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None) -> ParquetFileWriter: ...
+    def __new__(cls, /, file: str | PathLike[str] | SupportsWrite[bytes], schema: Schema | ArrowSchemaExportable, *, storage_options: dict[str, str] | None = None, writer_version: WriterVersion = ..., target_rows_per_row_group: SupportsIndex = ..., column_compression: dict[str | Sequence[str], Compression | str] | None = None, compression: Compression | str | None = ..., statistics_enabled: EnabledStatistics | None = None, statistics_truncate_length: SupportsIndex | None = ..., column_index_truncate_length: SupportsIndex | None = ..., data_page_size_limit: SupportsIndex | None = None, dictionary_page_size_limit: SupportsIndex | None = None, coerce_types: bool | None = None, max_concurrent_io_ops: SupportsIndex = ...) -> ParquetFileWriter: ...
     def close(self, /) -> None:
         """
         Close this file.

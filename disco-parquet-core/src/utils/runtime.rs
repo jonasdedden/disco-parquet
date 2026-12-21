@@ -2,6 +2,20 @@ use std::sync::OnceLock;
 use tokio::runtime::Runtime;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static IDLE_HOOK: OnceLock<fn()> = OnceLock::new();
+
+/// Set what a thread of the runtime runs when it runs out of work: the Python bindings return the
+/// memory the thread's allocator heap holds freed, which would otherwise stay with the idle
+/// thread. Takes effect only if set before the runtime is first used.
+pub fn set_idle_hook(hook: fn()) {
+    let _ = IDLE_HOOK.set(hook);
+}
+
+fn idle() {
+    if let Some(hook) = IDLE_HOOK.get() {
+        hook();
+    }
+}
 
 /// The shared runtime, with tokio's default of one worker thread per CPU, or as many as the
 /// `TOKIO_WORKER_THREADS` environment variable says. Remote files are decoded on it, so this is
@@ -9,6 +23,7 @@ static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
+            .on_thread_park(idle)
             .enable_all()
             .build()
             .expect("failed to build tokio runtime")
@@ -17,6 +32,18 @@ fn runtime() -> &'static Runtime {
 
 pub fn runtime_handle() -> tokio::runtime::Handle {
     runtime().handle().clone()
+}
+
+/// Run blocking `work` on the runtime's blocking pool, then let the thread return its freed
+/// memory, see [`set_idle_hook`].
+pub fn spawn_blocking<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+) -> tokio::task::JoinHandle<R> {
+    runtime().spawn_blocking(move || {
+        let result = work();
+        idle();
+        result
+    })
 }
 
 pub fn num_runtime_workers() -> usize {

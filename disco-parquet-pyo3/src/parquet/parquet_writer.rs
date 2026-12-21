@@ -15,9 +15,10 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
     DEFAULT_WRITER_VERSION,
 };
-use disco_parquet_core::parquet::output_sink::OutputSink;
+use disco_parquet_core::parquet::output_sink::{DEFAULT_MAX_CONCURRENT_UPLOADS, OutputSink};
 use disco_parquet_core::parquet::parquet_writer::{
-    DatasetLocation, DatasetWriterOptions, ParquetDatasetWriter, ParquetFileWriter, WriterOptions,
+    DEFAULT_MAX_CONCURRENT_FILES, DatasetLocation, DatasetWriterOptions, ParquetDatasetWriter,
+    ParquetFileWriter, WriterOptions,
 };
 use disco_parquet_core::storage::{is_url, store_from_url};
 #[cfg(feature = "experimental-inspect")]
@@ -266,6 +267,9 @@ fn write_stream(
 ///           read by more readers, but potentially lose information in the process, for example by
 ///           renaming the internal field names of `List` and `Map` types if necessary to match what
 ///           is required by the newest Parquet specification.
+///     max_concurrent_io_ops: How many parts of 10 MiB to upload at once when writing to an object
+///         store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+///         save memory on fast networks; higher values help over slow, long-distance links.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetFileWriter")]
 pub struct PyParquetFileWriter(ParquetFileWriter);
@@ -313,6 +317,7 @@ impl PyParquetFileWriter {
         data_page_size_limit = None,
         dictionary_page_size_limit = None,
         coerce_types = None,
+        max_concurrent_io_ops = DEFAULT_MAX_CONCURRENT_UPLOADS,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn try_new(
@@ -329,6 +334,7 @@ impl PyParquetFileWriter {
         data_page_size_limit: Option<NonZeroUsize>,
         dictionary_page_size_limit: Option<NonZeroUsize>,
         coerce_types: Option<bool>,
+        max_concurrent_io_ops: NonZeroUsize,
     ) -> PyResult<Self> {
         let url = match &file {
             PyFileWriterInput::Path(path) => path.to_str().filter(|text| is_url(text)),
@@ -337,7 +343,7 @@ impl PyParquetFileWriter {
         let output = if let Some(url) = url {
             let (store, path) =
                 store_from_url(url, storage_options.unwrap_or_default()).into_py()?;
-            OutputSink::remote(store, path)
+            OutputSink::remote(store, path, max_concurrent_io_ops)
         } else {
             reject_storage_options(storage_options.as_ref())?;
             match file {
@@ -463,9 +469,9 @@ impl PyParquetFileWriter {
 /// the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
 /// multiple `.write_batch` calls.
 ///
-/// Part files are encoded on threads of their own, two at once, while you produce the next
-/// batches. A failure while encoding or writing a file, such as a full disk, is therefore raised by a
-/// later `.write_batch` or by `.close()`.
+/// Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
+/// produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+/// therefore raised by a later `.write_batch` or by `.close()`.
 ///
 /// Finalizing the writer can lead to the last row group and/or file having less than expected rows,
 /// if you didn't write enough rows to allow for this.
@@ -562,6 +568,12 @@ impl PyParquetFileWriter {
 ///         `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
 ///         sidecar is only written once every part file has been finalised successfully, so a
 ///         failed write leaves none behind.
+///     max_concurrent_files: How many part files to encode at once, each on a thread of its own and
+///         each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
+///         write faster on enough cores.
+///     max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
+///         an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
+///         save memory on fast networks; higher values help over slow, long-distance links.
 #[pyclass(module = "disco.parquet")]
 #[pyo3(name = "ParquetDatasetWriter")]
 pub struct PyParquetDatasetWriter(ParquetDatasetWriter);
@@ -607,6 +619,8 @@ impl PyParquetDatasetWriter {
         filename_index_digits = None,
         num_expected_files = None,
         metadata_sidecar_file = PyUseMetadataFileParam::Bool(false),
+        max_concurrent_files = DEFAULT_MAX_CONCURRENT_FILES,
+        max_concurrent_io_ops = DEFAULT_MAX_CONCURRENT_UPLOADS,
     ))]
     fn try_new(
         directory: PyDatasetSource,
@@ -626,6 +640,8 @@ impl PyParquetDatasetWriter {
         filename_index_digits: Option<usize>,
         num_expected_files: Option<usize>,
         metadata_sidecar_file: PyUseMetadataFileParam,
+        max_concurrent_files: NonZeroUsize,
+        max_concurrent_io_ops: NonZeroUsize,
     ) -> PyResult<Self> {
         let location = match directory {
             PyDatasetSource::Url(url) => {
@@ -658,6 +674,8 @@ impl PyParquetDatasetWriter {
                     target_rows_per_file,
                     filename_index_digits,
                     num_expected_files,
+                    max_concurrent_files,
+                    max_concurrent_io_ops,
                 },
             )
             .and_then(|writer| {

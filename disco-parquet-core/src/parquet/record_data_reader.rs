@@ -1,7 +1,7 @@
-use crate::parquet::push_reader::{PushReader, READ_AHEAD_BYTES, ReadAhead};
+use crate::parquet::push_reader::{PushReader, ReadAhead};
 use crate::utils::fileutils::{FileReader, key_from_path};
 use crate::utils::read_at::SharedReadAt;
-use crate::utils::runtime::{block_on, runtime_handle};
+use crate::utils::runtime::{block_on, runtime_handle, spawn_blocking};
 use crate::{
     errors::DiscoParquetError,
     parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES},
@@ -141,8 +141,8 @@ pub struct DatasetRecordBatchIterator {
     prefetch_files: usize,
     /// Number of decoded batches to buffer per open file ahead of the consumer.
     read_ahead_batches: usize,
-    /// The read-ahead budget of each open remote file: the open files share
-    /// [`READ_AHEAD_BYTES`].
+    /// The read-ahead budget of each open remote file: the open files share the dataset's
+    /// `read_ahead_bytes`.
     budget: u64,
     /// An error captured during prefetch that `next_reader` will surface on its next call.
     prefetch_error: Option<DiscoParquetError>,
@@ -529,10 +529,10 @@ impl<'a> RemoteDecoder<'a> {
     }
 }
 
-/// Divide speculative reads among open files instead of multiplying 64 MiB by up to 100.
+/// Divide speculative reads among open files instead of multiplying `bytes` by up to 100.
 /// Every active decoder can still fetch the row group it needs to make progress.
-pub(crate) fn read_ahead_budget(files: usize) -> u64 {
-    READ_AHEAD_BYTES / files.max(1) as u64
+pub(crate) fn read_ahead_budget(bytes: u64, files: usize) -> u64 {
+    bytes / files.max(1) as u64
 }
 
 impl RemoteFileRecordBatchReader {
@@ -622,7 +622,7 @@ impl BackgroundFileReader {
         // the consumer takes it, and only then decodes the next one.
         let (sender, receiver) = std_mpsc::sync_channel(read_ahead_batches.max(1) - 1);
         // The thread ends once the file is read, or at its next send after the consumer is gone.
-        drop(runtime_handle().spawn_blocking(move || {
+        drop(spawn_blocking(move || {
             for batch in reader.by_ref() {
                 let failed = batch.is_err();
                 if sender.send(Some(batch)).is_err() || failed {
@@ -704,9 +704,20 @@ impl ParquetFile {
                 let (file, metadata) = open_local(path, Some(&self.footer))?;
                 let reader = LocalFileRecordBatchReader::new(file, metadata, options)?;
                 // Decode the next batch while the caller works on this one.
-                Ok(FileRecordBatchIterator::Background(
-                    BackgroundFileReader::new(path.clone(), reader, DEFAULT_READ_AHEAD_BATCHES),
-                ))
+                Ok(
+                    match self
+                        .limits
+                        .read_ahead_batches
+                        .unwrap_or(DEFAULT_READ_AHEAD_BATCHES)
+                    {
+                        0 => FileRecordBatchIterator::Local(reader),
+                        batches => FileRecordBatchIterator::Background(BackgroundFileReader::new(
+                            path.clone(),
+                            reader,
+                            batches,
+                        )),
+                    },
+                )
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
@@ -730,9 +741,9 @@ impl ParquetFile {
                     Arc::clone(&self.footer),
                     // A standalone stream can double-buffer without multiplying the cost
                     // across files. With one slot the producer must yield after every batch.
-                    2,
+                    self.limits.read_ahead_batches.unwrap_or(2),
                     options,
-                    READ_AHEAD_BYTES,
+                    self.limits.read_ahead_bytes,
                 ),
             )),
         }
@@ -843,6 +854,7 @@ impl ParquetDataset {
         };
         let parquet_paths = self.traverse()?;
         let budget = read_ahead_budget(
+            self.read_ahead_bytes,
             self.prefetch_files
                 .saturating_add(1)
                 .min(parquet_paths.len()),

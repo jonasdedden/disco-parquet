@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Arguments to trade speed for memory, each defaulting to the current behaviour:
+  - `ParquetFile(max_concurrent_io_ops=...)`: how many row groups `read()` reads and decodes at
+    once (4 locally, 8 for a URL), as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_batches=...)`: decoded batches `read_row_batches()` buffers ahead,
+    as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_bytes=...)` and `ParquetDataset(read_ahead_bytes=...)`: how much of
+    the upcoming row groups a URL source fetches ahead (64 MiB).
+  - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
+    parts of a file upload to an object store at once (8).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+
+  With all of them at their lowest, reading a remote file takes about half the memory, at two to
+  three times the time.
+
 - `write_table(table)` and `write(data)` on `ParquetFileWriter` and `ParquetDatasetWriter`, as on
   pyarrow's `ParquetWriter`. `write_table` takes a `pyarrow.Table` or any Arrow stream
   (`__arrow_c_stream__`: a `RecordBatchReader`, a polars DataFrame, arro3 objects, ...) and writes
@@ -142,11 +156,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Remote files are decoded on as many threads as there are CPUs (or `TOKIO_WORKER_THREADS`),
   rather than on 2, so that the files of a dataset are decoded in parallel. Reading 8 files of 11 MiB from S3 went from 83 ms to
   40 ms.
-- The extension allocates with mimalloc. With glibc's allocator, memory allocated on one thread
-  and freed on another spread over per-thread arenas: reading one 90 MiB file from S3 on more
-  threads took 145 ms and 148 MiB at peak, with mimalloc 97 ms and 24 MiB. Most local reads are
-  faster too, column reads by half; reading through a Python file-like whose `readinto` calls
-  `os.preadv` is about 15% slower.
+- Built with the `mimalloc` feature (`maturin build --release --features mimalloc`), the extension
+  allocates with mimalloc rather than the system allocator. Reading a whole file locally takes up
+  to a quarter less time, column reads from S3 a sixth; streaming, writing and reading over high
+  latency take about the same. Peak memory is 1.5 to 2.5 times higher, as mimalloc keeps freed
+  memory around for reuse: reading a file locally 258 → 413 MiB, writing one 28 → 70 MiB.
+  Idle runtime threads hand the memory others freed into their mimalloc heaps back, rather than
+  keeping it until they next allocate. Published wheels keep the system allocator.
 - `ParquetDataset.read()` reads the files of a remote dataset concurrently, up to
   `max_concurrent_io_ops` (100 by default) at once, each on its own task, rather than one after
   the other (#29). Only that many tasks are scheduled at once and they share 64 MiB of
