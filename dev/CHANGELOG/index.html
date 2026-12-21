@@ -2271,6 +2271,15 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>The batch iterators of <code>read_row_batches()</code> can be iterated, and exported with
+  <code>__arrow_c_stream__</code>, from any thread. Before, using one outside the thread that created it
+  panicked.</li>
+<li>Footer statistics of string, binary and unsigned integer columns are no longer reported if they
+  are only in the deprecated <code>min</code>/<code>max</code> fields: old writers computed those with a signed
+  comparison, so they can be wrong. pyarrow withholds them as well. Decimal statistics wider than
+  128 bits are no longer truncated.</li>
+<li>The <code>_metadata</code> sidecar writer no longer keeps every part file's page index in memory until
+  <code>close()</code>.</li>
 <li><code>ParquetFile.read()</code>, <code>ParquetFile.read_row_groups()</code> and <code>ParquetDataset.read()</code> decode the row
   groups of a file, and the files of a local dataset, in parallel (up to four at once locally,
   eight for a remote file), so that a single large file no longer decodes on one thread. Set
@@ -2387,6 +2396,8 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>ParquetFile.read_row_group()</code> with a <code>row_selection</code> that selects no rows returns an empty table
+  with the file's schema, as <code>read()</code> does, instead of raising.</li>
 <li>A <code>bytes</code> argument to <code>ParquetFile(...)</code> is now read as the file's contents. Before, it was
   taken as a path (via <code>os.fspath</code>); pass a <code>str</code> or <code>pathlib.Path</code> for that instead.</li>
 <li><strong>Breaking change</strong>: <code>ParquetFile.from_s3</code>, <code>ParquetDataset.from_s3</code> and <code>S3Config</code> are gone:

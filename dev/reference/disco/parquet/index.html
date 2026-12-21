@@ -2202,7 +2202,7 @@ are used in place; other buffers, which could change later, are copied once, her
 seekable file-like object is read on demand, as <code>pyarrow</code> reads one: only the footer
 and the column chunks a read needs, so it must stay open while the <code>ParquetFile</code> is
 used, and its position is moved by every read. A file-like object that cannot seek
-is read completely, here, from its start. A text-mode stream or one that cannot be
+is read completely, here, from its current position. A text-mode stream or one that cannot be
 read raises <code>TypeError</code>, a closed file <code>ValueError</code>.</p>
               </div>
             </td>
@@ -2854,7 +2854,8 @@ during execution.</p>
     <div class="doc doc-contents ">
 
         <p>Read the given row groups as one <code>pyarrow.Table</code>, like
-<code>pyarrow.parquet.ParquetFile.read_row_groups</code>. The same as <code>read(row_group_ids=...)</code>.</p>
+<code>pyarrow.parquet.ParquetFile.read_row_groups</code>. The same as <code>read(row_group_ids=...)</code>; see
+<code>read</code> for the other arguments.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2882,75 +2883,6 @@ during execution.</p>
             </td>
             <td>
                 <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>column_names</code>
-            </td>
-            <td>
-                  <code><span title="_typeshed.SupportsGetItem">SupportsGetItem</span>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An optional list of column names to load. Defaults to None, which means
-every column is loaded.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>schema</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-external" title="pyarrow.Schema" href="https://arrow.apache.org/docs/python/generated/pyarrow.Schema.html#pyarrow.Schema">Schema</a> | <a class="autorefs autorefs-internal" title="            ArrowSchemaExportable (disco.parquet.protocols.ArrowSchemaExportable)" href="protocols/#disco.parquet.protocols.ArrowSchemaExportable">ArrowSchemaExportable</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An optional schema to which to coerce the data, if possible. In the
-case that the explicit schema differs in unresolvable ways from the contents of
-the actual file's data, this will result in a SchemaCoercionError.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>row_selection</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelection (disco.parquet._lib.RowSelection)" href="#disco.parquet.RowSelection">RowSelection</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An optional RowSelection to specify which rows to read, relative to the
-concatenation of the row groups in <code>row_group_ids</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>row_selection_policy</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            disco.parquet.RowSelectionPolicy (disco.parquet._lib.RowSelectionPolicy)" href="#disco.parquet.RowSelectionPolicy">RowSelectionPolicy</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>[Experimental] Configure how row selections should be materialised
-during execution.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
             </td>
           </tr>
       </tbody>
@@ -3621,12 +3553,6 @@ the start of each file.</p>
 
 
         <p>Batched iterator over pyarrow RecordBatch objects for Parquet Files.</p>
-<p>Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-(<code>__arrow_c_stream__</code>), so it can be handed directly to anything that consumes Arrow streams,
-e.g. <code>pyarrow.RecordBatchReader.from_stream(...)</code>, <code>pyarrow.table(...)</code> or
-<code>polars.from_arrow(...)</code>, without a Python-level loop. Exporting the stream consumes the
-iterator: the stream yields the batches not yet pulled with <code>next()</code>, and the iterator itself
-cannot be used anymore afterwards.</p>
 
 
 
@@ -3664,10 +3590,9 @@ cannot be used anymore afterwards.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The schema of the batches this iterator yields, after column projection and <code>schema=</code>
-coercion.</p>
-<p>Available before the first batch is pulled; for a remote file without <code>schema=</code> this reads
-the footer if it is not cached yet.</p>
+        <p>The schema of the batches this iterator yields, after column projection and
+<code>schema=</code> coercion, known before the first batch is pulled. For a dataset without
+<code>schema=</code>, the schema of the first file still to be read (empty without files).</p>
 
     </div>
 
@@ -3700,12 +3625,6 @@ the footer if it is not cached yet.</p>
 
 
         <p>Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.</p>
-<p>Besides being a Python iterator, it implements the Arrow PyCapsule stream interface
-(<code>__arrow_c_stream__</code>), so it can be handed directly to anything that consumes Arrow streams,
-e.g. <code>pyarrow.RecordBatchReader.from_stream(...)</code>, <code>pyarrow.table(...)</code> or
-<code>polars.from_arrow(...)</code>, without a Python-level loop. Exporting the stream consumes the
-iterator: the stream yields the batches not yet pulled with <code>next()</code>, and the iterator itself
-cannot be used anymore afterwards.</p>
 
 
 
@@ -3743,11 +3662,9 @@ cannot be used anymore afterwards.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The schema of the batches this iterator yields, after column projection and <code>schema=</code>
-coercion.</p>
-<p>Available before the first batch is pulled. Without <code>schema=</code>, this is the schema of the
-first file still to be read, which is the schema of every batch as long as the files of the
-dataset agree; a dataset without files has an empty schema.</p>
+        <p>The schema of the batches this iterator yields, after column projection and
+<code>schema=</code> coercion, known before the first batch is pulled. For a dataset without
+<code>schema=</code>, the schema of the first file still to be read (empty without files).</p>
 
     </div>
 
@@ -6888,12 +6805,9 @@ column chunks' <code>total_compressed_size</code>.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Compression codec of the column chunk, spelled as pyarrow spells it: <code>"UNCOMPRESSED"</code>,
-<code>"SNAPPY"</code>, <code>"GZIP"</code>, <code>"LZO"</code>, <code>"BROTLI"</code>, <code>"LZ4"</code> (the <code>LZ4_RAW</code> codec), <code>"ZSTD"</code>, or
-<code>"LZ4_LEGACY"</code> for the deprecated Hadoop-framed <code>LZ4</code> codec, which pyarrow calls
-<code>"UNKNOWN"</code>.</p>
-<p>Unlike <code>ParquetMetadata.column_compression</code>, which names codecs as <code>Compression</code> does
-(lowercase, <code>"uncompressed"</code>, <code>"lz4"</code>, <code>"lz4_legacy"</code>, ...).</p>
+        <p>Compression codec of the column chunk, spelled as pyarrow spells it (<code>"SNAPPY"</code>, <code>"LZ4"</code>
+for <code>LZ4_RAW</code>, ...), except for the deprecated Hadoop-framed <code>LZ4</code>: <code>"LZ4_LEGACY"</code>, where
+pyarrow says <code>"UNKNOWN"</code>. The names of <code>Compression</code>, in upper case.</p>
 
     </div>
 
