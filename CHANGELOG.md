@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Arguments to trade speed for memory, each defaulting to the current behaviour:
+  - `ParquetFile(max_concurrent_io_ops=...)`: how many row groups `read()` reads and decodes at
+    once (4 locally, 8 for a URL), as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_batches=...)`: decoded batches `read_row_batches()` buffers ahead,
+    as `ParquetDataset` already had.
+  - `ParquetFile(read_ahead_bytes=...)` and `ParquetDataset(read_ahead_bytes=...)`: how much of
+    the upcoming row groups a URL source fetches ahead (64 MiB).
+  - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
+    parts of a file upload to an object store at once (8).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+
+  With all of them at their lowest, reading a remote file takes about half the memory, at two to
+  three times the time.
+
 - `write_table(table)` and `write(data)` on `ParquetFileWriter` and `ParquetDatasetWriter`, as on
   pyarrow's `ParquetWriter`. `write_table` takes a `pyarrow.Table` or any Arrow stream
   (`__arrow_c_stream__`: a `RecordBatchReader`, a polars DataFrame, arro3 objects, ...) and writes
@@ -105,6 +119,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Idle runtime threads return the memory other threads freed into their allocator heaps, instead
+  of keeping it until they next allocate. Reading and streaming from object stores peaks 10–33%
+  lower, at the same speed.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.

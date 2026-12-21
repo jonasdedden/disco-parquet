@@ -19,6 +19,7 @@ use disco_parquet_core::parquet::constants::{
     DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
+use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 
 /// Reader for a directory of parquet files (a parquet dataset).
 ///
@@ -67,11 +68,13 @@ use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
 ///         of the one being consumed, each on its own thread. Defaults to 4 for a URL `source`, and
 ///         to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
 ///         its share of memory; 0 reads one file after another. For a URL `source`, open files
-///         share 64 MiB of row-group read-ahead, in addition to each file's current row group and
-///         decoded batches.
+///         share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
+///         group and decoded batches.
 ///     read_ahead_batches: How many decoded batches to buffer per open file ahead of the
 ///         consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
 ///         0 decodes a local dataset's files on the consumer's thread.
+///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
+///         the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetDataset")]
 pub struct PyParquetDataset(pub ParquetDataset);
@@ -127,7 +130,9 @@ impl PyParquetDataset {
         max_concurrent_io_ops=DEFAULT_MAX_CONCURRENT_IO_OPS,
         prefetch_files=None,
         read_ahead_batches=DEFAULT_READ_AHEAD_BATCHES,
+        read_ahead_bytes=READ_AHEAD_BYTES,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         source: PyDatasetSource,
         storage_options: Option<HashMap<String, String>>,
@@ -136,25 +141,24 @@ impl PyParquetDataset {
         max_concurrent_io_ops: usize,
         prefetch_files: Option<usize>,
         read_ahead_batches: usize,
+        read_ahead_bytes: u64,
     ) -> PyResult<Self> {
-        match source {
-            PyDatasetSource::Url(url) => Ok(Self(
-                ParquetDataset::from_url(
-                    &url,
-                    storage_options.unwrap_or_default(),
-                    max_concurrent_io_ops,
-                    exclude_files.map(|names| {
-                        names
-                            .iter()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .collect()
-                    }),
-                    UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
-                    prefetch_files.unwrap_or(DEFAULT_PREFETCH_FILES),
-                    read_ahead_batches,
-                )
-                .into_py()?,
-            )),
+        let mut dataset = match source {
+            PyDatasetSource::Url(url) => ParquetDataset::from_url(
+                &url,
+                storage_options.unwrap_or_default(),
+                max_concurrent_io_ops,
+                exclude_files.map(|names| {
+                    names
+                        .iter()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .collect()
+                }),
+                UseMetadataFileParam::from(metadata_sidecar_file).file_name(),
+                prefetch_files.unwrap_or(DEFAULT_PREFETCH_FILES),
+                read_ahead_batches,
+            )
+            .into_py()?,
             PyDatasetSource::Path(path) => {
                 reject_storage_options(storage_options.as_ref())?;
                 let mut dataset = ParquetDataset::new(
@@ -168,9 +172,11 @@ impl PyParquetDataset {
                     dataset.prefetch_files = prefetch_files;
                 }
                 dataset.read_ahead_batches = read_ahead_batches;
-                Ok(Self(dataset))
+                dataset
             }
-        }
+        };
+        dataset.read_ahead_bytes = read_ahead_bytes;
+        Ok(Self(dataset))
     }
 
     /// Given a parquet directory, return a batched iterator over batches of rows

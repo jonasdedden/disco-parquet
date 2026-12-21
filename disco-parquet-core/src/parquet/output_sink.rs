@@ -8,9 +8,13 @@ use object_store::ObjectStore;
 use object_store::buffered::BufWriter;
 use object_store::path::Path;
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
+
+/// The default of `max_concurrent_io_ops` for uploads: object_store's own default.
+pub const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 /// An output file, which has to be told with [`Self::finish`] when it is complete.
 pub enum OutputSink {
@@ -51,10 +55,18 @@ impl OutputSink {
         })
     }
 
-    /// Upload to `path` in `store`. Nothing is visible there until [`Self::finish`].
-    pub fn remote(store: Arc<dyn ObjectStore>, path: Path) -> Self {
+    /// Upload to `path` in `store`, with up to `max_concurrent_io_ops` parts of 10 MiB in flight.
+    /// Nothing is visible there until [`Self::finish`].
+    pub fn remote(
+        store: Arc<dyn ObjectStore>,
+        path: Path,
+        max_concurrent_io_ops: NonZeroUsize,
+    ) -> Self {
         Self::Remote {
-            writer: Some(Box::new(BufWriter::new(store, path.clone()))),
+            writer: Some(Box::new(
+                BufWriter::new(store, path.clone())
+                    .with_max_concurrency(max_concurrent_io_ops.get()),
+            )),
             path,
         }
     }
@@ -159,7 +171,11 @@ mod tests {
     fn small_object_is_only_visible_after_finish() {
         let store = store();
         let path = Path::from("a/b.bin");
-        let mut sink = OutputSink::remote(Arc::clone(&store), path.clone());
+        let mut sink = OutputSink::remote(
+            Arc::clone(&store),
+            path.clone(),
+            DEFAULT_MAX_CONCURRENT_UPLOADS,
+        );
         sink.write_all(b"hello").unwrap();
         sink.flush().unwrap();
         assert!(!exists(&store, &path));
@@ -173,7 +189,11 @@ mod tests {
         let store = store();
         let path = Path::from("big.bin");
         let data: Vec<u8> = (0..25 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
-        let mut sink = OutputSink::remote(Arc::clone(&store), path.clone());
+        let mut sink = OutputSink::remote(
+            Arc::clone(&store),
+            path.clone(),
+            DEFAULT_MAX_CONCURRENT_UPLOADS,
+        );
         for chunk in data.chunks(8 * 1024) {
             sink.write_all(chunk).unwrap();
         }
@@ -187,7 +207,11 @@ mod tests {
     fn dropped_unfinished_upload_leaves_nothing() {
         let store = store();
         let path = Path::from("big.bin");
-        let mut sink = OutputSink::remote(Arc::clone(&store), path.clone());
+        let mut sink = OutputSink::remote(
+            Arc::clone(&store),
+            path.clone(),
+            DEFAULT_MAX_CONCURRENT_UPLOADS,
+        );
         sink.write_all(&vec![0_u8; 25 * 1024 * 1024]).unwrap();
         drop(sink);
         assert!(!exists(&store, &path));

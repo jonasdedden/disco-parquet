@@ -1,3 +1,4 @@
+use crate::parquet::push_reader::READ_AHEAD_BYTES;
 use arc_swap::ArcSwapOption;
 use futures::{StreamExt, stream};
 use object_store::path::Path as ObjectStorePath;
@@ -61,6 +62,9 @@ pub struct ParquetDataset {
     pub prefetch_files: usize,
     /// Number of decoded batches to buffer per open file ahead of the consumer.
     pub read_ahead_batches: usize,
+    /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
+    /// files open at once.
+    pub read_ahead_bytes: u64,
     pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
     /// Optional sidecar metadata file, as given: relative to the dataset (e.g. `"_metadata"`), or
     /// from the root of the filesystem or store if it starts with `/`.
@@ -266,6 +270,7 @@ impl ParquetDataset {
             max_concurrent_io_ops,
             prefetch_files: DEFAULT_LOCAL_PREFETCH_FILES,
             read_ahead_batches: DEFAULT_READ_AHEAD_BATCHES,
+            read_ahead_bytes: READ_AHEAD_BYTES,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })
@@ -318,6 +323,7 @@ impl ParquetDataset {
             max_concurrent_io_ops,
             prefetch_files,
             read_ahead_batches,
+            read_ahead_bytes: READ_AHEAD_BYTES,
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
         })

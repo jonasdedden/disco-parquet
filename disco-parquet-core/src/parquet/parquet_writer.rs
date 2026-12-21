@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::DEFAULT_PARQUET_FILE_EXTENSION;
 use crate::parquet::metadata_sidecar::{PartFileMetadata, encode_metadata_sidecar};
 use crate::parquet::output_sink::{OutputSink, child_path};
-use crate::utils::runtime::runtime_handle;
+use crate::utils::runtime::spawn_blocking;
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Metadata, Schema, SchemaRef};
 use object_store::ObjectStore;
@@ -76,7 +76,19 @@ pub struct DatasetWriterOptions {
     pub filename_index_digits: Option<usize>,
     /// When set, output filenames gain a `-of-{n}` suffix.
     pub num_expected_files: Option<usize>,
+    /// How many part files are encoded at once, each on a thread of its own and each holding a
+    /// row group in progress: the one being written to, and full ones being finished.
+    ///
+    /// Measured on 8 parts of 250 k rows: 1, 2 and 4 take 581, 386 and 277 ms, at 96, 165 and 227
+    /// MiB peak memory.
+    pub max_concurrent_files: NonZeroUsize,
+    /// How many parts of each file are uploaded at once to an object store, see
+    /// [`OutputSink::remote`].
+    pub max_concurrent_io_ops: NonZeroUsize,
 }
+
+/// The default of [`DatasetWriterOptions::max_concurrent_files`].
+pub const DEFAULT_MAX_CONCURRENT_FILES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// Translate [`WriterOptions`] into arrow-rs `WriterProperties`.
 ///
@@ -251,12 +263,6 @@ impl IndexedWriter {
     }
 }
 
-/// How many part files a [`ParquetDatasetWriter`] encodes at once, each on a thread of its own and
-/// each holding a row group in progress: the one being written to, and full ones being finished.
-///
-/// Measured on 8 parts of 250 k rows: 1, 2 and 4 take 581, 386 and 277 ms, at 96, 165 and 227 MiB
-/// peak memory.
-const MAX_PARTS_IN_FLIGHT: usize = 2;
 /// How many batches, or slices of one, may wait for a part's encoder before `write_batch` blocks.
 const QUEUED_BATCHES_PER_PART: usize = 4;
 
@@ -281,7 +287,7 @@ impl PartWorker {
         let (report, result) = sync_channel(1);
         // On the runtime's blocking threads, which outlive a part: a fresh thread for every part
         // would also start with a fresh allocator heap, and fault all of its memory in again.
-        drop(runtime_handle().spawn_blocking(move || {
+        drop(spawn_blocking(move || {
             let encode = || loop {
                 match receiver.recv() {
                     Ok(Some(batch)) => writer.writer.write(&batch)?,
@@ -380,6 +386,8 @@ struct DatasetWriterProperties {
     target_rows_per_file: NonZeroUsize,
     filename_index_digits: Option<usize>,
     num_expected_files: Option<usize>,
+    max_concurrent_files: NonZeroUsize,
+    max_concurrent_io_ops: NonZeroUsize,
 }
 
 pub struct ParquetDatasetWriter {
@@ -417,6 +425,8 @@ impl ParquetDatasetWriter {
                 .num_expected_files
                 .map(|num| num.to_string().len())),
             num_expected_files: dataset_options.num_expected_files,
+            max_concurrent_files: dataset_options.max_concurrent_files,
+            max_concurrent_io_ops: dataset_options.max_concurrent_io_ops,
         };
 
         // Create the output directory once, here, rather than each time a part file is opened.
@@ -497,6 +507,7 @@ impl ParquetDatasetWriter {
             DatasetLocation::Remote { store, prefix } => Ok(OutputSink::remote(
                 Arc::clone(store),
                 child_path(prefix, relative_name),
+                self.props.max_concurrent_io_ops,
             )),
         }
     }
@@ -587,12 +598,13 @@ impl ParquetDatasetWriter {
     }
 
     /// Let the current part's encoder finish its file, and open the next part. Waits for the
-    /// oldest parts if more than [`MAX_PARTS_IN_FLIGHT`] would be encoded at once.
+    /// oldest parts if more than [`DatasetWriterOptions::max_concurrent_files`] would be encoded at
+    /// once.
     fn roll_over(&self, parts: &mut OpenParts) -> Result<(), DiscoParquetError> {
         let next = self.spawn_part(parts.current.index + 1)?;
         let full = std::mem::replace(&mut parts.current, next);
         parts.finishing.push_back(full);
-        while parts.finishing.len() >= MAX_PARTS_IN_FLIGHT {
+        while parts.finishing.len() >= self.props.max_concurrent_files.get() {
             if let Some(oldest) = parts.finishing.pop_front() {
                 self.finish_part(oldest)?;
             }

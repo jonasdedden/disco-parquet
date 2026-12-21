@@ -4,6 +4,19 @@
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+unsafe extern "C" {
+    /// mimalloc's: frees what other threads freed into this thread's heap, and returns memory
+    /// that has stayed unused to the operating system.
+    fn mi_collect(force: bool);
+}
+
+/// Run by a runtime thread out of work. Without it, an idle thread keeps the memory it allocated
+/// and others freed (a decoded row group, a fetched range) until it next allocates.
+fn collect_idle_thread() {
+    // SAFETY: mi_collect only touches the calling thread's own heap.
+    unsafe { mi_collect(false) }
+}
 mod errors;
 mod parquet;
 mod utils;
@@ -61,6 +74,7 @@ mod _lib {
     #[pymodule_init]
     fn init() -> PyResult<()> {
         pyo3_log::init();
+        disco_parquet_core::utils::runtime::set_idle_hook(crate::collect_idle_thread);
         Ok(())
     }
 }

@@ -9,7 +9,8 @@ use arrow::datatypes::Schema;
 use arrow::pyarrow::Table;
 use bytes::Bytes;
 use disco_parquet_core::errors::DiscoParquetError;
-use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile};
+use disco_parquet_core::parquet::parquet_file::{FileSource, ParquetFile, ReadLimits};
+use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 use disco_parquet_core::parquet::record_data_reader::{ReadBatches, ReadOptions};
 use disco_parquet_core::storage::is_url;
 use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
@@ -23,6 +24,7 @@ use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::{BoundPyBinaryReadSeek, PyBinaryRead, PyBinaryReadSeek};
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -208,6 +210,13 @@ impl ReadAt for PyFileLikeReadAt {
 ///         "aws_endpoint": "http://localhost:9000", "aws_allow_http": "true"}`,
 ///         `{"aws_session_token": ...}` or `{"google_service_account": ...}`. Credentials not
 ///         given here are read from the environment. Not allowed for any other `source`.
+///     max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
+///         its share of memory while it is decoded. Defaults to 4 for a local file (also the most
+///         it uses) and to 8 for a URL; 1 reads one row group after another.
+///     read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
+///         Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
+///         current one is decoded, in addition to that row group. Defaults to 64 MiB.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);
@@ -222,21 +231,37 @@ impl PyParquetFile {
     }
 
     #[new]
-    #[pyo3(signature = (source, *, storage_options=None))]
+    #[pyo3(signature = (
+        source,
+        *,
+        storage_options=None,
+        max_concurrent_io_ops=None,
+        read_ahead_batches=None,
+        read_ahead_bytes=READ_AHEAD_BYTES,
+    ))]
     pub fn new(
         source: PyParquetFileSource,
         storage_options: Option<HashMap<String, String>>,
+        max_concurrent_io_ops: Option<NonZeroUsize>,
+        read_ahead_batches: Option<usize>,
+        read_ahead_bytes: u64,
     ) -> PyResult<Self> {
         if !matches!(source, PyParquetFileSource::Url(_)) {
             reject_storage_options(storage_options.as_ref())?;
         }
-        Ok(Self(match source {
+        let mut file = match source {
             PyParquetFileSource::Url(url) => {
                 ParquetFile::from_url(&url, storage_options.unwrap_or_default()).into_py()?
             }
             PyParquetFileSource::Path(path) => ParquetFile::new(path).into_py()?,
             PyParquetFileSource::Reader(reader, name) => ParquetFile::from_reader(reader, name),
-        }))
+        };
+        file.limits = ReadLimits {
+            max_concurrent_io_ops: max_concurrent_io_ops.map(NonZeroUsize::get),
+            read_ahead_batches,
+            read_ahead_bytes,
+        };
+        Ok(Self(file))
     }
 
     /// Experimental: Populate the metadata cache for faster repeated access to rows or row groups
