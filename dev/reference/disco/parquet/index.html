@@ -2292,7 +2292,10 @@ given here are read from the environment. Not allowed for any other <code>source
 
     <div class="doc doc-contents ">
 
-        <p>Experimental: Clear the metadata cache populated with <code>.populate_metadata_cache()</code>.</p>
+        <p>Experimental: Clear the metadata cache populated with <code>.populate_metadata_cache()</code>, and
+forget the footer read before.</p>
+<p>A <code>ParquetFile</code> reads its footer once and keeps it for <code>metadata()</code> and every read. Clear it
+if the file was rewritten since.</p>
 
 
     </div>
@@ -2313,6 +2316,7 @@ given here are read from the environment. Not allowed for any other <code>source
     <div class="doc doc-contents ">
 
         <p>Will read &amp; parse the parquet file footer and store it in a queryable Python object.</p>
+<p>The footer is read once, by the first call or read, and kept.</p>
 
 
     </div>
