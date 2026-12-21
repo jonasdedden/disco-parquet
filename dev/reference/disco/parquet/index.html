@@ -3001,7 +3001,7 @@ during execution.</p>
 
 
 <a href="#disco.parquet.ParquetDataset" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetDataset</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">storage_options</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">metadata_sidecar_file</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">exclude_files</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">max_concurrent_io_ops</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">prefetch_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">read_ahead_batches</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">ParquetDataset</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">storage_options</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">metadata_sidecar_file</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">exclude_files</span><span class="p">:</span> <span class="n"><span title="_typeshed.SupportsGetItem">SupportsGetItem</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="os.PathLike" href="https://docs.python.org/3/library/os.html#os.PathLike">PathLike</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">max_concurrent_io_ops</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">,</span> <span class="n">prefetch_files</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">read_ahead_batches</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -3123,9 +3123,10 @@ holding the whole sidecar in memory.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>How many IO operations to run concurrently at most: footer reads,
-and for a URL <code>source</code> the files <code>read()</code> reads at once. Lower it for storage that is
-easily overloaded, such as network filesystems.</p>
+                <p>How many IO operations to run concurrently at most: footer reads
+for <code>metadata()</code>, and row groups <code>read()</code> reads and decodes at once (at most four for
+a local <code>source</code>). Lower it for storage that is easily overloaded, such as network
+filesystems; 1 reads serially.</p>
               </div>
             </td>
             <td>
@@ -3137,18 +3138,20 @@ easily overloaded, such as network filesystems.</p>
                 <code>prefetch_files</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a></code>
+                  <code><a class="autorefs autorefs-external" title="typing.SupportsIndex" href="https://docs.python.org/3/library/typing.html#typing.SupportsIndex">SupportsIndex</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>For a URL <code>source</code>: how many files iterating opens and starts fetching
-ahead of the one being read. Defaults to 4; 0 reads one file after another. For both
-iteration and <code>read()</code>, open files share 64 MiB of row-group read-ahead, in addition
-to each file's current row group and decoded batches.</p>
+                <p>How many files iterating opens and starts reading and decoding ahead
+of the one being consumed, each on its own thread. Defaults to 4 for a URL <code>source</code>, and
+to 1 for a directory, where opening a file is cheap and each file decoded ahead holds
+its share of memory; 0 reads one file after another. For a URL <code>source</code>, open files
+share 64 MiB of row-group read-ahead, in addition to each file's current row group and
+decoded batches.</p>
               </div>
             </td>
             <td>
-                  <code>...</code>
+                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -3160,9 +3163,9 @@ to each file's current row group and decoded batches.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>For a URL <code>source</code>: how many decoded batches to buffer per open file
-ahead of the consumer. More smooth out decoding stalls, at the cost of memory.
-Defaults to 1.</p>
+                <p>How many decoded batches to buffer per open file ahead of the
+consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+0 decodes a local dataset's files on the consumer's thread.</p>
               </div>
             </td>
             <td>
@@ -5193,6 +5196,9 @@ far are not finalised.</p>
 <p>This writer will buffer rows internally and/or split given RecordBatches to always ensure that
 the given <code>target_rows_per_row_group</code> and <code>target_rows_per_file</code> can be ensured, even across
 multiple <code>.write_batch</code> calls.</p>
+<p>Part files are encoded on threads of their own, two at once, while you produce the next
+batches. A failure while encoding or writing a file, such as a full disk, is therefore raised by a
+later <code>.write_batch</code> or by <code>.close()</code>.</p>
 <p>Finalizing the writer can lead to the last row group and/or file having less than expected rows,
 if you didn't write enough rows to allow for this.</p>
 <p>Always make sure to use this writer as a context manager, since omitting a final call to
