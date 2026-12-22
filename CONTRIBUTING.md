@@ -24,4 +24,5 @@ Wheels use the system allocator, which keeps memory low. A build with
 
 ## Images
 
-`python3 assets/draw.py` draws the README's banner and diagram.
+`python3 assets/draw.py` draws the README's banner and diagram, and
+`python3 assets/charts.py RESULTS` its benchmark charts from the `results.json` of `python -m benchmarks.frontier`.

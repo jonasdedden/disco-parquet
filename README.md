@@ -62,6 +62,41 @@ names = file.read(column_names=["name"])
 - **Plays well with others.** Pass data to and from PyArrow, Polars, DuckDB and any other library that supports the
   [Arrow PyCapsule interface](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html).
 
+## Benchmarks
+
+The 216 workloads read and write plain, wide, nested and text-heavy tables, on one to four CPUs, locally and remotely.
+In none of them does another library do as well in time, CPU and memory at once.
+
+<img alt="Time, CPU and memory of PyArrow, arro3 and DuckDB in every workload, relative to disco-parquet" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/frontier.svg" width="100%">
+
+Compared with PyArrow, disco-parquet is faster in 202 workloads, needs less memory in 194 and less CPU in 188.
+
+<img alt="Table of the time, CPU and memory PyArrow takes for each task, in multiples of disco-parquet" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/table.svg" width="100%">
+
+It also keeps the number of calls low, which matters when each of them is slow. PyArrow needs even fewer for reading.
+
+<img alt="Time against the number of calls on a slow Python file object" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/calls.svg" width="100%">
+
+**Where others win:**
+
+- **PyArrow** is faster in 14 workloads, half of them with long text. It also needs less memory to read the metadata of
+  local and HTTP files, and to write files with many columns.
+- **arro3** needs less memory in 42 of its 54 workloads, but is slower in all of them.
+- **DuckDB** writes a local file faster in 6 of 8 workloads, with 4 to 9 times the memory.
+
+<details>
+<summary>Setup</summary>
+
+Measured at [`ef40100`](https://github.com/jonasdedden/disco-parquet/commit/ef40100) on 4 x86-64 cores running Linux,
+against PyArrow 27.0.0, arro3 0.9.1 and DuckDB 2.0.1. Values are medians of three processes. Remote storage is a local
+server with added latency. Memory is what a process grows by at its peak.
+
+arro3 and DuckDB only run the workloads they support in the benchmarks. Three arro3 results are beyond 64×, and drawn
+at the edge of the chart. The [benchmark report](https://github.com/jonasdedden/disco-parquet/pull/43) has the harness
+and more charts, measured on a slightly older version.
+
+</details>
+
 ## Documentation
 
 The [documentation](https://jonasdedden.github.io/disco-parquet/) has the full
