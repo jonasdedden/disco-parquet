@@ -252,6 +252,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
   network-backed one has, reading that file drops from 261 ms to 22 ms.
+  One that cannot seek is asked for more and more at once, up to half of what has been read, if each
+  call proves slow: with 1 ms per call, reading a file of 69 MB went from 1,053 calls and 1.19 s to
+  14 calls and 74 ms, at 85 instead of 66 MiB peak memory.
 - The writers refuse a batch whose columns differ from the writer's schema by name or order with a
   `ValueError`, as pyarrow does. arrow-rs only compares column types, so a batch with columns
   `b, a` written to a schema `a, b` of the same types used to be written into the wrong columns.
