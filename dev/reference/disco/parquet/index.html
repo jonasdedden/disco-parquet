@@ -2241,7 +2241,9 @@ given here are read from the environment. Not allowed for any other <code>source
               <div class="doc-md-description">
                 <p>How many row groups <code>read()</code> reads and decodes at once, each holding
 its share of memory while it is decoded. Defaults to 4 for a local file (also the most
-it uses) and to 8 for a URL; 1 reads one row group after another.</p>
+it uses) and to 8 for a URL; 1 reads one row group after another.
+With fewer row groups than that, and in <code>read_row_batches()</code>, up to 4 threads decode
+different columns of a row group instead, which 1 turns off as well.</p>
               </div>
             </td>
             <td>
@@ -2258,7 +2260,7 @@ it uses) and to 8 for a URL; 1 reads one row group after another.</p>
             <td>
               <div class="doc-md-description">
                 <p>How many decoded batches <code>read_row_batches()</code> buffers ahead of you.
-Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.</p>
+Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.</p>
               </div>
             </td>
             <td>
