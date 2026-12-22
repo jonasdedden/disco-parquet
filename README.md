@@ -64,8 +64,8 @@ names = file.read(column_names=["name"])
 
 ## Benchmarks
 
-Reading and writing 216 workloads: tables that are plain, wide, nested or full of text, on one to four CPUs, locally
-and remotely. In none of them does another library do as well in time, CPU and memory at once.
+The 216 workloads read and write plain, wide, nested and text-heavy tables, on one to four CPUs, locally and remotely.
+In none of them does another library do as well in time, CPU and memory at once.
 
 <img alt="Time, CPU and memory of PyArrow, arro3 and DuckDB in every workload, relative to disco-parquet" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/frontier.svg" width="100%">
 
