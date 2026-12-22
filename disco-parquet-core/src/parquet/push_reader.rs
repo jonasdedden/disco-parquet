@@ -6,18 +6,16 @@
 //! network every call pays the latency again: thousands of calls for one file.
 //!
 //! The push decoder instead says which byte ranges it needs next, all column chunks of a row group
-//! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
+//! at once. [`RangeSource`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
 use crate::storage::RemoteFile;
 use crate::utils::metadata::{FOOTER_PREFETCH, footer_parser};
 use crate::utils::read_at::SharedReadAt;
-use arrow::array::RecordBatch;
 use bytes::Bytes;
 use bytes::BytesMut;
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
-use parquet::DecodeResult;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
 use parquet::errors::ParquetError;
@@ -61,50 +59,22 @@ fn read_ranges(source: &SharedReadAt, ranges: &[Range<u64>]) -> std::io::Result<
     ))
 }
 
-/// Decodes record batches with a [`ParquetPushDecoder`], reading the data it asks for from a
-/// [`SharedReadAt`] with [`read_ranges`].
-pub struct PushReader {
-    decoder: ParquetPushDecoder,
-    source: SharedReadAt,
-    /// Set once the decoder failed or finished; it is not asked again.
-    done: bool,
+/// Where a push decoder's data comes from.
+pub(crate) enum RangeSource {
+    /// A buffer or a caller's file object, read on the current thread with [`read_ranges`].
+    Reader(SharedReadAt),
+    Remote(ReadAhead),
 }
 
-impl PushReader {
-    pub const fn new(decoder: ParquetPushDecoder, source: SharedReadAt) -> Self {
-        Self {
-            decoder,
-            source,
-            done: false,
+impl RangeSource {
+    pub(crate) async fn get(
+        &mut self,
+        ranges: &[Range<u64>],
+    ) -> Result<Vec<Bytes>, DiscoParquetError> {
+        match self {
+            Self::Reader(reader) => Ok(read_ranges(reader, ranges)?),
+            Self::Remote(read_ahead) => read_ahead.get(ranges).await,
         }
-    }
-
-    fn next_batch(&mut self) -> Result<Option<RecordBatch>, DiscoParquetError> {
-        loop {
-            match self.decoder.try_decode()? {
-                DecodeResult::Data(batch) => return Ok(Some(batch)),
-                DecodeResult::Finished => return Ok(None),
-                DecodeResult::NeedsData(ranges) => {
-                    let data = read_ranges(&self.source, &ranges)?;
-                    self.decoder.push_ranges(ranges, data)?;
-                }
-            }
-        }
-    }
-}
-
-impl Iterator for PushReader {
-    type Item = Result<RecordBatch, DiscoParquetError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
-            return None;
-        }
-        let result = self.next_batch().transpose();
-        if !matches!(result, Some(Ok(_))) {
-            self.done = true;
-        }
-        result
     }
 }
 
@@ -366,8 +336,9 @@ mod tests {
     use super::*;
     use crate::parquet::record_data_reader::ReadOptions;
     use crate::utils::read_at::ReadAt;
-    use arrow::array::{Int64Array, StringArray};
+    use arrow::array::{Int64Array, RecordBatch, StringArray};
     use arrow::datatypes::{DataType, Field, Schema};
+    use parquet::DecodeResult;
     use parquet::arrow::ArrowWriter;
     use parquet::file::properties::WriterProperties;
     use std::io;

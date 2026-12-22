@@ -656,8 +656,10 @@ class ParquetFile:
         max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
             its share of memory while it is decoded. Defaults to 4 for a local file (also the most
             it uses) and to 8 for a URL; 1 reads one row group after another.
+            With fewer row groups than that, and in `read_row_batches()`, up to 4 threads decode
+            different columns of a row group instead, which 1 turns off as well.
         read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
-            Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+            Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
             current one is decoded, in addition to that row group. Defaults to 64 MiB.
     """

@@ -10,7 +10,7 @@ use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile};
 use crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS;
 use crate::parquet::record_data_reader::{
-    LocalFileRecordBatchReader, ReadBatches, ReadOptions, RemoteDecoder, open_local,
+    ColumnDecoder, LocalFileRecordBatchReader, ReadBatches, ReadOptions, open_local,
     read_ahead_budget, table_batch_size,
 };
 use crate::storage::RemoteFile;
@@ -113,20 +113,25 @@ struct FilePlan {
     options: Arc<ReadOptions>,
     /// Never empty.
     parts: Vec<Arc<ReadOptions>>,
+    /// How many threads decode each part.
+    threads: usize,
 }
 
 impl FilePlan {
     /// Read part `index` of a local file or a reader on the current thread.
     fn read_part_blocking(&self, index: usize) -> Result<Vec<RecordBatch>, DiscoParquetError> {
         let part = Arc::clone(&self.parts[index]);
-        let metadata = self.metadata.clone();
+        let metadata = &self.metadata;
         match &self.source {
             PartSource::Local(file) => {
-                LocalFileRecordBatchReader::new(file.clone(), metadata, part)?
+                LocalFileRecordBatchReader::new(file, metadata, part, self.threads)?
             }
-            PartSource::Reader(reader) => {
-                LocalFileRecordBatchReader::try_from_reader(Arc::clone(reader), metadata, part)?
-            }
+            PartSource::Reader(reader) => LocalFileRecordBatchReader::try_from_reader(
+                Arc::clone(reader),
+                metadata,
+                part,
+                self.threads,
+            )?,
             PartSource::Remote(..) => unreachable!("remote parts are read asynchronously"),
         }
         .collect()
@@ -140,7 +145,8 @@ impl FilePlan {
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
         let task = if let PartSource::Remote(file, footer) = &self.source {
             let part = Arc::clone(&self.parts[index]);
-            let mut decoder = RemoteDecoder::new(file.clone(), footer, part, budget)?;
+            let mut decoder =
+                ColumnDecoder::remote(file.clone(), footer, &part, self.threads, budget)?;
             runtime_handle().spawn(async move {
                 let mut batches = Vec::new();
                 while let Some(batch) = decoder.next_batch().await? {
@@ -230,6 +236,7 @@ impl ParquetFile {
             source,
             metadata,
             options,
+            threads: (self.limits.decoders() / parts.len()).max(1),
             parts: parts.into_iter().map(Arc::new).collect(),
         })
     }
