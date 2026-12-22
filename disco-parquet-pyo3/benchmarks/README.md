@@ -68,7 +68,7 @@ columns and a float column with nulls. pyarrow writes it, snappy-compressed, as:
 | `pyfile` | a file object implemented in Python, so every read or write runs Python code |
 | `pyfile+Nms` | the same, sleeping N ms per call, like a file-like over a network (`--pyfile-delay-ms`) |
 | `http` | a local HTTP server with range requests and keep-alive |
-| `s3` | a local S3 server: [versitygw](https://github.com/versity/versitygw) from the `PATH`, else in a container if podman or docker is available, otherwise moto (`--s3`) |
+| `s3` | a local S3 server: [versitygw](https://github.com/versity/versitygw) from the `PATH` or at `VERSITYGW`, else in a container if podman or docker is available, otherwise moto (`--s3`) |
 | `http+Nms`, `s3+Nms` | the same behind a proxy adding N ms of round-trip time (`--rtt-ms`) |
 
 The proxy delays every chunk of data by half the round-trip time in each direction, without limiting
@@ -95,6 +95,10 @@ times opening a new remote client as well as opening the file. The servers and p
     only whole: a third-party adapter, as fsspec is for pyarrow's HTTP.
   - Nothing written in the harness stands in for a missing API: no dataset loop,
     schema-as-metadata, seekable S3 writer, projection or row-group benchmark for arro3.
+- **DuckDB:**
+  - `read_parquet` to an Arrow table or a `RecordBatchReader`, and `COPY ... TO` for writing.
+  - Local files only: S3 needs an extension that DuckDB downloads at run time. Its cache of file
+    contents is off, as every run stands for a first read.
 - **disco-parquet:**
   - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
     `storage_options` for HTTP and S3.

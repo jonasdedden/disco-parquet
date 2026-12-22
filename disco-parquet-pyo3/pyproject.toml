@@ -26,6 +26,7 @@ bench = [
     "pyarrow >= 20.0.0",
     "arro3-core>=0.9.1",
     "arro3-io>=0.9.1",
+    "duckdb>=2.0.1",
     # arro3 reads remote files only whole; streaming one goes through obstore's file-like, as
     # pyarrow's HTTP reads go through fsspec's.
     "obstore>=0.12.1",

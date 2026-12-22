@@ -80,6 +80,7 @@ def test_every_operation_and_library_is_covered() -> None:
         "pyarrow-jemalloc",
         "pyarrow-lowmem",
         "arro3",
+        "duckdb",
         "disco-parquet",
         "disco-parquet-lowmem",
     }
