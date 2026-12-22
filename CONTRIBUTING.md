@@ -24,19 +24,4 @@ Wheels use the system allocator, which keeps memory low. A build with
 
 ## Images
 
-`python3 assets/draw.py results.json` redraws the README's images from the results of a benchmark run. Without
-results, it only draws the banner and the diagram.
-
-## Releasing
-
-1. Move the `Unreleased` changelog entries under the new version and merge that.
-2. Publish a GitHub release tagged `vX.Y.Z`. The version comes from the tag, and
-   [`release.yml`](.github/workflows/release.yml) publishes to PyPI and crates.io.
-
-This needs a one-time setup:
-
-- **PyPI:** add a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
-  for project `disco-parquet`, workflow `release.yml`, environment `pypi`.
-- **crates.io:** publish the first version by hand with `cargo publish -p disco-parquet-core`. Then add
-  [trusted publishing](https://crates.io/docs/trusted-publishing) for workflow `release.yml`,
-  environment `crates-io`.
+`python3 assets/draw.py` draws the README's banner and diagram.
