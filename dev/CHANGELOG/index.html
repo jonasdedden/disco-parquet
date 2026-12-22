@@ -2417,7 +2417,10 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   short read took a separate trip into Python: a 15 MiB file took 1573 <code>read()</code> calls, now 102. Each
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
-  network-backed one has, reading that file drops from 261 ms to 22 ms.</li>
+  network-backed one has, reading that file drops from 261 ms to 22 ms.
+  One that cannot seek is asked for more and more at once, up to half of what has been read, if each
+  call proves slow: with 1 ms per call, reading a file of 69 MB went from 1,053 calls and 1.19 s to
+  14 calls and 73 ms, at 85 instead of 66 MiB peak memory.</li>
 <li>The writers refuse a batch whose columns differ from the writer's schema by name or order with a
   <code>ValueError</code>, as pyarrow does. arrow-rs only compares column types, so a batch with columns
   <code>b, a</code> written to a schema <code>a, b</code> of the same types used to be written into the wrong columns.</li>
