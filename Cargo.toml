@@ -12,8 +12,9 @@ resolver = "3"
 # Upstream git version: arrow-rs `main` + apache/arrow-rs#11692 (pyo3 0.29 -> 0.30). No arrow-rs
 # release depends on pyo3 0.30 yet, and Cargo links exactly one pyo3. Go back to a crates.io version
 # as soon as one with pyo3 0.30 is out (expected to be arrow 61, since the bump is semver-major).
-arrow = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", default-features = false }
-parquet = { git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d" }
+# `version` is what the published `disco-parquet-core` depends on: crates.io drops the git source.
+arrow = { version = "60.2.0", git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d", default-features = false }
+parquet = { version = "60.2.0", git = "https://github.com/apache/arrow-rs.git", rev = "8420f9af67aefa7bcb6624c54d1e12e40ab8f38d" }
 fs-err = "3.3.1"
 log = { version = "0.4.33" }
 object_store = { version = "0.14.1", features = ["aws", "gcp", "azure", "http"] }
@@ -26,6 +27,9 @@ edition = "2024"
 # The floor of the dependency graph: object_store 0.14.3 and parking_lot 0.13 require 1.95. Every
 # member inherits it, so that Cargo's MSRV-aware resolver (resolver 3) never locks anything newer.
 rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jonasdedden/disco-parquet"
+homepage = "https://jonasdedden.github.io/disco-parquet/"
 
 [workspace.lints.rust]
 warnings = "deny"

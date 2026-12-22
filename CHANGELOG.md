@@ -153,10 +153,23 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - The writers encode the columns of a row group in parallel, which takes no more memory than one
   after the other, on the runtime's threads (`TOKIO_WORKER_THREADS`). Batches of few rows are
   collected first, up to 32 Ki values or 4 MiB, so an error while encoding or writing can be raised
-  by a later call than the one that passed the batch. The files are the same, byte for byte.
+  by a later call than the one that passed the batch.
   Writing one file of 2 M rows in row groups of 131,072 went from 549 ms to 222 ms on 4 cores, at 41
   instead of 27 MiB peak memory: freed memory the allocator keeps for each thread. Row groups of the
   default size are too small to gain.
+- The writers decide for each column of a row group whether to use a dictionary, from a sample of its
+  first rows. Columns whose values hardly repeat get none: it only made them larger, and slower to
+  write and to read. PyArrow cannot read such a column with `read_dictionary=[...]`, as was the case
+  for those that outgrew their dictionary; columns of an Arrow dictionary type always keep theirs.
+  In the worst case known, with about four in five values different, a column is 10% larger.
+  The next row group is also encoded while the last columns of the previous one are finished.
+  Writing one local file of 2 M rows in row groups of 131,072 went from 225 ms to 80 ms on 4 cores,
+  with less than half the CPU time, at 30 instead of 41 MiB peak memory, and the file from 86 MiB to 44 MiB.
+  With row groups of 1 M rows it takes more memory, 136 instead of 114 MiB.
+- Row groups are fetched from object stores in requests of up to 8 MiB, up to 8 at once, and not in
+  a single one. Reading one row group of 40 MB from a file with 100 columns went from 48 ms to 42 ms
+  on S3, and from 480 ms to 152 ms with 20 ms of added latency and 100 MB/s for each connection.
+  Iterating over that file takes about 40 MiB more peak memory.
 - `ParquetDatasetWriter` writes up to four part files at once: at most two are encoded, and the
   others complete their uploads.
   Writing 2 M rows into 8 files went from 354 ms to 178 ms locally, at 78 instead of 72 MiB, and from
@@ -239,6 +252,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
   network-backed one has, reading that file drops from 261 ms to 22 ms.
+  One that cannot seek is asked for more and more at once, up to half of what has been read, if each
+  call proves slow: with 1 ms per call, reading a file of 69 MB went from 1,053 calls and 1.19 s to
+  14 calls and 73 ms, at 85 instead of 66 MiB peak memory.
 - The writers refuse a batch whose columns differ from the writer's schema by name or order with a
   `ValueError`, as pyarrow does. arrow-rs only compares column types, so a batch with columns
   `b, a` written to a schema `a, b` of the same types used to be written into the wrong columns.

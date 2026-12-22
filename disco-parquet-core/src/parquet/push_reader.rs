@@ -14,6 +14,7 @@ use crate::utils::metadata::{FOOTER_PREFETCH, footer_parser};
 use crate::utils::read_at::SharedReadAt;
 use bytes::Bytes;
 use bytes::BytesMut;
+use futures::stream::{self, StreamExt, TryStreamExt};
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
@@ -33,11 +34,19 @@ use tokio_util::task::AbortOnDropHandle;
 /// fixed.
 pub const MAX_COALESCE_GAP: u64 = object_store::OBJECT_STORE_COALESCE_DEFAULT;
 
-fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64) -> Vec<Range<u64>> {
+/// Ranges are not merged beyond this, so that a large row group arrives over several connections:
+/// each has a limited throughput.
+const MAX_REQUEST: u64 = 8 * 1024 * 1024;
+
+/// How many requests of a row group are made at once.
+const MAX_REQUESTS: usize = 8;
+
+fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64, max_size: u64) -> Vec<Range<u64>> {
     sorted.retain(|r| !r.is_empty());
     sorted.sort_unstable_by_key(|r| r.start);
     sorted.dedup_by(|range, last| {
-        if range.start <= last.end.saturating_add(max_gap) {
+        let near = range.start <= last.end.saturating_add(max_gap);
+        if range.start < last.end || near && range.end - last.start <= max_size {
             last.end = last.end.max(range.end);
             return true;
         }
@@ -250,7 +259,7 @@ impl ReadAhead {
                 planned.retain(|range| range.start < tail.start);
             }
             if !planned.is_empty() {
-                return Some(merge_ranges(planned, MAX_COALESCE_GAP));
+                return Some(merge_ranges(planned, MAX_COALESCE_GAP, MAX_REQUEST));
             }
         }
     }
@@ -282,7 +291,7 @@ impl ReadAhead {
                     break;
                 }
                 ranges.extend(next);
-                ranges = merge_ranges(ranges, MAX_COALESCE_GAP);
+                ranges = merge_ranges(ranges, MAX_COALESCE_GAP, MAX_REQUEST);
             }
             let bytes = size(&ranges);
             if !self.fetches.is_empty() {
@@ -291,7 +300,15 @@ impl ReadAhead {
             let store = Arc::clone(&self.store);
             let path = self.path.clone();
             let request = ranges.clone();
-            let handle = tokio::spawn(async move { store.get_ranges(&path, &request).await });
+            let handle = tokio::spawn(async move {
+                let requests = request
+                    .into_iter()
+                    .map(|range| store.get_range(&path, range));
+                stream::iter(requests)
+                    .buffered(MAX_REQUESTS)
+                    .try_collect()
+                    .await
+            });
             self.fetches.push_back(Fetch {
                 bytes,
                 ranges,
@@ -368,12 +385,20 @@ mod tests {
     #[test]
     fn coalescing_merges_close_and_overlapping_ranges() {
         assert_eq!(
-            merge_ranges(vec![20..30, 0..10, 12..15, 100..110, 5..8, 40..40], 2),
+            merge_ranges(vec![20..30, 0..10, 12..15, 100..110, 5..8, 40..40], 2, 1000),
             vec![0..15, 20..30, 100..110]
         );
-        assert_eq!(merge_ranges(vec![0..10, 11..20], 0), vec![0..10, 11..20]);
-        assert_eq!(merge_ranges(vec![0..10, 10..20], 0), vec![0..20]);
-        assert!(merge_ranges(vec![], 5).is_empty());
+        assert_eq!(
+            merge_ranges(vec![0..10, 11..20], 0, 1000),
+            vec![0..10, 11..20]
+        );
+        assert_eq!(merge_ranges(vec![0..10, 10..20], 0, 1000), vec![0..20]);
+        assert!(merge_ranges(vec![], 5, 1000).is_empty());
+        // Close ranges are not merged beyond the maximum size, but overlapping ones always are.
+        assert_eq!(
+            merge_ranges(vec![0..10, 10..20, 20..30, 25..50], 0, 20),
+            vec![0..20, 20..50]
+        );
     }
 
     /// A source over a buffer that counts its reads.
