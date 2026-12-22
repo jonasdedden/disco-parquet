@@ -103,7 +103,7 @@ class _CountingReader(io.RawIOBase):
 
 
 def test_file_like_is_read_in_few_large_reads() -> None:
-    """One read for the footer and few for the data, however many pages and small row groups there are.
+    """One read for the footer and few for the data, however many pages there are.
 
     Each read is a call into Python, and for a file-like over a network a round trip: reading page
     by page used to take hundreds of calls for this file.
@@ -119,7 +119,8 @@ def test_file_like_is_read_in_few_large_reads() -> None:
 
     stream.reads = 0
     assert ParquetFile(stream).read().equals(table)
-    assert stream.reads == 1 + 1
+    # One for each part decoded in parallel, of at least two row groups; fewer parts on fewer cores.
+    assert stream.reads <= 1 + 5
 
     stream.reads = 0
     batches = list(ParquetFile(stream).read_row_batches(batch_size=300, column_names=["idx"]))
