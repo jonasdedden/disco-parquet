@@ -1,5 +1,6 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::push_reader::{READ_AHEAD_BYTES, Tail, read_remote_footer};
+use crate::parquet::table_reader::{MAX_LOCAL_DECODES, local_decodes};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
 use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
@@ -74,6 +75,13 @@ pub struct ReadLimits {
     /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
     /// files open at once, in addition to the row group each is decoding.
     pub read_ahead_bytes: u64,
+}
+
+impl ReadLimits {
+    /// How many threads decode a file at once.
+    pub(crate) fn decoders(&self) -> usize {
+        local_decodes(self.max_concurrent_io_ops.unwrap_or(MAX_LOCAL_DECODES))
+    }
 }
 
 impl Default for ReadLimits {

@@ -169,6 +169,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - URLs of the same bucket and options share one object store client, and with it its connections and
   TLS trust roots, for the life of the process (up to 16 clients). Opening another file from S3 and
   reading its metadata went from 4.2 ms to 1.1 ms.
+- Iterating decodes the columns of a file on up to four threads, and so do `read()` and
+  `read_row_groups()` with fewer row groups than threads. Batches are decoded in runs of up to 32 Ki rows, or of a whole batch if it
+  is larger. `max_concurrent_io_ops=1` turns it off, and so does `read_ahead_batches=0` for
+  iteration. Iterating over a file of 90 MiB on 4 cores went from 122 ms to 76 ms locally, for 11
+  MiB more peak memory, and with 20 ms of added latency from 217 ms to 161 ms on S3, for no more.
+- Iterating over a remote file fetches small row groups that follow each other with one request, up
+  to a sixteenth of `read_ahead_bytes` (4 MiB). With 20 ms of added latency, iterating over a file
+  of 90 MiB on S3 went from 461 ms to 198 ms with row groups of 16,384 rows, for 32 MiB more peak
+  memory, and from 1,469 ms to 219 ms with 4,096 rows.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.

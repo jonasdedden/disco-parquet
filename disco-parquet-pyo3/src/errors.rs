@@ -71,13 +71,6 @@ impl From<PyDiscoParquetError> for pyo3::PyErr {
                 "Path {} is not a valid single parquet file",
                 path.display()
             )),
-            DiscoParquetError::UnexpectedParquetDataState { path, message } => {
-                PyValueError::new_err(format!(
-                    "Parquet data at {} is in an unexpected state: {}",
-                    path.display(),
-                    message
-                ))
-            }
             DiscoParquetError::ColumnNotFound(column) => {
                 PyKeyError::new_err(format!("Could not find column '{column}'"))
             }

@@ -6,18 +6,16 @@
 //! network every call pays the latency again: thousands of calls for one file.
 //!
 //! The push decoder instead says which byte ranges it needs next, all column chunks of a row group
-//! at once. [`PushReader`] reads them with one call per run of adjacent or nearby ranges, so a
+//! at once. [`RangeSource`] reads them with one call per run of adjacent or nearby ranges, so a
 //! whole file costs about one read per row group, as with pyarrow.
 use crate::errors::DiscoParquetError;
 use crate::storage::RemoteFile;
 use crate::utils::metadata::{FOOTER_PREFETCH, footer_parser};
 use crate::utils::read_at::SharedReadAt;
-use arrow::array::RecordBatch;
 use bytes::Bytes;
 use bytes::BytesMut;
 use object_store::path::Path as ObjectStorePath;
 use object_store::{GetOptions, GetRange, ObjectStore, ObjectStoreExt};
-use parquet::DecodeResult;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ScanPlan};
 use parquet::errors::ParquetError;
@@ -61,50 +59,22 @@ fn read_ranges(source: &SharedReadAt, ranges: &[Range<u64>]) -> std::io::Result<
     ))
 }
 
-/// Decodes record batches with a [`ParquetPushDecoder`], reading the data it asks for from a
-/// [`SharedReadAt`] with [`read_ranges`].
-pub struct PushReader {
-    decoder: ParquetPushDecoder,
-    source: SharedReadAt,
-    /// Set once the decoder failed or finished; it is not asked again.
-    done: bool,
+/// Where a push decoder's data comes from.
+pub(crate) enum RangeSource {
+    /// A buffer or a caller's file object, read on the current thread with [`read_ranges`].
+    Reader(SharedReadAt),
+    Remote(ReadAhead),
 }
 
-impl PushReader {
-    pub const fn new(decoder: ParquetPushDecoder, source: SharedReadAt) -> Self {
-        Self {
-            decoder,
-            source,
-            done: false,
+impl RangeSource {
+    pub(crate) async fn get(
+        &mut self,
+        ranges: &[Range<u64>],
+    ) -> Result<Vec<Bytes>, DiscoParquetError> {
+        match self {
+            Self::Reader(reader) => Ok(read_ranges(reader, ranges)?),
+            Self::Remote(read_ahead) => read_ahead.get(ranges).await,
         }
-    }
-
-    fn next_batch(&mut self) -> Result<Option<RecordBatch>, DiscoParquetError> {
-        loop {
-            match self.decoder.try_decode()? {
-                DecodeResult::Data(batch) => return Ok(Some(batch)),
-                DecodeResult::Finished => return Ok(None),
-                DecodeResult::NeedsData(ranges) => {
-                    let data = read_ranges(&self.source, &ranges)?;
-                    self.decoder.push_ranges(ranges, data)?;
-                }
-            }
-        }
-    }
-}
-
-impl Iterator for PushReader {
-    type Item = Result<RecordBatch, DiscoParquetError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
-            return None;
-        }
-        let result = self.next_batch().transpose();
-        if !matches!(result, Some(Ok(_))) {
-            self.done = true;
-        }
-        result
     }
 }
 
@@ -114,9 +84,11 @@ impl Iterator for PushReader {
 pub const READ_AHEAD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How many row groups [`ReadAhead`] fetches at once, at most, the one being decoded included.
+/// Small ones that follow each other count as one, which leaves half of [`READ_AHEAD_BYTES`] unused:
+/// larger requests held more memory and were no faster.
 pub const READ_AHEAD_ROW_GROUPS: usize = 8;
 
-/// The data of one row group, fetched from the store in the background.
+/// The data of one row group, or of several small ones, fetched from the store in the background.
 struct Fetch {
     /// Sorted and non-overlapping, including the gaps the store would fetch anyway.
     ranges: Vec<Range<u64>>,
@@ -159,15 +131,15 @@ impl Fetch {
 ///
 /// Without it, every row group costs a round trip to the store on top of its transfer: a file of
 /// 16 row groups at 20 ms of latency waits a third of a second for nothing. `ReadAhead` follows the
-/// decoder's [`ScanPlan`] and keeps up to [`READ_AHEAD_ROW_GROUPS`] row groups and
-/// [`READ_AHEAD_BYTES`] beyond the current group, each with one `get_ranges` call.
+/// decoder's [`ScanPlan`] and keeps up to [`READ_AHEAD_ROW_GROUPS`] row groups, or runs of small
+/// ones, and [`READ_AHEAD_BYTES`] beyond the current one, each with one `get_ranges` call.
 pub struct ReadAhead {
     store: Arc<dyn ObjectStore>,
     path: ObjectStorePath,
     plan: Peekable<ScanPlan>,
     /// In the order the decoder reads them; the first is the one being decoded.
     fetches: VecDeque<Fetch>,
-    /// The next group that didn't fit. Keep its plan, not its data.
+    /// The next group that didn't fit in a request or the budget. Keep its plan, not its data.
     deferred: Vec<Range<u64>>,
     budget: u64,
     /// The end of the file, fetched with the footer: what lies within is not fetched again.
@@ -285,17 +257,35 @@ impl ReadAhead {
 
     /// Charge the entire next request before starting it, including coalesced gaps.
     fn top_up(&mut self) {
+        let size = |ranges: &[Range<u64>]| ranges.iter().map(|r| r.end - r.start).sum::<u64>();
         let mut ahead: u64 = self.fetches.iter().skip(1).map(|fetch| fetch.bytes).sum();
         while self.fetches.len() < READ_AHEAD_ROW_GROUPS {
-            let Some(ranges) = self.next_ranges() else {
+            let Some(mut ranges) = self.next_ranges() else {
                 break;
             };
-            let bytes = ranges.iter().map(|range| range.end - range.start).sum();
-            if self.fetches.len() > 1 {
-                if bytes > self.budget.saturating_sub(ahead) {
-                    self.deferred = ranges;
+            let left = self.budget.saturating_sub(ahead);
+            if self.fetches.len() > 1 && size(&ranges) > left {
+                self.deferred = ranges;
+                break;
+            }
+            // Small row groups share a request, or each would cost a round trip. Not the first,
+            // which is waited for, nor if that fetched more of other columns than of these.
+            let share = left.min(self.budget / (2 * READ_AHEAD_ROW_GROUPS) as u64);
+            while !self.fetches.is_empty()
+                && let Some(next) = self.next_ranges()
+            {
+                let gap = next[0].start.checked_sub(ranges[ranges.len() - 1].end);
+                if gap.is_none_or(|gap| {
+                    gap > size(&next) || size(&ranges) + gap + size(&next) > share
+                }) {
+                    self.deferred = next;
                     break;
                 }
+                ranges.extend(next);
+                ranges = merge_ranges(ranges, MAX_COALESCE_GAP);
+            }
+            let bytes = size(&ranges);
+            if !self.fetches.is_empty() {
                 ahead += bytes;
             }
             let store = Arc::clone(&self.store);
@@ -366,8 +356,9 @@ mod tests {
     use super::*;
     use crate::parquet::record_data_reader::ReadOptions;
     use crate::utils::read_at::ReadAt;
-    use arrow::array::{Int64Array, StringArray};
+    use arrow::array::{Int64Array, RecordBatch, StringArray};
     use arrow::datatypes::{DataType, Field, Schema};
+    use parquet::DecodeResult;
     use parquet::arrow::ArrowWriter;
     use parquet::file::properties::WriterProperties;
     use std::io;
@@ -768,6 +759,35 @@ mod tests {
             .map(|batch| batch.unwrap().num_rows())
             .sum();
         assert_eq!(rows, 2_000_000);
-        assert_eq!(store.gets.load(Ordering::SeqCst), 2 + 2000);
+        // The first row group on its own, the others together, 4 MiB at a time.
+        let gets = store.gets.load(Ordering::SeqCst);
+        assert!((4..=20).contains(&gets), "{gets} requests");
+    }
+
+    #[test]
+    fn row_groups_are_not_fetched_together_for_what_lies_between() {
+        let (file, store) = counting_file(parquet_file(2000));
+        let options = ReadOptions {
+            // Numbers of 8 bytes between strings of several times that.
+            column_names: Some(vec!["id".to_owned()]),
+            // Not in file order.
+            row_group_ids: Some(vec![7, 3, 5]),
+            ..ReadOptions::default()
+        };
+        let ids: Vec<i64> = file
+            .iter_row_batches(options)
+            .unwrap()
+            .flat_map(|batch| {
+                let batch = batch.unwrap();
+                let ids = batch.column(0).as_any().downcast_ref::<Int64Array>();
+                ids.unwrap().values().to_vec()
+            })
+            .collect();
+        let expected: Vec<i64> = [7, 3, 5]
+            .iter()
+            .flat_map(|group| group * 1000..(group + 1) * 1000)
+            .collect();
+        assert_eq!(ids, expected);
+        assert_eq!(store.gets.load(Ordering::SeqCst), 2 + 3);
     }
 }
