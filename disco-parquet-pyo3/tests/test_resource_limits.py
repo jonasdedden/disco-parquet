@@ -7,7 +7,7 @@ import pyarrow
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetDatasetWriter, ParquetFile, ParquetFileWriter
+from disco.parquet import ParquetDataset, ParquetDatasetWriter, ParquetFile, ParquetFileWriter, RowSelection
 
 TABLE = pyarrow.table({"id": pyarrow.array(range(10_000)), "name": [f"row-{i}" for i in range(10_000)]})
 ROWS_PER_GROUP = 1_000
@@ -81,3 +81,58 @@ def test_file_write_with_one_upload_at_a_time() -> None:
 def test_zero_concurrency_is_rejected(sources: list[str], construct: Any) -> None:
     with pytest.raises((ValueError, OverflowError)):
         construct(Path(sources[0]))
+
+
+@pytest.fixture(scope="module")
+def wide_sources(tmp_path_factory: pytest.TempPathFactory) -> list[Any]:
+    """A file large enough for its columns to be decoded on several threads: local, remote, in memory."""
+    rows = range(60_000)
+    columns: dict[str, Any] = {f"int_{i}": pyarrow.array([row * 7919 + i for row in rows]) for i in range(5)}
+    columns["text"] = [None if row % 11 == 0 else f"text-{row}" for row in rows]
+    columns["nested"] = [[{"x": row, "y": [str(row)] * (row % 3)}] * (row % 4) for row in rows]
+    table = pyarrow.table(columns)
+    path = tmp_path_factory.mktemp("wide") / "file.parquet"
+    pyarrow.parquet.write_table(table, path, row_group_size=25_000)
+    url = f"memory:///limits/wide-{id(path)}.parquet"
+    with ParquetFileWriter(url, table.schema, target_rows_per_row_group=25_000) as writer:
+        writer.write_table(table)
+    return [path, url, path.read_bytes()]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"batch_size": 7_001},
+        {"batch_size": 100_000},
+        {"batch_size": 30_000, "row_group_ids": [2, 0]},
+        {"batch_size": 5_000, "column_names": ["nested", "int_3", "text"]},
+        {"batch_size": 1_000, "column_names": ["text"]},
+        {"batch_size": 3_000, "row_selection": RowSelection.range(20_000, 41_234)},
+        {"batch_size": 3_000, "row_selection": RowSelection.from_indices(list(range(0, 60_000, 13)))},
+    ],
+)
+def test_columns_decoded_in_parallel_are_the_same(wide_sources: list[Any], options: dict[str, Any]) -> None:
+    for source in wide_sources:
+        serial = ParquetFile(source, max_concurrent_io_ops=1)
+        expected = list(serial.read_row_batches(**options))
+        batches = list(ParquetFile(source).read_row_batches(**options))
+        assert [batch.num_rows for batch in batches] == [batch.num_rows for batch in expected]
+        assert all(batch.equals(other) for batch, other in zip(batches, expected, strict=True))
+        options = {key: value for key, value in options.items() if key != "batch_size"}
+        assert ParquetFile(source).read(**options) == serial.read(**options)
+        assert ParquetFile(source).read(row_group_ids=[1]) == serial.read(row_group_ids=[1])
+
+
+def test_errors_of_parallel_columns(wide_sources: list[Any]) -> None:
+    for source in wide_sources:
+        with pytest.raises(ValueError, match="row group 3 does not exist"):
+            list(ParquetFile(source).read_row_batches(row_group_ids=[0, 3]))
+        with pytest.raises(KeyError, match="nope"):
+            list(ParquetFile(source).read_row_batches(column_names=["nope"]))
+    data = bytearray(wide_sources[-1])
+    data[len(data) // 2 : len(data) // 2 + 20_000] = bytes(20_000)
+    batches = ParquetFile(bytes(data)).read_row_batches()
+    with pytest.raises(ValueError):
+        list(batches)
+    assert list(batches) == []

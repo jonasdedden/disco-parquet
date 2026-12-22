@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
     the upcoming row groups a URL source fetches ahead (64 MiB).
   - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
     parts of a file upload to an object store at once (8).
-  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are open at once (4).
 
   With all of them at their lowest, reading a remote file takes about half the memory, at two to
   three times the time.
@@ -119,6 +119,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- A panic in the background task that reads a remote file or dataset is raised by the iterator.
+  Before, iteration ended early as if the data were complete.
+- Remote objects whose keys contain `%`, `[`, `~` and similar characters are found, such as the
+  `%3A` in Hive partition names of timestamps. Before, a dataset silently read them as 0 rows, and
+  a file raised "not found".
+- Azure files (`az://`, `abfs[s]://`) can be read: Azure takes no suffix range requests, so their
+  footer is read with a `HEAD` and a bounded range instead.
+- Credentials and settings in `AWS_*`, `AZURE_*` and `GOOGLE_*` environment variables are used for
+  URLs, as documented; `storage_options` take precedence.
+- A forked child, such as a `multiprocessing` worker, can read and write after its parent did.
+  Before, it waited forever for its parent's threads.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.
@@ -139,12 +150,29 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
   decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
   25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
-- `ParquetDatasetWriter` encodes each part file on a thread of its own, two parts at once: the
-  current one and the last full one, which is finished while the next is written. Writing 2 M rows
-  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+- The writers encode the columns of a row group in parallel, which takes no more memory than one
+  after the other, on the runtime's threads (`TOKIO_WORKER_THREADS`). Batches of few rows are
+  collected first, up to 32 Ki values or 4 MiB, so an error while encoding or writing can be raised
+  by a later call than the one that passed the batch. The files are the same, byte for byte.
+  Writing one file of 2 M rows in row groups of 131,072 went from 549 ms to 222 ms on 4 cores, at 41
+  instead of 27 MiB peak memory: freed memory the allocator keeps for each thread. Row groups of the
+  default size are too small to gain.
+- `ParquetDatasetWriter` writes up to four part files at once: at most two are encoded, and the
+  others complete their uploads.
+  Writing 2 M rows into 8 files went from 354 ms to 178 ms locally, at 78 instead of 72 MiB, and from
+  798 ms to 436 ms on S3 with 20 ms of added latency, at 127 instead of 91 MiB.
   Batches whose column types don't match the schema are still refused by the `write_batch` call
   that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
   next `write_batch` or by `close`.
+- URLs of the same bucket and options share one object store client, and with it its connections and
+  TLS trust roots, for the life of the process (up to 16 clients). Opening another file from S3 and
+  reading its metadata went from 4.2 ms to 1.1 ms.
+- Iterating decodes the columns of a file on up to four threads, and so do `read()` and
+  `read_row_groups()` with fewer row groups than threads. Remote files are still fetched with one
+  request per row group. Batches are decoded in runs of up to 32 Ki rows, or of a whole batch if it
+  is larger. `max_concurrent_io_ops=1` turns it off, and so does `read_ahead_batches=0` for
+  iteration. Iterating over a file of 90 MiB on 4 cores went from 122 ms to 76 ms locally, for 11
+  MiB more peak memory, and with 20 ms of added latency from 217 ms to 161 ms on S3, for no more.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.

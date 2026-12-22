@@ -6,13 +6,14 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pyarrow
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile
-from tests.conftest import S3DatasetFixture, s3_options
+from disco.parquet import ParquetDataset, ParquetDatasetWriter, ParquetFile
+from tests.conftest import S3DatasetFixture, s3_options, s3_url
 
 DATA = [{"idx": i, "value": f"val-{i}"} for i in range(100)]
 
@@ -425,3 +426,28 @@ def test_local_sidecar_relative_or_absolute(tmp_path: Path) -> None:
 
     (dataset_dir / "_metadata").write_bytes(outside.read_bytes())
     assert ParquetDataset(dataset_dir, metadata_sidecar_file=True).metadata().num_rows == 10
+
+
+@pytest.mark.parametrize("name", ["a b", "ts=2024-01-01 00%3A00", "a[1]", "a~b", "a#b?c"])
+def test_keys_with_special_characters(name: str) -> None:
+    """Keys are used as they are listed, not percent-encoded once more."""
+    table = pyarrow.table({"x": [1, 2]})
+    url = f"memory:///special-{quote(name, safe='')}"
+    with ParquetDatasetWriter(url, table.schema) as writer:
+        writer.write(table)
+    dataset = ParquetDataset(url)
+    assert dataset.read() == table
+    assert pyarrow.Table.from_batches(dataset.read_row_batches()) == table
+    assert dataset.metadata().num_rows == 2
+    assert ParquetFile(f"{url}/{dataset.files[0]}").read() == table
+
+
+def test_credentials_from_the_environment(s3_dataset: S3DatasetFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Options not given are taken from the environment, as it is when the file is opened."""
+    options = s3_options(s3_dataset)
+    given = {key: value for key, value in options.items() if "access_key" not in key}
+    for key in options.keys() - given.keys():
+        monkeypatch.setenv(key.upper(), options[key])
+    assert ParquetDataset(s3_url(s3_dataset), storage_options=given).num_files > 0
+    monkeypatch.setenv("AWS_ENDPOINT", "http://127.0.0.1:1")
+    assert ParquetDataset(s3_url(s3_dataset), storage_options=given).num_files > 0, "explicit options win"

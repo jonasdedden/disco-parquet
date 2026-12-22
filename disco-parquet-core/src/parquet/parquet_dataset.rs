@@ -1,41 +1,32 @@
-use crate::parquet::push_reader::READ_AHEAD_BYTES;
-use arc_swap::ArcSwapOption;
-use futures::{StreamExt, stream};
-use object_store::path::Path as ObjectStorePath;
-use object_store::{GetOptions, ObjectStore};
-use parquet::file::metadata::ParquetMetaData as RustParquetMetadata;
-use std::collections::HashSet;
-use std::path::StripPrefixError;
-use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-use walkdir::WalkDir;
-
 use crate::errors::DiscoParquetError;
-use crate::parquet::{
-    constants::{
-        DEFAULT_LOCAL_PREFETCH_FILES, DEFAULT_METADATA_FILE_NAME, DEFAULT_PARQUET_FILE_EXTENSION,
-        DEFAULT_READ_AHEAD_BATCHES,
-    },
-    metadata_reader::{ParquetMetadata, ParquetMetadataBuilder, UseMetadataFileParam},
-    record_data_reader::{DatasetRecordBatchIterator, ReadOptions},
+use crate::parquet::constants::{
+    DEFAULT_LOCAL_PREFETCH_FILES, DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME,
+    DEFAULT_PARQUET_FILE_EXTENSION, DEFAULT_PREFETCH_FILES,
 };
-use crate::storage::{relative_key, resolve_key, store_from_url};
+use crate::parquet::metadata_reader::{ParquetMetadata, ParquetMetadataBuilder};
+use crate::parquet::parquet_file::{FileSource, ParquetFile, ReadLimits};
+use crate::storage::{RemoteFile, relative_key, resolve_key, store_from_url};
 use crate::utils::fileutils::key_from_path;
 use crate::utils::metadata::{
     get_metadata_for_file, get_metadata_for_path_async, read_local_metadata,
 };
-use crate::utils::retry::{retry_builder, retry_store_error};
+use crate::utils::retry::retry;
 use crate::utils::runtime::{block_on, num_runtime_workers};
-use backon::Retryable;
+use arc_swap::ArcSwapOption;
+use futures::{StreamExt, stream};
+use object_store::path::Path as ObjectStorePath;
+use object_store::{ObjectStore, ObjectStoreExt};
+use parquet::file::metadata::{ParquetMetaData as RustParquetMetadata, ParquetMetaDataReader};
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio_util::task::AbortOnDropHandle;
+use walkdir::WalkDir;
 
 pub struct LocalDatasetState {
     pub source: PathBuf,
     pub exclude_files: Option<Vec<PathBuf>>,
-    cached_files: ArcSwapOption<Vec<PathBuf>>,
 }
 
 pub struct RemoteDatasetState {
@@ -44,7 +35,6 @@ pub struct RemoteDatasetState {
     pub prefix: String,
     /// Full object keys to exclude (exact match), resolved by [`resolve_key`].
     pub exclude_keys: Option<Vec<String>>,
-    cached_files: ArcSwapOption<Vec<PathBuf>>,
     /// The URL the dataset was opened from, if it was, to show as its source.
     pub url: Option<String>,
 }
@@ -54,57 +44,32 @@ pub enum DatasetSource {
     Remote(RemoteDatasetState),
 }
 
+impl DatasetSource {
+    /// The store of a remote dataset.
+    pub(crate) const fn store(&self) -> Option<&Arc<dyn ObjectStore>> {
+        match self {
+            Self::Local(_) => None,
+            Self::Remote(state) => Some(&state.store),
+        }
+    }
+}
+
 pub struct ParquetDataset {
     pub source: DatasetSource,
-    pub max_concurrent_io_ops: usize,
+    pub limits: ReadLimits,
     /// Number of additional files iteration opens and starts reading and decoding ahead of the
     /// current file.
     pub prefetch_files: usize,
-    /// Number of decoded batches to buffer per open file ahead of the consumer.
-    pub read_ahead_batches: usize,
-    /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
-    /// files open at once.
-    pub read_ahead_bytes: u64,
+    /// The files, listed once and then never revalidated against the storage, which is what other
+    /// Parquet libraries do and what keeps this off the hot path. A dataset that gains files after
+    /// it was first listed needs a new `ParquetDataset`, or a setter call to drop the cache.
+    cached_files: ArcSwapOption<Vec<PathBuf>>,
     pub(crate) cached_metadata: ArcSwapOption<ParquetMetadata>,
     /// Optional sidecar metadata file, as given: relative to the dataset (e.g. `"_metadata"`), or
     /// from the root of the filesystem or store if it starts with `/`.
     ///
     /// When `Some`, `get_metadata` reads from this location instead of scanning all footers.
     pub metadata_sidecar_file: Option<String>,
-}
-
-/// Abstracts file/key enumeration over local and remote dataset sources.
-///
-/// `list_files` returns the full sorted set of parquet paths for the source, excluding the sidecar
-/// metadata file (if any) and any user-specified exclusions. For local sources these are absolute
-/// `PathBuf`s; for remote sources they are object keys stored as `PathBuf`s.
-///
-/// The listing is cached on first call and then never revalidated against the underlying storage,
-/// which is what other Parquet libraries do and what keeps this off the hot path: the previous
-/// design paid a `stat` on every single call. A dataset that gains files after it was first listed
-/// therefore needs a new `ParquetDataset`, or an explicit setter call to drop the cache.
-pub trait DatasetSourceTraversal {
-    fn list_files(
-        &self,
-        metadata_sidecar_file: Option<&str>,
-    ) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError>;
-}
-
-/// Return the cached listing, or compute, store and return it.
-///
-/// Two threads racing here both compute the same listing and one store wins, which is deliberate:
-/// `ArcSwapOption` keeps reads uncontended, and duplicating an occasional scan is cheaper than
-/// serialising every reader behind a lock.
-fn load_or_populate<T, E>(
-    cache: &ArcSwapOption<T>,
-    compute: impl FnOnce() -> Result<T, E>,
-) -> Result<Arc<T>, E> {
-    if let Some(cached) = cache.load_full() {
-        return Ok(cached);
-    }
-    let value = Arc::new(compute()?);
-    cache.store(Some(Arc::clone(&value)));
-    Ok(value)
 }
 
 impl LocalDatasetState {
@@ -139,51 +104,14 @@ impl LocalDatasetState {
     }
 }
 
-impl DatasetSourceTraversal for LocalDatasetState {
-    fn list_files(
-        &self,
-        metadata_sidecar_file: Option<&str>,
-    ) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        load_or_populate::<_, DiscoParquetError>(&self.cached_files, || {
-            Ok(self.scan(metadata_sidecar_file))
-        })
-    }
-}
-
-impl DatasetSourceTraversal for RemoteDatasetState {
-    fn list_files(
-        &self,
-        metadata_sidecar_file: Option<&str>,
-    ) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        load_or_populate(&self.cached_files, || {
-            let keys = block_on(self.fetch_keys(metadata_sidecar_file))?;
-            Ok(keys.into_iter().map(PathBuf::from).collect())
-        })
-    }
-}
-
-impl DatasetSourceTraversal for DatasetSource {
-    fn list_files(
-        &self,
-        metadata_sidecar_file: Option<&str>,
-    ) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        match self {
-            Self::Local(state) => state.list_files(metadata_sidecar_file),
-            Self::Remote(state) => state.list_files(metadata_sidecar_file),
-        }
-    }
-}
-
 impl RemoteDatasetState {
     async fn fetch_keys(
         &self,
         metadata_sidecar_file: Option<&str>,
     ) -> Result<Vec<String>, DiscoParquetError> {
-        let prefix_path = if self.prefix.is_empty() {
-            None
-        } else {
-            Some(ObjectStorePath::from(self.prefix.as_str()))
-        };
+        // Parsed, not converted, which would percent-encode the characters of the prefix again.
+        let prefix_path =
+            ObjectStorePath::parse(&self.prefix).map_err(object_store::Error::from)?;
         let exclude_set: HashSet<&str> = self
             .exclude_keys
             .iter()
@@ -192,21 +120,16 @@ impl RemoteDatasetState {
             .collect();
 
         let parquet_suffix = format!(".{DEFAULT_PARQUET_FILE_EXTENSION}");
-        let mut stream = self.store.list(prefix_path.as_ref());
+        let mut stream = self.store.list(Some(&prefix_path));
         let mut keys: Vec<String> = Vec::new();
         while let Some(entry) = stream.next().await {
-            let meta = entry?;
-            let key = meta.location.to_string();
-            if !key.ends_with(&parquet_suffix) {
-                continue;
+            let key = entry?.location.to_string();
+            if key.ends_with(&parquet_suffix)
+                && !exclude_set.contains(key.as_str())
+                && metadata_sidecar_file != Some(key.as_str())
+            {
+                keys.push(key);
             }
-            if exclude_set.contains(key.as_str()) {
-                continue;
-            }
-            if metadata_sidecar_file.is_some_and(|s| key == s) {
-                continue;
-            }
-            keys.push(key);
         }
         alphanumeric_sort::sort_str_slice(keys.as_mut_slice());
         Ok(keys)
@@ -243,90 +166,94 @@ fn generate_valid_exclusion_paths_in_dataset(
         .collect::<Result<Vec<PathBuf>, DiscoParquetError>>()
 }
 
-impl ParquetDataset {
-    pub fn new(
-        source: PathBuf,
-        metadata_sidecar_file: UseMetadataFileParam,
-        max_concurrent_io_ops: usize,
-        exclude_files: Option<Vec<PathBuf>>,
+impl ParquetFile {
+    /// The file a dataset lists as `path`, a key if it has a `store`.
+    pub(crate) fn listed(
+        store: Option<&Arc<dyn ObjectStore>>,
+        path: &Path,
+        limits: ReadLimits,
     ) -> Result<Self, DiscoParquetError> {
-        if !fs_err::metadata(&source)
-            .map_err(DiscoParquetError::from)?
-            .is_dir()
-        {
-            return Err(DiscoParquetError::InvalidParquetDatasetSource(source));
-        }
-        let metadata_sidecar_file = metadata_sidecar_file.file_name();
-        Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
-        let exclude_files = exclude_files
-            .map(|paths| generate_valid_exclusion_paths_in_dataset(paths.as_ref(), &source))
-            .transpose()?;
-        Ok(Self {
-            source: DatasetSource::Local(LocalDatasetState {
-                source,
-                exclude_files,
-                cached_files: ArcSwapOption::empty(),
+        let source = match store {
+            None => FileSource::Local(path.to_path_buf()),
+            Some(store) => FileSource::Remote(RemoteFile {
+                store: Arc::clone(store),
+                path: key_from_path(path)?,
             }),
-            max_concurrent_io_ops,
-            prefetch_files: DEFAULT_LOCAL_PREFETCH_FILES,
-            read_ahead_batches: DEFAULT_READ_AHEAD_BATCHES,
-            read_ahead_bytes: READ_AHEAD_BYTES,
+        };
+        let mut file = Self::from_source(source);
+        file.limits = limits;
+        Ok(file)
+    }
+}
+
+impl ParquetDataset {
+    fn from_source(
+        source: DatasetSource,
+        prefetch_files: usize,
+        metadata_sidecar_file: Option<String>,
+    ) -> Self {
+        Self {
+            source,
+            limits: ReadLimits::default(),
+            prefetch_files,
+            cached_files: ArcSwapOption::empty(),
             cached_metadata: ArcSwapOption::empty(),
             metadata_sidecar_file,
-        })
+        }
     }
 
-    /// Reject a concurrency limit of zero.
-    ///
-    /// A zero-sized window would never start the first read.
-    fn validate_max_concurrent_io_ops(
-        max_concurrent_io_ops: usize,
-    ) -> Result<(), DiscoParquetError> {
-        if max_concurrent_io_ops == 0 {
-            return Err(DiscoParquetError::InvalidParameters(String::from(
-                "'max_concurrent_io_ops' must be at least 1",
-            )));
+    pub fn new(
+        source: PathBuf,
+        exclude_files: Option<Vec<PathBuf>>,
+        metadata_sidecar_file: Option<String>,
+    ) -> Result<Self, DiscoParquetError> {
+        if !fs_err::metadata(&source)?.is_dir() {
+            return Err(DiscoParquetError::InvalidParquetDatasetSource(source));
         }
-        Ok(())
+        let exclude_files = exclude_files
+            .map(|paths| generate_valid_exclusion_paths_in_dataset(&paths, &source))
+            .transpose()?;
+        let source = DatasetSource::Local(LocalDatasetState {
+            source,
+            exclude_files,
+        });
+        Ok(Self::from_source(
+            source,
+            DEFAULT_LOCAL_PREFETCH_FILES,
+            metadata_sidecar_file,
+        ))
     }
 
     pub fn from_remote(
         store: Arc<dyn ObjectStore>,
-        prefix: String,
-        max_concurrent_io_ops: usize,
+        mut prefix: String,
         exclude_files: Option<Vec<String>>,
         metadata_sidecar_file: Option<String>,
-        prefetch_files: usize,
-        read_ahead_batches: usize,
-    ) -> Result<Self, DiscoParquetError> {
-        Self::validate_max_concurrent_io_ops(max_concurrent_io_ops)?;
-
-        let prefix = if !prefix.is_empty() && !prefix.ends_with('/') {
-            format!("{prefix}/")
-        } else {
-            prefix
-        };
+    ) -> Self {
+        if !prefix.is_empty() && !prefix.ends_with('/') {
+            prefix.push('/');
+        }
         let exclude_keys = exclude_files.map(|names| {
             names
                 .iter()
                 .map(|name| resolve_key(&prefix, name))
                 .collect()
         });
-        Ok(Self {
-            source: DatasetSource::Remote(RemoteDatasetState {
-                store,
-                prefix,
-                exclude_keys,
-                cached_files: ArcSwapOption::empty(),
-                url: None,
-            }),
-            max_concurrent_io_ops,
-            prefetch_files,
-            read_ahead_batches,
-            read_ahead_bytes: READ_AHEAD_BYTES,
-            cached_metadata: ArcSwapOption::empty(),
-            metadata_sidecar_file,
-        })
+        let source = DatasetSource::Remote(RemoteDatasetState {
+            store,
+            prefix,
+            exclude_keys,
+            url: None,
+        });
+        Self::from_source(source, DEFAULT_PREFETCH_FILES, metadata_sidecar_file)
+    }
+
+    /// How many files or row groups are read at once, at most.
+    pub fn max_concurrent_io_ops(&self) -> usize {
+        self.limits
+            .max_concurrent_io_ops
+            .unwrap_or(DEFAULT_MAX_CONCURRENT_IO_OPS)
+            .max(1)
     }
 
     /// Open a Parquet dataset at a URL: `s3://`, `gs://`, `az://`, `file://` or `memory://`, with
@@ -339,11 +266,8 @@ impl ParquetDataset {
     pub fn from_url<I, K, V>(
         url: &str,
         storage_options: I,
-        max_concurrent_io_ops: usize,
         exclude_files: Option<Vec<String>>,
         metadata_sidecar_file: Option<String>,
-        prefetch_files: usize,
-        read_ahead_batches: usize,
     ) -> Result<Self, DiscoParquetError>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -361,12 +285,9 @@ impl ParquetDataset {
         let mut dataset = Self::from_remote(
             store,
             prefix.to_string(),
-            max_concurrent_io_ops,
             exclude_files,
             metadata_sidecar_file,
-            prefetch_files,
-            read_ahead_batches,
-        )?;
+        );
         if let DatasetSource::Remote(state) = &mut dataset.source {
             state.url = Some(url.to_owned());
         }
@@ -383,19 +304,37 @@ impl ParquetDataset {
         })
     }
 
-    pub fn traverse(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        self.source.list_files(self.sidecar_location().as_deref())
+    /// Every Parquet file of the dataset, sorted, except the sidecar and the excluded ones:
+    /// absolute paths of a local dataset, object keys of a remote one.
+    ///
+    /// Two threads racing here both list the files and one result wins: duplicating an occasional
+    /// scan is cheaper than serialising every reader behind a lock.
+    pub fn files(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
+        if let Some(cached) = self.cached_files.load_full() {
+            return Ok(cached);
+        }
+        let sidecar = self.sidecar_location();
+        let files = Arc::new(match &self.source {
+            DatasetSource::Local(state) => state.scan(sidecar.as_deref()),
+            DatasetSource::Remote(state) => {
+                let keys = block_on(state.fetch_keys(sidecar.as_deref()))?;
+                keys.into_iter().map(PathBuf::from).collect()
+            }
+        });
+        self.cached_files.store(Some(Arc::clone(&files)));
+        Ok(files)
     }
 
     pub async fn gather_metadata_from_file_footers(
         &self,
     ) -> Result<ParquetMetadata, DiscoParquetError> {
-        let paths = self.traverse()?;
+        let paths = self.files()?;
+        let limit = self.max_concurrent_io_ops();
         let limit = match &self.source {
             // Each local read occupies a blocking thread. Avoid building a hundred thread-local
             // allocator caches for the default window, even on a machine with many CPUs.
-            DatasetSource::Local(_) => self.max_concurrent_io_ops.min(num_runtime_workers()).min(8),
-            DatasetSource::Remote(_) => self.max_concurrent_io_ops,
+            DatasetSource::Local(_) => limit.min(num_runtime_workers()).min(8),
+            DatasetSource::Remote(_) => limit,
         };
         // The builder is order-independent. Bound the outstanding futures themselves, not
         // just the IO inside them, and drop the window immediately on error.
@@ -407,13 +346,14 @@ impl ParquetDataset {
                         read_local_metadata(path).await?,
                     ),
                     DatasetSource::Remote(state) => {
-                        let key = key_from_path(path)?;
-                        let relative = key.strip_prefix(&state.prefix).unwrap_or(key);
+                        let relative = path.strip_prefix(&state.prefix).unwrap_or(path);
                         // A task each, so that footers are parsed in parallel.
-                        let read =
-                            get_metadata_for_path_async(Arc::clone(&state.store), key.into());
+                        let read = get_metadata_for_path_async(
+                            Arc::clone(&state.store),
+                            key_from_path(path)?,
+                        );
                         let metadata = AbortOnDropHandle::new(tokio::spawn(read)).await??;
-                        (PathBuf::from(relative), metadata)
+                        (relative.to_path_buf(), metadata)
                     }
                 };
                 Ok::<_, DiscoParquetError>((index, relative, metadata))
@@ -461,30 +401,12 @@ impl ParquetDataset {
                     None => Err(DiscoParquetError::CouldNotReadMetadata(sidecar_path)),
                 }
             }
-            DatasetSource::Remote(state) => {
-                let store = Arc::clone(&state.store);
-                block_on(async {
-                    let path = ObjectStorePath::from(sidecar);
-                    let sidecar_path = PathBuf::from(sidecar);
-                    let try_fetch = || async {
-                        let data = store
-                            .get_opts(&path, GetOptions::default())
-                            .await?
-                            .bytes()
-                            .await?;
-                        let len = data.len() as u64;
-                        let mut meta_reader = parquet::file::metadata::ParquetMetaDataReader::new();
-                        meta_reader.try_parse_sized(&data, len)?;
-                        meta_reader.finish().map_err(|_| {
-                            DiscoParquetError::CouldNotReadMetadata(sidecar_path.clone())
-                        })
-                    };
-                    try_fetch
-                        .retry(retry_builder())
-                        .when(retry_store_error)
-                        .await
-                })
-            }
+            // The whole file is a footer.
+            DatasetSource::Remote(state) => block_on(retry(|| async {
+                let path = ObjectStorePath::parse(sidecar).map_err(object_store::Error::from)?;
+                let data = state.store.get(&path).await?.bytes().await?;
+                Ok(ParquetMetaDataReader::new().parse_and_finish(&data)?)
+            })),
         }
     }
 
@@ -513,34 +435,9 @@ impl ParquetDataset {
         Ok(())
     }
 
-    pub fn files_without_prefix(&self) -> Result<Vec<PathBuf>, DiscoParquetError> {
-        match &self.source {
-            DatasetSource::Local(state) => {
-                let root = state.source.clone();
-                Ok(self
-                    .traverse()?
-                    .iter()
-                    .map(|path| path.strip_prefix(&root).map(std::path::Path::to_path_buf))
-                    .collect::<Result<Vec<PathBuf>, StripPrefixError>>()?)
-            }
-            DatasetSource::Remote(state) => {
-                let prefix = state.prefix.clone();
-                self.traverse()?
-                    .iter()
-                    .map(|path| {
-                        let key = key_from_path(path)?;
-                        Ok(PathBuf::from(key.strip_prefix(&prefix).unwrap_or(key)))
-                    })
-                    .collect()
-            }
-        }
-    }
-
     pub fn set_metadata_sidecar_file(&mut self, sidecar: Option<String>) {
         self.metadata_sidecar_file = sidecar;
-        // The file list is filtered by the sidecar name, so it has to go too. Local datasets would
-        // not notice via their mtime check (the directory itself has not changed) and remote
-        // datasets cache their key listing indefinitely.
+        // The file list is filtered by the sidecar name, so it has to go too.
         self.invalidate_caches();
     }
 
@@ -550,10 +447,7 @@ impl ParquetDataset {
     /// `&mut self` only for the configuration fields they actually change.
     fn invalidate_caches(&self) {
         self.cached_metadata.store(None);
-        match &self.source {
-            DatasetSource::Local(state) => state.cached_files.store(None),
-            DatasetSource::Remote(state) => state.cached_files.store(None),
-        }
+        self.cached_files.store(None);
     }
 
     /// The excluded files, named as `files` names them: relative to the dataset with `/`
@@ -586,29 +480,20 @@ impl ParquetDataset {
         }
     }
 
-    pub fn read_row_batches(
-        &self,
-        options: ReadOptions,
-    ) -> Result<DatasetRecordBatchIterator, DiscoParquetError> {
-        self.try_init_row_batch_iterator(options)
-    }
-
     pub fn num_files(&self) -> Result<usize, DiscoParquetError> {
-        Ok(self.traverse()?.len())
-    }
-
-    pub fn files(&self) -> Result<Arc<Vec<PathBuf>>, DiscoParquetError> {
-        self.traverse()
+        Ok(self.files()?.len())
     }
 
     /// The dataset's files relative to its source, with `/` separators on every platform, as
     /// `exclude_files` takes them.
     pub fn relative_files(&self) -> Result<Vec<String>, DiscoParquetError> {
-        Ok(self
-            .files_without_prefix()?
-            .iter()
-            .map(|path| slash_separated(path))
-            .collect())
+        let root = match &self.source {
+            DatasetSource::Local(state) => state.source.as_path(),
+            DatasetSource::Remote(state) => Path::new(&state.prefix),
+        };
+        let files = self.files()?;
+        let relative = files.iter().map(|path| path.strip_prefix(root));
+        relative.map(|path| Ok(slash_separated(path?))).collect()
     }
 }
 
