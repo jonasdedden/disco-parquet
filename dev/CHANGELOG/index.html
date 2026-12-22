@@ -2183,7 +2183,7 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
     the upcoming row groups a URL source fetches ahead (64 MiB).</li>
 <li><code>max_concurrent_io_ops=...</code> on <code>ParquetFileWriter</code> and <code>ParquetDatasetWriter</code>: how many 10 MiB
     parts of a file upload to an object store at once (8).</li>
-<li><code>ParquetDatasetWriter(max_concurrent_files=...)</code>: how many part files are encoded at once (2).</li>
+<li><code>ParquetDatasetWriter(max_concurrent_files=...)</code>: how many part files are open at once (4).</li>
 </ul>
 <p>With all of them at their lowest, reading a remote file takes about half the memory, at two to
   three times the time.</p>
@@ -2285,6 +2285,17 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>A panic in the background task that reads a remote file or dataset is raised by the iterator.
+  Before, iteration ended early as if the data were complete.</li>
+<li>Remote objects whose keys contain <code>%</code>, <code>[</code>, <code>~</code> and similar characters are found, such as the
+  <code>%3A</code> in Hive partition names of timestamps. Before, a dataset silently read them as 0 rows, and
+  a file raised "not found".</li>
+<li>Azure files (<code>az://</code>, <code>abfs[s]://</code>) can be read: Azure takes no suffix range requests, so their
+  footer is read with a <code>HEAD</code> and a bounded range instead.</li>
+<li>Credentials and settings in <code>AWS_*</code>, <code>AZURE_*</code> and <code>GOOGLE_*</code> environment variables are used for
+  URLs, as documented; <code>storage_options</code> take precedence.</li>
+<li>A forked child, such as a <code>multiprocessing</code> worker, can read and write after its parent did.
+  Before, it waited forever for its parent's threads.</li>
 <li>The batch iterators of <code>read_row_batches()</code> can be iterated, and exported with
   <code>__arrow_c_stream__</code>, from any thread. Before, using one outside the thread that created it
   panicked.</li>
@@ -2305,12 +2316,23 @@ and this project adheres to <a href="http://semver.org/">Semantic Versioning</a>
   <code>prefetch_files</code> and <code>read_ahead_batches</code> now apply to local datasets too; a local dataset
   decodes one file ahead by default (<code>prefetch_files=1</code>), as each file decoded ahead keeps about
   25 MiB of allocator memory. <code>read_ahead_batches=0</code> decodes on the consumer's thread as before.</li>
-<li><code>ParquetDatasetWriter</code> encodes each part file on a thread of its own, two parts at once: the
-  current one and the last full one, which is finished while the next is written. Writing 2 M rows
-  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+<li>The writers encode the columns of a row group in parallel, which takes no more memory than one
+  after the other, on the runtime's threads (<code>TOKIO_WORKER_THREADS</code>). Batches of few rows are
+  collected first, up to 32 Ki values or 4 MiB, so an error while encoding or writing can be raised
+  by a later call than the one that passed the batch. The files are the same, byte for byte.
+  Writing one file of 2 M rows in row groups of 131,072 went from 549 ms to 222 ms on 4 cores, at 41
+  instead of 27 MiB peak memory: freed memory the allocator keeps for each thread. Row groups of the
+  default size are too small to gain.</li>
+<li><code>ParquetDatasetWriter</code> writes up to four part files at once: at most two are encoded, and the
+  others complete their uploads.
+  Writing 2 M rows into 8 files went from 354 ms to 178 ms locally, at 78 instead of 72 MiB, and from
+  798 ms to 436 ms on S3 with 20 ms of added latency, at 127 instead of 91 MiB.
   Batches whose column types don't match the schema are still refused by the <code>write_batch</code> call
   that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
   next <code>write_batch</code> or by <code>close</code>.</li>
+<li>URLs of the same bucket and options share one object store client, and with it its connections and
+  TLS trust roots, for the life of the process (up to 16 clients). Opening another file from S3 and
+  reading its metadata went from 4.2 ms to 1.1 ms.</li>
 <li>Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.</li>
 <li>Writes to Python streams are batched up to 1 MiB, reducing the number of calls to <code>write()</code>.</li>
