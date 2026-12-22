@@ -145,24 +145,6 @@ impl ParquetMetadataBuilder {
     }
 }
 
-pub enum UseMetadataFileParam {
-    PathLike(String),
-    Bool(bool),
-}
-
-impl UseMetadataFileParam {
-    /// The sidecar's file name: the one given, the default one for `true`, none for `false`.
-    pub fn file_name(self) -> Option<String> {
-        match self {
-            Self::PathLike(name) => Some(name),
-            Self::Bool(true) => {
-                Some(crate::parquet::constants::DEFAULT_METADATA_FILE_NAME.to_owned())
-            }
-            Self::Bool(false) => None,
-        }
-    }
-}
-
 impl ParquetDataset {
     /// Metadata for the dataset: from the sidecar file if one is set, otherwise aggregated from
     /// every file footer.
@@ -186,7 +168,7 @@ impl ParquetFile {
         let path = match &self.source {
             FileSource::Local(path) => path.clone(),
             FileSource::Reader { name, .. } => PathBuf::from(name),
-            FileSource::Remote { path, .. } => PathBuf::from(path),
+            FileSource::Remote(remote) => PathBuf::from(remote.path.as_ref()),
         };
         let reader = &self.file_footer()?.metadata;
         let footer = reader

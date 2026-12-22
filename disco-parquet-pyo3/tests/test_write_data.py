@@ -193,3 +193,23 @@ def test_unclosed_local_writer_leaves_no_file(tmp_path: Path) -> None:
     writer.write_batch(make_batch(0, 5))
     del writer
     assert list(tmp_path.iterdir()) == []
+
+
+@WRITER_TYPES
+@pytest.mark.parametrize("batch_size", [1, 1_000, 7_001, 40_000])
+def test_batches_of_any_size_fill_the_same_row_groups(writer_type: WriterType, batch_size: int, tmp_path: Path) -> None:
+    """Small batches are encoded together, and the columns of a row group in parallel."""
+    num_rows = 100 if batch_size == 1 else 40_000
+    nested = [None if i % 7 == 0 else [{"x": i, "y": str(i)}] * (i % 3) for i in range(num_rows)]
+    columns = {f"int_{i}": pyarrow.array(range(i, i + num_rows)) for i in range(20)}
+    view = pyarrow.array([str(i) * 5 for i in range(num_rows)], pyarrow.string_view())
+    table = pyarrow.table({**columns, "nested": nested, "view": view})
+    with writer_type(tmp_path / "out.parquet", table.schema, target_rows_per_row_group=15_000) as writer:
+        for batch in table.to_batches(batch_size):
+            writer.write_batch(batch)
+    path = tmp_path / "out.parquet"
+    path = path if writer_type is ParquetFileWriter else next(path.iterdir())
+    assert pyarrow.parquet.read_table(path).equals(table)
+    metadata = pyarrow.parquet.read_metadata(path)
+    sizes = [metadata.row_group(i).num_rows for i in range(metadata.num_row_groups)]
+    assert sizes == ([100] if batch_size == 1 else [15_000, 15_000, 10_000])

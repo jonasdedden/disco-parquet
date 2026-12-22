@@ -1,6 +1,5 @@
 use crate::utils::fileutils::FileReader;
 use crate::utils::read_at::SharedReadAt;
-use backon::Retryable;
 use bytes::Bytes;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
@@ -12,18 +11,15 @@ use std::sync::Arc;
 
 use crate::errors::DiscoParquetError;
 use crate::parquet::push_reader::read_remote_footer;
-use crate::utils::retry::{retry_builder, retry_store_error};
+use crate::utils::retry::retry;
 
 pub async fn get_metadata_for_path_async(
     store: Arc<dyn ObjectStore>,
     path: ObjectStorePath,
 ) -> Result<ParquetMetaData, DiscoParquetError> {
     let options = ArrowReaderOptions::default();
-    (|| read_remote_footer(&store, &path, None, &options))
-        .retry(retry_builder())
-        .when(retry_store_error)
-        .await
-        .map(|(metadata, _)| metadata)
+    let (metadata, _) = retry(|| read_remote_footer(&store, &path, &options)).await?;
+    Ok(metadata)
 }
 
 /// Read a local file's footer on a blocking thread, as one dispatch.
