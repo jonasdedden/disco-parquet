@@ -196,7 +196,9 @@ def pipeline() -> str:
 
     # A Parquet file: row groups of column chunks. Read, being read, and not yet read.
     heading(385, "A few row groups at a time", "fetched ahead, decoded in parallel")
-    for row, (opacity, state) in enumerate(((0.25, "done"), (1.0, "decoding"), (0.55, "fetching"), (0.0, "on storage"))):
+    for row, (opacity, state) in enumerate(
+        ((0.25, "done"), (1.0, "decoding"), (0.55, "fetching"), (0.0, "on storage"))
+    ):
         y = 64 + row * 35
         for column, color in enumerate((TEAL, ORANGE, VIOLET, TEAL, VIOLET)):
             body.append(
