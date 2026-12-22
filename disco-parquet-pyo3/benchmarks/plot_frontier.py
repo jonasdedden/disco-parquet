@@ -17,9 +17,9 @@ from benchmarks.plot import Result, frontier, separated
 from benchmarks.svg import MUTED, Card
 
 DISCO = "disco-parquet"
-NAMES = {DISCO: "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3"}
+NAMES = {DISCO: "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3", "duckdb": "DuckDB"}
 # Tell apart with any colour vision on the cards' background; the shapes differ as well.
-COLORS = {DISCO: "#00a888", "pyarrow": "#e76624", "arro3": "#9887ef"}
+COLORS = {DISCO: "#00a888", "pyarrow": "#e76624", "arro3": "#9887ef", "duckdb": "#0078d8"}
 GLOW = "#38ecd1"
 FONT = "Inter, Segoe UI, Helvetica Neue, Arial, DejaVu Sans, sans-serif"
 METRICS = ("Wall time", "CPU time", "Peak memory")
@@ -100,6 +100,9 @@ def mark(library: str, x: float, y: float, r: float, extra: str = "") -> str:
     if library == "pyarrow":
         side = r * 0.9
         return f'<rect x="{x - side:.1f}" y="{y - side:.1f}" width="{2 * side:.1f}" height="{2 * side:.1f}" rx="1.5" {style}/>'
+    if library == "duckdb":
+        points = f"M{x:.1f} {y - r * 1.25:.1f}L{x + r * 1.25:.1f} {y:.1f}L{x:.1f} {y + r * 1.25:.1f}L{x - r * 1.25:.1f} {y:.1f}Z"
+        return f'<path d="{points}" {style}/>'
     points = f"M{x:.1f} {y - r * 1.2:.1f}L{x + r * 1.1:.1f} {y + r * 0.8:.1f}H{x - r * 1.1:.1f}Z"
     return f'<path d="{points}" {style}/>'
 
@@ -113,7 +116,7 @@ def legend(card: Card, x: float, y: float, libraries: list[str] | None = None) -
     for library in libraries or list(NAMES):
         card.raw(mark(library, x, y - 5, 6))
         card.text(x + 14, y, NAMES[library], 15, weight=600)
-        x += 44 + 8.6 * len(NAMES[library])
+        x += 34 + 8.6 * len(NAMES[library])
 
 
 def header(card: Card, title: str, *subtitles: str) -> None:
@@ -144,7 +147,7 @@ def constellation(workloads: list[Workload]) -> str:
     )
     low, high, size, top = -2.0, 6.0, 500, 200
     at = axis(low, high, size, 5)
-    legend(card, 820, 72)
+    legend(card, 778, 72)
     card.raw(
         f'<defs><radialGradient id="glow"><stop stop-color="{GLOW}" stop-opacity=".55"/>'
         f'<stop offset="1" stop-color="{GLOW}" stop-opacity="0"/></radialGradient></defs>'
@@ -202,7 +205,7 @@ def footer(card: Card, y: float) -> None:
         42,
         y + 22,
         "Peak memory is growth above the prepared process  ·  PyArrow reads HTTP through fsspec, arro3 streams remote "
-        "files through obstore",
+        "files through obstore  ·  DuckDB: local files",
         14,
         MUTED,
     )
@@ -223,7 +226,7 @@ def wall(workloads: list[Workload]) -> str:
         "Right is slower, up needs more memory, bigger marks burn more CPU. disco-parquet sits at the same spot in every tile;",
         f"the tinted area is where it wins in both. Tiles outlined in teal ({count} of {len(core)}): on the time/CPU/memory frontier.",
     )
-    legend(card, 820, 72)
+    legend(card, 778, 72)
     low, high = -2.0, 5.0
     at = axis(low, high, tile, 10)
 
@@ -361,7 +364,7 @@ def sweeps(workloads: list[Workload]) -> str:
     title = "Latency, cores and row groups"
     card = Card(1200, 960, title, "Time, CPU and memory over latency, CPUs and row group size", FONT)
     header(card, title, "Three sweeps over the environment and the input. Lower is better everywhere.")
-    legend(card, 820, 72)
+    legend(card, 778, 72)
     width, height, left, top = 290, 180, 90, 190
     units = (1000, 1000, 1)
     for column, (name, axis, steps) in enumerate(panels):
@@ -408,7 +411,7 @@ def progress(data: dict[str, Any]) -> str:
         return float(median(trial[metric] for trial in versions[label][case]))
 
     title = f"{len(labels) - 1} pull requests later"
-    row, left, top, width = 30, 230, 190, 290
+    row, left, top, width = 30, 280, 190, 275
     height = top + len(cases) * row + 100
     card = Card(1200, height, title, "Time, CPU and memory of disco-parquet versions relative to the first", FONT)
     header(
@@ -417,7 +420,7 @@ def progress(data: dict[str, Any]) -> str:
         f"Each line runs from {labels[0]} (hollow) to {labels[-1]} (filled), relative to where it started. Left is better.",
     )
     at = axis(-2.5, 1.5, width)
-    order = {f"{o}/{s}": i for i, (o, s) in enumerate((o, s) for s in STORAGES for o in OPERATIONS)}
+    places = {f"{n}/{o}/{s}/{DISCO}": Workload(n, o, s, {}) for n in SCENARIOS for s in STORAGES for o in OPERATIONS}
     for panel, (metric, name) in enumerate(
         (("wall_s", "Wall time"), ("cpu_s", "CPU time"), ("peak_mib", "Peak memory"))
     ):
@@ -429,11 +432,10 @@ def progress(data: dict[str, Any]) -> str:
             card.text(
                 x0 + at(2.0**tick), top - 14, "same" if tick == 0 else f"{2.0**tick:g}×", 13, MUTED, anchor="middle"
             )
-        for index, case in enumerate(sorted(cases, key=lambda c: order[c.rsplit("/", 1)[0]])):
+        for index, case in enumerate(case for case in places if case in cases):
             y = top + index * row + row / 2
             if panel == 0:
-                operation, storage, _ = case.split("/")
-                card.text(left - 24, y + 5, f"{OPERATIONS[operation]}  ·  {STORAGES[storage]}", 14, anchor="end")
+                card.text(left - 14, y + 5, place(places[case]).replace(", ", "  ·  "), 13, anchor="end")
             first = value(labels[0], case, metric)
             xs = [x0 + at(value(label, case, metric) / first) for label in labels]
             color = COLORS[DISCO] if xs[-1] <= xs[0] else COLORS["pyarrow"]
@@ -456,7 +458,10 @@ def progress(data: dict[str, Any]) -> str:
         14,
         MUTED,
     )
-    card.text(42, y + 62, "Medians of 3 fresh processes per version and workload  ·  4 CPUs  ·  Log scales", 14, MUTED)
+    trials = len(versions[labels[0]][cases[0]])
+    card.text(
+        42, y + 62, f"Medians of {trials} fresh processes per version and workload  ·  4 CPUs  ·  Log scales", 14, MUTED
+    )
     return card.svg()
 
 

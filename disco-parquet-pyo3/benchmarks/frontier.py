@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from importlib.metadata import version
+from itertools import product
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -40,7 +41,9 @@ SCENARIOS: dict[str, list[str]] = {
     "2-cpus": ["--cpus=2", f"--filter={LOCAL_AND_FAR}"],
     "far-away": ["--rtt-ms=100", f"--filter={NO_REMOTE_ARRO3_STREAMS}.*/s3\\+100ms/", "--no-http"],
 }
-COMMON = ["--trials=3", "--repeat=3", "--max-seconds=10", "--libraries=disco-parquet,pyarrow,arro3"]
+COMMON = ["--trials=3", "--repeat=3", "--max-seconds=10", "--libraries=disco-parquet,pyarrow,arro3,duckdb"]
+# Where versions of disco-parquet are compared: the scenario whose arguments apply, and which cases.
+VERSIONED = {"core": LOCAL_AND_S3, "small-row-groups": r"^stream_file/(s3|s3\+20ms)/"}
 
 
 def trial(result: dict[str, Any]) -> dict[str, float]:
@@ -64,16 +67,17 @@ def main(out: Path, names: list[str]) -> None:
     path = out / "results.json"
     data = json.loads(path.read_text()) if path.exists() else {"scenarios": {}}
     data["machine"] = {"cpus": os.cpu_count(), "processor": platform.processor(), "system": platform.platform()}
-    data["versions"] = {name: version(name) for name in ("pyarrow", "arro3-io", "obstore", "fsspec")}
+    data["versions"] = {name: version(name) for name in ("pyarrow", "arro3-io", "duckdb", "obstore", "fsspec")}
     data["revision"] = os.environ.get("REVISION", "")
     if names and "=" in names[0]:
-        versions = dict(name.split("=", 1) for name in names)
-        measured: dict[str, Any] = {label: {"cases": {}} for label in versions}
-        for _ in range(3):  # interleaved, so that a slow minute hits every version
-            for label, build in versions.items():
-                raw = measure(["--trials=1", "--libraries=disco-parquet", f"--filter={LOCAL_AND_S3}"], build)
-                for row in raw["results"]:
-                    measured[label]["cases"].setdefault(row["case"], []).append(trial(row["trials"][0]))
+        versions = [name.split("=", 1) for name in names]
+        measured: dict[str, Any] = {label: {"cases": {}} for label, _ in versions}
+        for turn in range(len(versions)):  # each is measured first, second, ... once, as machines drift
+            for (label, build), (scenario, cases) in product(versions[turn:] + versions[:turn], VERSIONED.items()):
+                only = ["--trials=1", "--libraries=disco-parquet", f"--filter={cases}"]
+                for row in measure([*SCENARIOS[scenario], *only], build)["results"]:
+                    key = f"{scenario}/{row['case']}"
+                    measured[label]["cases"].setdefault(key, []).append(trial(row["trials"][0]))
         data["versions_measured"] = measured
         path.write_text(json.dumps(data, indent=1) + "\n")
         return
