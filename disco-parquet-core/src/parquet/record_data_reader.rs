@@ -23,8 +23,8 @@ use parquet::file::metadata::RowGroupMetaData;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tokio::sync::{Semaphore, mpsc};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
 use tokio_util::task::AbortOnDropHandle;
 
 /// What the caller asked for when reading record batches.
@@ -520,20 +520,30 @@ impl<D: Send + 'static> Lanes<D> {
             let lanes = self.lanes.iter_mut();
             return lanes.map(|(d, batches)| decode(d, batches, run)).collect();
         }
-        let permits = Arc::new(Semaphore::new(self.threads));
-        let start = |(mut decoder, mut batches)| {
-            let permits = Arc::clone(&permits);
+        let threads = self.threads.min(self.lanes.len());
+        let lanes: Vec<_> = self.lanes.drain(..).enumerate().collect();
+        let queue = Arc::new(Mutex::new(lanes.into_iter()));
+        let start = |_| {
+            let queue = Arc::clone(&queue);
+            let next = move || queue.lock().expect("nothing panics with the lock").next();
             runtime_handle().spawn(async move {
-                let _permit = permits.acquire().await;
-                let result = decode(&mut decoder, &mut batches, run);
-                ((decoder, batches), result)
+                let mut done = Vec::new();
+                while let Some((index, (mut decoder, mut batches))) = next() {
+                    let result = decode(&mut decoder, &mut batches, run);
+                    done.push((index, (decoder, batches), result));
+                }
+                done
             })
         };
-        let jobs: Vec<_> = self.lanes.drain(..).map(start).collect();
+        let tasks: Vec<_> = (0..threads).map(start).collect();
         meanwhile()?;
-        let mut results = Vec::with_capacity(jobs.len());
-        for job in jobs {
-            let (lane, result) = job.await?;
+        let mut done = Vec::new();
+        for task in tasks {
+            done.extend(task.await?);
+        }
+        done.sort_unstable_by_key(|(index, ..)| *index);
+        let mut results = Vec::with_capacity(done.len());
+        for (_, lane, result) in done {
             self.lanes.push(lane);
             results.push(result?);
         }
