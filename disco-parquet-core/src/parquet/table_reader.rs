@@ -8,7 +8,7 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile};
-use crate::parquet::push_reader::{MAX_JOINED, READ_AHEAD_ROW_GROUPS};
+use crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS;
 use crate::parquet::record_data_reader::{
     ColumnDecoder, LocalFileRecordBatchReader, ReadBatches, ReadOptions, open_local,
     read_ahead_budget, table_batch_size,
@@ -160,12 +160,12 @@ impl FilePlan {
                     Ok(batches)
                 })
             }
-            // Here, as threads that read a caller's source at once only wait for each other.
-            PartSource::Reader(_) => {
+            // On this thread, for all others to decode what is there already.
+            PartSource::Reader(_) if self.threads > 1 => {
                 let part = self.open_part(index, true)?;
                 spawn_blocking(move || part.collect())
             }
-            PartSource::Local(_) => spawn_blocking(move || self.open_part(index, false)?.collect()),
+            _ => spawn_blocking(move || self.open_part(index, false)?.collect()),
         };
         AbortOnDropHandle::new(task).await?
     }
@@ -240,24 +240,19 @@ impl ParquetFile {
                 (PartSource::Remote(remote.clone(), footer), metadata)
             }
         };
-        // The parts of a caller's source are read as a whole, so they are small.
-        let split = match &source {
-            PartSource::Reader(reader) => (reader.size() / MAX_JOINED).max(1) as usize,
-            _ => max_parts,
+        let parts = split_row_groups(&metadata, &options, max_parts);
+        let decoders = self.limits.decoders();
+        // Few parts of a caller's source arrive one after another, so each may use all threads.
+        let threads = match source {
+            PartSource::Reader(_) if parts.len() <= decoders => decoders,
+            _ => (decoders / parts.len()).max(1),
         };
-        let parts = split_row_groups(&metadata, &options, split);
-        // While a caller's source is read, few parts can be decoded: those may use all threads.
-        let shared = match source {
-            PartSource::Reader(_) => parts.len() / self.limits.decoders(),
-            _ => parts.len(),
-        }
-        .max(1);
         Ok(FilePlan {
             name: self.path(),
             source,
             metadata,
             options,
-            threads: (self.limits.decoders() / shared).max(1),
+            threads,
             parts: parts.into_iter().map(Arc::new).collect(),
         })
     }

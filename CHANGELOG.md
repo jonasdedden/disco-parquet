@@ -240,6 +240,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
   subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
   `read()`.
+- Python file objects are read ahead: the calling thread reads the next row group while others decode
+  the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
+  of up to 24 MiB. `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened,
+  without copying them, so the `BytesIO` may be changed or closed afterwards.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,

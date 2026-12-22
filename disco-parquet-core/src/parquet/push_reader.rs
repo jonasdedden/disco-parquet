@@ -43,7 +43,7 @@ const MAX_REQUEST: u64 = 8 * 1024 * 1024;
 const MAX_READ: u64 = 24 * 1024 * 1024;
 
 /// Small row groups of a caller's source are read together up to this size.
-pub(crate) const MAX_JOINED: u64 = 4 * 1024 * 1024;
+const MAX_JOINED: u64 = 4 * 1024 * 1024;
 
 /// How many requests of a row group are made at once.
 const MAX_REQUESTS: usize = 8;
@@ -590,7 +590,8 @@ mod tests {
             source: Arc::<Counting>::clone(&source) as SharedReadAt,
             blocks: Mutex::new(vec![block(0..100), block(100..200), block(300..400)]),
         };
-        assert!(blocks.take(&[0..10]).is_none());
+        let one = |range: Range<u64>| [range];
+        assert!(blocks.take(&one(0..10)).is_none());
         blocks.read(&[0..10, 20..30, 7..7]).unwrap();
         assert_eq!(reads(), 1);
         // The next block, but not the one after it.
@@ -601,12 +602,12 @@ mod tests {
         assert!(blocks.take(&[0..60, 300..310]).is_none());
         assert_eq!(blocks.take(&[0..60, 100..101]).unwrap()[1], [100][..]);
         assert_eq!(blocks.take(&[60..100, 5..5]).unwrap()[0].len(), 40);
-        assert!(blocks.take(&[0..10]).is_none());
+        assert!(blocks.take(&one(0..10)).is_none());
         // What was not planned is read on its own.
-        blocks.read(&[190..210]).unwrap();
-        assert_eq!(blocks.take(&[190..210]).unwrap()[0].len(), 20);
-        blocks.read(&[250..260]).unwrap();
-        assert_eq!(blocks.take(&[250..260]).unwrap()[0][0], 250);
+        blocks.read(&one(190..210)).unwrap();
+        assert_eq!(blocks.take(&one(190..210)).unwrap()[0].len(), 20);
+        blocks.read(&one(250..260)).unwrap();
+        assert_eq!(blocks.take(&one(250..260)).unwrap()[0][0], 250);
     }
 
     #[test]
