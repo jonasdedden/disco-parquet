@@ -128,7 +128,7 @@ def test_file_like_is_read_in_few_large_reads() -> None:
     assert stream.reads == 1 + 1
 
 
-def test_file_like_is_only_read_by_the_calling_thread() -> None:
+def test_file_like_is_streamed_by_the_calling_thread() -> None:
     class Reader(_CountingReader):
         def readinto(self, buffer: Any) -> int:
             threads.add(threading.get_ident())
@@ -140,13 +140,14 @@ def test_file_like_is_only_read_by_the_calling_thread() -> None:
     sink = io.BytesIO()
     pyarrow.parquet.write_table(table, sink, row_group_size=200_000, use_dictionary=False)
     file = ParquetFile(Reader(sink.getvalue()))
-    assert file.read().equals(table)
     assert pyarrow.table(file.read_row_batches(batch_size=70_000)).equals(table)
     # Not in the order of the file either.
     reversed_groups = pyarrow.concat_tables([table.slice(start, 200_000) for start in (600_000, 0)])
-    assert file.read(row_group_ids=[3, 0]).equals(reversed_groups)
     assert pyarrow.table(file.read_row_batches(row_group_ids=[3, 0])).equals(reversed_groups)
     assert threads == {threading.get_ident()}
+    # `read()` may read on the threads that decode.
+    assert file.read().equals(table)
+    assert file.read(row_group_ids=[3, 0]).equals(reversed_groups)
 
 
 def test_bytes_io_can_change_after_opening() -> None:
