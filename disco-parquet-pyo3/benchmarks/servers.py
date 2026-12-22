@@ -1,8 +1,11 @@
 """Starting the HTTP server, the S3 server and latency proxies in front of them."""
 
+import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -91,6 +94,23 @@ def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
 def s3_server(kind: str, access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
     """Yields the endpoint and the kind of server started: `kind` is `versitygw`, `moto` or `auto`
     (versitygw if a container runtime is available, moto otherwise)."""
+    if native := os.environ.get("VERSITYGW"):  # a versitygw binary, for machines without containers
+        root = tempfile.mkdtemp(prefix="vgw-", dir="/dev/shm")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = subprocess.Popen(
+            [native, "--port", f"127.0.0.1:{port}", "--keep-alive", "--quiet", "posix", root],
+            env={**os.environ, "ROOT_ACCESS_KEY": access_key, "ROOT_SECRET_KEY": secret_key},
+            stdout=subprocess.DEVNULL,
+        )
+        try:
+            yield f"http://127.0.0.1:{port}", "versitygw"
+        finally:
+            process.terminate()
+            process.wait(10)
+            shutil.rmtree(root)
+        return
     if kind == "auto":
         kind = "versitygw" if container_runtime() is not None else "moto"
     if kind == "versitygw":

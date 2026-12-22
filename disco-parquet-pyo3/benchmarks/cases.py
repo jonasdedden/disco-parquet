@@ -487,6 +487,59 @@ class Arro3(Library):
         return Prepared(run, _local_reset(path))
 
 
+class DuckDB(Library):
+    """Local files only: S3 needs an extension that DuckDB downloads at run time."""
+
+    name = "duckdb"
+
+    def _connect(self) -> Any:
+        import duckdb
+
+        connection = duckdb.connect()
+        # Every run stands for a first read, so none may find the file's contents in a cache.
+        connection.execute("SET enable_external_file_cache = false")
+        return connection
+
+    def _read(self, env: Env, columns: str) -> Prepared:
+        connection = self._connect()
+        query = f"SELECT {columns} FROM read_parquet('{_local(env, env.file)}')"
+
+        def run() -> Outcome:
+            table = connection.sql(query).to_arrow_table()
+            return Outcome(table.num_rows, table)
+
+        return Prepared(run)
+
+    def read_file(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read(env, "*")
+
+    def read_columns(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read(env, ", ".join(PROJECTED_COLUMNS))
+
+    def stream_file(self, storage: str, env: Env, verify: bool) -> Prepared:
+        connection = self._connect()
+        query = f"SELECT * FROM read_parquet('{_local(env, env.file)}')"
+
+        def run() -> Outcome:
+            start = time.perf_counter()
+            return _stream(connection.sql(query).to_arrow_reader(env.batch_size), start, verify)
+
+        return Prepared(run)
+
+    def write_file(self, storage: str, env: Env, verify: bool) -> Prepared:
+        connection, table = self._connect(), _write_source(env)
+        path = _out_dir(env, self.name, "write_file", storage) / "file.parquet"
+        connection.register("source", table)
+
+        def run() -> Outcome:
+            connection.execute(
+                f"COPY source TO '{path}' (FORMAT parquet, COMPRESSION snappy, ROW_GROUP_SIZE {env.row_group_size})"
+            )
+            return Outcome(table.num_rows, written=str(path))
+
+        return Prepared(run, _local_reset(path))
+
+
 class Disco(Library):
     name = "disco-parquet"
     # Extra constructor arguments, by class name.
@@ -704,6 +757,7 @@ LIBRARIES: dict[str, Library] = {
         PyArrowJemalloc(),
         PyArrowLowMemory(),
         Arro3(),
+        DuckDB(),
         Disco(),
         DiscoLowMemory(),
     )
@@ -729,6 +783,7 @@ class Case:
         return LIBRARIES[self.library].prepare(self.operation, self.storage, env, verify)
 
 
+_DUCKDB_OPERATIONS = {"read_file", "stream_file", "read_columns", "write_file"}
 _ARRO3_SOURCES = {
     "read_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
     # Remote: through obstore's file-like, a third-party adapter like fsspec is for pyarrow.
@@ -746,4 +801,5 @@ def all_cases(storages: Iterable[str]) -> list[Case]:
         if storage_kind(storage) in operation.storage_kinds
         for library in LIBRARIES
         if library != "arro3" or storage_kind(storage) in _ARRO3_SOURCES.get(operation.name, set())
+        if library != "duckdb" or (storage == "local" and operation.name in _DUCKDB_OPERATIONS)
     ]
