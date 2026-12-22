@@ -15,6 +15,7 @@ pytest.importorskip("arro3.io")
 pytest.importorskip("fsspec")
 pytest.importorskip("aiohttp")
 
+from benchmarks import plot_frontier  # noqa: E402
 from benchmarks.__main__ import environment, parse_args, storages  # noqa: E402
 from benchmarks.cases import Case, Unsupported, all_cases  # noqa: E402
 from benchmarks.env import Env  # noqa: E402
@@ -134,3 +135,24 @@ def test_trials_have_equal_weight_and_missing_ram_is_not_a_win() -> None:
     row["trials"] = [trial(1, 1, None)] * 3
     with pytest.raises(ValueError, match="missing RSS"):
         load(data)
+
+
+@pytest.mark.parametrize("shape", ["wide", "text", "nested"])
+def test_table_shapes(shape: str) -> None:
+    """The other tables can be written and read back by every library, and have the projected columns."""
+    args = parse_args(["--rows=3000", f"--table={shape}", "--row-group-size=1000", "--no-http", "--s3=none"])
+    with tempfile.TemporaryDirectory() as root, environment(args, Path(root)) as (env, _):
+        for case in all_cases(["local"]):
+            prepared = case.prepare(env, verify=True)
+            if prepared.reset is not None:
+                prepared.reset()
+            check(case, prepared.run(), env)
+
+
+def test_frontier_plots(tmp_path: Path) -> None:
+    """The committed charts are what the committed measurements give."""
+    run = Path(plot_frontier.__file__).parent / "runs" / "2026-12-22"
+    (tmp_path / "results.json").write_bytes((run / "results.json").read_bytes())
+    plot_frontier.main(tmp_path)
+    for path in run.glob("*.svg"):
+        assert (tmp_path / path.name).read_text() == path.read_text()

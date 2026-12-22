@@ -1,6 +1,9 @@
 # Benchmarks: disco-parquet vs. pyarrow vs. arro3
 
-**[Frontier report: timings, memory, CPU and the controls behind them](runs/2026-12-21/README.md)**
+[![disco-parquet is on the time/CPU/memory frontier in every workload measured](runs/2026-12-22/constellation.svg)](runs/2026-12-22/README.md)
+
+**[216 workloads: tasks, inputs and environments](runs/2026-12-22/README.md)**
+· [Earlier report, with the controls behind the harness](runs/2026-12-21/README.md)
 
 `python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
 writing Parquet with disco-parquet, [pyarrow](https://arrow.apache.org/docs/python/parquet.html) and
@@ -65,7 +68,7 @@ columns and a float column with nulls. pyarrow writes it, snappy-compressed, as:
 | `pyfile` | a file object implemented in Python, so every read or write runs Python code |
 | `pyfile+Nms` | the same, sleeping N ms per call, like a file-like over a network (`--pyfile-delay-ms`) |
 | `http` | a local HTTP server with range requests and keep-alive |
-| `s3` | a local S3 server: [versitygw](https://github.com/versity/versitygw) in a container if podman or docker is available, otherwise moto (`--s3`) |
+| `s3` | a local S3 server: [versitygw](https://github.com/versity/versitygw) from the `PATH`, else in a container if podman or docker is available, otherwise moto (`--s3`) |
 | `http+Nms`, `s3+Nms` | the same behind a proxy adding N ms of round-trip time (`--rtt-ms`) |
 
 The proxy delays every chunk of data by half the round-trip time in each direction, without limiting
@@ -106,6 +109,11 @@ Besides each library's defaults, some other configurations are libraries of thei
 | `disco-parquet-lowmem` | every argument that trades speed for memory at its lowest: one I/O operation and no read-ahead, one file encoded and one part uploaded at once |
 
 ## Plots
+
+`python -m benchmarks.frontier RUN_DIRECTORY` measures every scenario of the
+[216-workload report](runs/2026-12-22/README.md) (about an hour), and
+`python -m benchmarks.plot_frontier RUN_DIRECTORY` draws its charts and tables. The scenarios vary
+what `--table` (mixed, wide, text, nested), `--row-group-size`, `--cpus` and `--rtt-ms` set.
 
 `python -m benchmarks.plot runs/2026-12-21` regenerates the five annotated SVGs and the full
 table from the audit's `results.json` and `controls.json`. No plotting dependency is needed.
