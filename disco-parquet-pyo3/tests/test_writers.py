@@ -701,3 +701,36 @@ def test_dataset_writer_parts_encoded_in_parallel_keep_their_order(tmp_path: Pat
     assert pyarrow.concat_tables(pyarrow.parquet.read_table(file) for file in files).equals(table)
     sidecar = ParquetDataset(tmp_path, metadata_sidecar_file=True).metadata()
     assert [row_group.file_name for row_group in sidecar.row_groups][::3] == [file.name for file in files]
+
+
+@pytest.mark.parametrize("batch_size", [100, 10_000])
+def test_only_repetitive_columns_get_a_dictionary(tmp_path: Path, batch_size: int) -> None:
+    """Decided for each leaf, however the rows arrive. Arrow dictionaries stay ones: PyArrow cannot
+    read them from the encodings that replace a dictionary."""
+    unique = [f"value-{i * 7919 % 10_000}" for i in range(10_000)]
+    few = [f"value-{i * 7919 % 100}" for i in range(10_000)]
+    table = pyarrow.table(
+        {
+            "unique": unique,
+            "few": few,
+            "nested": [[{"unique": a, "few": b}] for a, b in zip(unique, few, strict=True)],
+            "dictionary": pyarrow.array(unique).dictionary_encode(),
+        }
+    )
+    file = tmp_path / "file.parquet"
+    with ParquetFileWriter(file, table.schema, target_rows_per_row_group=4000) as writer:
+        for batch in table.to_batches(max_chunksize=batch_size):
+            writer.write_batch(batch)
+
+    assert row_group_sizes(file) == [4000, 4000, 2000]
+    assert pyarrow.parquet.read_table(file).to_pylist() == table.to_pylist()
+    metadata = pyarrow.parquet.read_metadata(file)
+    for row_group in map(metadata.row_group, range(metadata.num_row_groups)):
+        columns = map(row_group.column, range(row_group.num_columns))
+        assert {column.path_in_schema: column.has_dictionary_page for column in columns} == {
+            "unique": False,
+            "few": True,
+            "nested.list.item.unique": False,
+            "nested.list.item.few": True,
+            "dictionary": True,
+        }

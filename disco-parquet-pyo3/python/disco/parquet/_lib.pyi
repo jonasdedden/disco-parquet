@@ -516,6 +516,8 @@ class ParquetDatasetWriter:
         dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
             defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
             deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+            A column whose values hardly repeat in the first rows of a row group gets no dictionary
+            there, as that would only add to the file.
         coerce_types: Should the writer coerce types to parquet native types.
             - Leaving this option the default `false` will ensure the exact same data
               written to parquet using this library will be read.
@@ -880,6 +882,8 @@ class ParquetFileWriter:
         dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
             defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
             deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+            A column whose values hardly repeat in the first rows of a row group gets no dictionary
+            there, as that would only add to the file.
         coerce_types: Should the writer coerce types to parquet native types.
             - Leaving this option the default `false` will ensure the exact same data
               written to parquet using this library will be read.
