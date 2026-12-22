@@ -1,10 +1,16 @@
 [package]
 name = "disco-parquet-core"
-description = "Core crate around Rust tooling for interacting with parquet files."
+description = "Parquet file and dataset readers and writers with a small memory footprint, for local files and object stores"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["parquet", "arrow", "s3", "dataset", "columnar"]
+categories = ["encoding", "database"]
 
 [dependencies]
 thiserror = "2.0.19"
