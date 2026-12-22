@@ -4896,7 +4896,9 @@ sharing prefixes between them and can inflate output substantially.</p>
               <div class="doc-md-description">
                 <p>Size at which dictionary encoding is abandoned for a column,
 defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
-deduplicating large repeated values, at the cost of a larger in-memory dictionary.</p>
+deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+A column whose values hardly repeat in the first rows of a row group gets no dictionary
+there, as that would only add to the file.</p>
               </div>
             </td>
             <td>
@@ -5465,7 +5467,9 @@ sharing prefixes between them and can inflate output substantially.</p>
               <div class="doc-md-description">
                 <p>Size at which dictionary encoding is abandoned for a column,
 defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
-deduplicating large repeated values, at the cost of a larger in-memory dictionary.</p>
+deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+A column whose values hardly repeat in the first rows of a row group gets no dictionary
+there, as that would only add to the file.</p>
               </div>
             </td>
             <td>
