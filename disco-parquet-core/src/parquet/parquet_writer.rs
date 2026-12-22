@@ -2,23 +2,28 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::DEFAULT_PARQUET_FILE_EXTENSION;
 use crate::parquet::metadata_sidecar::{PartFileMetadata, encode_metadata_sidecar};
 use crate::parquet::output_sink::{OutputSink, child_path};
-use crate::utils::runtime::{block_on, spawn_blocking};
-use arrow::array::RecordBatch;
-use arrow::datatypes::{Metadata, Schema, SchemaRef};
+use crate::utils::runtime::{block_on, num_runtime_workers, runtime_handle, spawn_blocking};
+use arrow::array::{Array, ArrayData, RecordBatch};
+use arrow::buffer::Buffer;
+use arrow::datatypes::{DataType, Metadata, Schema, SchemaRef};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectPath;
 use parquet::arrow::ArrowWriter;
-use parquet::arrow::arrow_writer::ArrowWriterOptions;
+use parquet::arrow::arrow_writer::{
+    ArrowColumnChunk, ArrowColumnWriter, ArrowRowGroupWriterFactory, compute_leaves,
+};
 use parquet::basic::Compression;
+use parquet::errors::ParquetError;
 use parquet::file::metadata::{KeyValue, ParquetMetaData};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
+use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::types::ColumnPath;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
@@ -77,11 +82,9 @@ pub struct DatasetWriterOptions {
     pub filename_index_digits: Option<usize>,
     /// When set, output filenames gain a `-of-{n}` suffix.
     pub num_expected_files: Option<usize>,
-    /// How many part files are encoded at once, each on a thread of its own and each holding a
-    /// row group in progress: the one being written to, and full ones being finished.
-    ///
-    /// Measured on 8 parts of 250 k rows: 1, 2 and 4 take 581, 386 and 277 ms, at 96, 165 and 227
-    /// MiB peak memory.
+    /// How many part files are open at once: the one being written to, and full ones being
+    /// finished. At most two of them are still encoding, each holding a row group in progress; the
+    /// others only complete their uploads.
     pub max_concurrent_files: NonZeroUsize,
     /// How many parts of each file are uploaded at once to an object store, see
     /// [`OutputSink::remote`].
@@ -155,8 +158,179 @@ fn check_column_names(expected: &Schema, actual: &Schema) -> Result<(), DiscoPar
     Ok(())
 }
 
+/// Batches wait to be encoded until they have this many values, so that small ones are worth handing
+/// to other threads, or
+const MIN_ENCODED_VALUES: usize = 32 * 1024;
+/// this many bytes so that little input is held.
+const MAX_PENDING_BYTES: usize = 4 * 1024 * 1024;
+
+/// Encodes a Parquet file. The columns of a row group are encoded in parallel, which takes no more
+/// memory than encoding them in turn: either way each has its pages in memory until the row group
+/// is complete.
+pub struct FileEncoder {
+    file: SerializedFileWriter<OutputSink>,
+    row_groups: ArrowRowGroupWriterFactory,
+    schema: SchemaRef,
+    /// The row group in progress: the leaf writers of each column, its rows, and the batches of
+    /// them that are not encoded yet.
+    columns: Vec<Vec<ArrowColumnWriter>>,
+    rows: usize,
+    pending: Vec<RecordBatch>,
+}
+
+impl FileEncoder {
+    fn try_new(
+        file: OutputSink,
+        schema: SchemaRef,
+        properties: WriterProperties,
+    ) -> Result<Self, DiscoParquetError> {
+        let writer = ArrowWriter::try_new(file, Arc::clone(&schema), Some(properties))?;
+        let (file, row_groups) = writer.into_serialized_writer()?;
+        Ok(Self {
+            file,
+            row_groups,
+            schema,
+            columns: Vec::new(),
+            rows: 0,
+            pending: Vec::new(),
+        })
+    }
+
+    fn write(&mut self, batch: &RecordBatch) -> Result<(), DiscoParquetError> {
+        let max_rows = self.file.properties().max_row_group_row_count();
+        let max_rows = max_rows.unwrap_or(usize::MAX);
+        let mut offset = 0;
+        while offset < batch.num_rows() {
+            let rows = (batch.num_rows() - offset).min(max_rows - self.rows);
+            self.pending.push(batch.slice(offset, rows));
+            self.rows += rows;
+            offset += rows;
+            let values = self.pending.iter().map(|b| b.num_rows() * b.num_columns());
+            if self.rows == max_rows {
+                self.encode(true)?;
+            } else if values.sum::<usize>() >= MIN_ENCODED_VALUES
+                || self.pending.iter().map(held_bytes).sum::<usize>() >= MAX_PENDING_BYTES
+            {
+                self.encode(false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Encode the pending batches, and write the row group to the file if this is its `end`.
+    fn encode(&mut self, end: bool) -> Result<(), DiscoParquetError> {
+        if self.rows == 0 {
+            return Ok(());
+        }
+        if self.columns.is_empty() {
+            self.columns
+                .resize_with(self.schema.fields().len(), Vec::new);
+            let index = self.file.flushed_row_groups().len();
+            let leaves = self.row_groups.create_column_writers(index)?;
+            for (leaf, writer) in leaves.into_iter().enumerate() {
+                let column = self.file.schema_descr().get_column_root_idx(leaf);
+                self.columns[column].push(writer);
+            }
+        }
+        let batches = Arc::new(std::mem::take(&mut self.pending));
+        let mut columns = std::mem::take(&mut self.columns).into_iter().enumerate();
+        // One or two jobs per thread, however many columns there are.
+        let per_job = columns.len().div_ceil(2 * num_runtime_workers()).max(1);
+        let mut jobs = Vec::new();
+        while columns.len() > 0 {
+            let job: Vec<_> = columns.by_ref().take(per_job).collect();
+            let (batches, schema) = (Arc::clone(&batches), Arc::clone(&self.schema));
+            jobs.push(
+                runtime_handle().spawn(async move { encode_columns(job, &schema, &batches, end) }),
+            );
+        }
+        let mut row_group = end.then(|| self.file.next_row_group()).transpose()?;
+        for job in jobs {
+            let (columns, chunks) = block_on(job)??;
+            self.columns.extend(columns);
+            for chunk in chunks {
+                chunk.append_to_row_group(row_group.as_mut().expect("the row group ends"))?;
+            }
+        }
+        if let Some(row_group) = row_group {
+            row_group.close()?;
+            self.columns.clear();
+            self.rows = 0;
+        }
+        Ok(())
+    }
+
+    /// Write the footer and make the file visible, returning the footer.
+    fn finish(mut self) -> Result<ParquetMetaData, DiscoParquetError> {
+        self.encode(true)?;
+        let metadata = self.file.finish()?;
+        self.file.inner_mut().finish()?;
+        Ok(metadata)
+    }
+}
+
+/// The bytes of the rows of `batch`, but whole buffers of string views, which can't tell which part
+/// of them is theirs.
+fn held_bytes(batch: &RecordBatch) -> usize {
+    fn views(data: &ArrayData) -> usize {
+        let buffers = match data.data_type() {
+            DataType::Utf8View | DataType::BinaryView => &data.buffers()[1..],
+            _ => &[],
+        };
+        buffers.iter().map(Buffer::len).sum::<usize>()
+            + data.child_data().iter().map(views).sum::<usize>()
+    }
+    let columns = batch.columns().iter().map(Array::to_data);
+    columns
+        .map(|data| data.get_slice_memory_size().unwrap_or(0) + views(&data))
+        .sum()
+}
+
+/// Encode some columns, by index, of `batches`. Returns their writers, or at the `end` of the row
+/// group the finished chunks.
+fn encode_columns(
+    columns: Vec<(usize, Vec<ArrowColumnWriter>)>,
+    schema: &Schema,
+    batches: &[RecordBatch],
+    end: bool,
+) -> Result<(Vec<Vec<ArrowColumnWriter>>, Vec<ArrowColumnChunk>), ParquetError> {
+    let (mut open, mut chunks) = (Vec::new(), Vec::new());
+    for (index, mut writers) in columns {
+        for batch in batches {
+            let leaves = compute_leaves(schema.field(index), batch.column(index))?;
+            for (writer, leaf) in writers.iter_mut().zip(&leaves) {
+                writer.write(leaf)?;
+            }
+        }
+        if end {
+            for writer in writers {
+                chunks.push(writer.close()?);
+            }
+        } else {
+            open.push(writers);
+        }
+    }
+    Ok((open, chunks))
+}
+
+/// Refuse a batch whose column types are not the writer's. arrow-rs does as well, but only once the
+/// batch is encoded, which can be after the call that passed it.
+fn check_column_types(schema: &Schema, batch: &RecordBatch) -> Result<(), DiscoParquetError> {
+    for (field, column) in schema.fields().iter().zip(batch.columns()) {
+        if !field.data_type().equals_datatype(column.data_type()) {
+            return Err(DiscoParquetError::InvalidParameters(format!(
+                "Incompatible type. Field '{}' has type {}, array has type {}",
+                field.name(),
+                field.data_type(),
+                column.data_type()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub struct ParquetFileWriter {
-    writer: Mutex<Option<ArrowWriter<OutputSink>>>,
+    writer: Mutex<Option<FileEncoder>>,
     schema: SchemaRef,
 }
 
@@ -170,10 +344,10 @@ impl ParquetFileWriter {
         let schema = SchemaRef::new(schema);
 
         Ok(Self {
-            writer: Mutex::new(Some(ArrowWriter::try_new_with_options(
+            writer: Mutex::new(Some(FileEncoder::try_new(
                 file,
                 Arc::clone(&schema),
-                ArrowWriterOptions::new().with_properties(props),
+                props,
             )?)),
             schema,
         })
@@ -186,12 +360,12 @@ impl ParquetFileWriter {
         };
         // Nothing was written yet, so the writer stays usable.
         check_column_names(&self.schema, batch.schema_ref())?;
-        if let Err(err) = file.write(batch) {
+        if let Err(err) = check_column_types(&self.schema, batch).and_then(|()| file.write(batch)) {
             // A failed write can leave the file partially written, so drop the writer: later
             // writes then refuse instead of appending onto it, and finalising it would produce a
             // file that reads as though it were complete.
             guard.take();
-            return Err(err.into());
+            return Err(err);
         }
         Ok(())
     }
@@ -202,9 +376,7 @@ impl ParquetFileWriter {
     /// unconditionally, so raising here would mask whatever error caused the block to exit early.
     pub fn close(&mut self) -> Result<(), DiscoParquetError> {
         if let Some(file) = self.writer.get_mut()?.take() {
-            // `into_inner` writes the footer, like `close`, but hands back the sink so that it can
-            // make the file visible (complete an object store upload).
-            file.into_inner()?.finish()?;
+            file.finish()?;
         }
         Ok(())
     }
@@ -218,7 +390,7 @@ impl ParquetFileWriter {
         let slot = self.writer.get_mut()?;
         if slot
             .as_ref()
-            .is_some_and(|writer| writer.inner().discards_on_error())
+            .is_some_and(|writer| writer.file.inner().discards_on_error())
         {
             return self.abandon();
         }
@@ -247,23 +419,6 @@ impl ParquetFileWriter {
     }
 }
 
-pub struct IndexedWriter {
-    pub writer: ArrowWriter<OutputSink>,
-    pub index: usize,
-}
-
-impl IndexedWriter {
-    /// Write the footer and make the part file visible, returning the footer.
-    ///
-    /// `ArrowWriter::finish` hands back the footer but keeps the sink, and `into_inner` would write
-    /// the footer a second time, so the sink is completed in place.
-    fn finish(mut self) -> Result<ParquetMetaData, DiscoParquetError> {
-        let metadata = self.writer.finish()?;
-        self.writer.inner_mut().finish()?;
-        Ok(metadata)
-    }
-}
-
 /// How many batches, or slices of one, may wait for a part's encoder before `write_batch` blocks.
 const QUEUED_BATCHES_PER_PART: usize = 4;
 
@@ -277,21 +432,27 @@ struct PartWorker {
     rows: usize,
     /// `None` once the part is finished or abandoned.
     sender: Option<SyncSender<Option<RecordBatch>>>,
+    /// Closed once every row is encoded, and only the file is left to finish.
+    encoded: Receiver<()>,
     /// The encoder, until it was waited for.
     encoder: Option<JoinHandle<PartResult>>,
 }
 
 impl PartWorker {
-    fn spawn(mut writer: IndexedWriter) -> Self {
-        let index = writer.index;
+    fn spawn(mut writer: FileEncoder, index: usize) -> Self {
         let (sender, receiver) = sync_channel(QUEUED_BATCHES_PER_PART);
+        let (encoding, encoded) = sync_channel(0);
         // On the runtime's blocking threads, which outlive a part: a fresh thread for every part
         // would also start with a fresh allocator heap, and fault all of its memory in again.
         let encoder = spawn_blocking(move || {
             loop {
                 match receiver.recv() {
-                    Ok(Some(batch)) => writer.writer.write(&batch)?,
-                    Ok(None) => return writer.finish(),
+                    Ok(Some(batch)) => writer.write(&batch)?,
+                    Ok(None) => {
+                        writer.encode(true)?;
+                        drop(encoding);
+                        return writer.finish();
+                    }
                     Err(_) => return Err(DiscoParquetError::WriterClosed),
                 }
             }
@@ -300,6 +461,7 @@ impl PartWorker {
             index,
             rows: 0,
             sender: Some(sender),
+            encoded,
             encoder: Some(encoder),
         }
     }
@@ -505,17 +667,6 @@ impl ParquetDatasetWriter {
         }
     }
 
-    pub fn try_get_indexed_writer(&self, index: usize) -> Result<IndexedWriter, DiscoParquetError> {
-        Ok(IndexedWriter {
-            writer: ArrowWriter::try_new(
-                self.create_output(&self.part_file_name(index))?,
-                Arc::clone(&self.schema),
-                Some(self.props.file_writer_properties.clone()),
-            )?,
-            index,
-        })
-    }
-
     pub fn write_batch(&self, record_batch: &RecordBatch) -> Result<(), DiscoParquetError> {
         // Nothing was written yet, so the writer stays usable.
         self.check_schema(record_batch.schema_ref())?;
@@ -542,7 +693,12 @@ impl ParquetDatasetWriter {
     }
 
     fn spawn_part(&self, index: usize) -> Result<PartWorker, DiscoParquetError> {
-        Ok(PartWorker::spawn(self.try_get_indexed_writer(index)?))
+        let writer = FileEncoder::try_new(
+            self.create_output(&self.part_file_name(index))?,
+            Arc::clone(&self.schema),
+            self.props.file_writer_properties.clone(),
+        )?;
+        Ok(PartWorker::spawn(writer, index))
     }
 
     /// Queue `record_batch` for the current part, rolling over to fresh parts whenever
@@ -552,18 +708,7 @@ impl ParquetDatasetWriter {
         parts: &mut OpenParts,
         record_batch: &RecordBatch,
     ) -> Result<(), DiscoParquetError> {
-        // The encoders run on other threads, so a batch they would refuse is refused here, while
-        // the caller still waits for the outcome. This is the check `ArrowWriter::write` makes.
-        for (field, column) in self.schema.fields().iter().zip(record_batch.columns()) {
-            if !field.data_type().equals_datatype(column.data_type()) {
-                return Err(DiscoParquetError::InvalidParameters(format!(
-                    "Incompatible type. Field '{}' has type {}, array has type {}",
-                    field.name(),
-                    field.data_type(),
-                    column.data_type()
-                )));
-            }
-        }
+        check_column_types(&self.schema, record_batch)?;
         let target_rows_per_file = self.props.target_rows_per_file.get();
         let total_rows = record_batch.num_rows();
         let mut offset = 0;
@@ -596,6 +741,9 @@ impl ParquetDatasetWriter {
     fn roll_over(&self, parts: &mut OpenParts) -> Result<(), DiscoParquetError> {
         let next = self.spawn_part(parts.current.index + 1)?;
         let full = std::mem::replace(&mut parts.current, next);
+        if let Some(previous) = parts.finishing.back() {
+            let _ = previous.encoded.recv();
+        }
         parts.finishing.push_back(full);
         while parts.finishing.len() >= self.props.max_concurrent_files.get() {
             if let Some(oldest) = parts.finishing.pop_front() {
@@ -650,7 +798,7 @@ impl ParquetDatasetWriter {
     /// unconditionally, so raising here would mask whatever error caused the block to exit early.
     pub fn close(&mut self) -> Result<(), DiscoParquetError> {
         // Replace in a statement of its own so the borrow of `self.state` ends before
-        // `try_get_indexed_writer` needs to borrow `self` again.
+        // `spawn_part` needs to borrow `self` again.
         let previous = std::mem::replace(self.state.get_mut()?, DatasetWriterState::Closed);
         match previous {
             DatasetWriterState::Open(parts) => self.finish_parts(parts)?,

@@ -12,9 +12,10 @@ use url::Url;
 /// one store for the whole process makes it behave like a scratch filesystem instead.
 static SHARED_MEMORY_STORE: LazyLock<Arc<InMemory>> = LazyLock::new(|| Arc::new(InMemory::new()));
 
-/// The URL up to the path (for `https://` up to the first directory, which can be the bucket) and
-/// the options a store is built from.
-type StoreKey = (String, Vec<(String, String)>);
+/// The process (a forked child can't share its parent's connections), the URL up to the path (for
+/// `https://` up to the first directory, which can be the bucket) and the options a store is built
+/// from.
+type StoreKey = (u32, String, Vec<(String, String)>);
 
 /// The [`MAX_STORES`] stores built last. Building one reads every system certificate, and a new one
 /// has no connections yet, so the next file of a bucket reuses the store of the previous one.
@@ -123,14 +124,14 @@ where
     if parsed.scheme() == "https" {
         root.extend(parsed.path_segments().and_then(|mut path| path.next()));
     }
-    let key = (root, options);
+    let key = (std::process::id(), root, options);
     if let Some((_, store)) = STORES.lock()?.iter().find(|(cached, _)| *cached == key) {
         let (_, path) = ObjectStoreScheme::parse(&parsed).map_err(object_store::Error::from)?;
         return Ok((Arc::clone(store), path));
     }
     // Built without holding the lock: building logs, which can wait for Python's GIL, whose holder
     // may be waiting for the lock.
-    let (store, path) = object_store::parse_url_opts(&parsed, key.1.iter().cloned())?;
+    let (store, path) = object_store::parse_url_opts(&parsed, key.2.iter().cloned())?;
     let store: Arc<dyn ObjectStore> = Arc::from(store);
     let mut stores = STORES.lock()?;
     if stores.len() == MAX_STORES {

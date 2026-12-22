@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
     the upcoming row groups a URL source fetches ahead (64 MiB).
   - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
     parts of a file upload to an object store at once (8).
-  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (4).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are open at once (4).
 
   With all of them at their lowest, reading a remote file takes about half the memory, at two to
   three times the time.
@@ -128,6 +128,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   footer is read with a `HEAD` and a bounded range instead.
 - Credentials and settings in `AWS_*`, `AZURE_*` and `GOOGLE_*` environment variables are used for
   URLs, as documented; `storage_options` take precedence.
+- A forked child, such as a `multiprocessing` worker, can read and write after its parent did.
+  Before, it waited forever for its parent's threads.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.
@@ -148,9 +150,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
   decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
   25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
-- `ParquetDatasetWriter` encodes each part file on a thread of its own, four parts at once: the
-  current one and the last full ones, which are finished while the next is written. Writing 2 M rows
-  into 8 local files went from 581 ms to 277 ms, for 131 MiB more peak memory.
+- The writers encode the columns of a row group in parallel, which takes no more memory than one
+  after the other, on the runtime's threads (`TOKIO_WORKER_THREADS`). Batches of few rows are
+  collected first, up to 32 Ki values or 4 MiB, so an error while encoding or writing can be raised
+  by a later call than the one that passed the batch. The files are the same, byte for byte.
+  Writing one file of 2 M rows in row groups of 131,072 went from 549 ms to 222 ms on 4 cores, at 41
+  instead of 27 MiB peak memory: freed memory the allocator keeps for each thread. Row groups of the
+  default size are too small to gain.
+- `ParquetDatasetWriter` writes up to four part files at once: at most two are encoded, and the
+  others complete their uploads.
+  Writing 2 M rows into 8 files went from 354 ms to 178 ms locally, at 78 instead of 72 MiB, and from
+  798 ms to 436 ms on S3 with 20 ms of added latency, at 127 instead of 91 MiB.
   Batches whose column types don't match the schema are still refused by the `write_batch` call
   that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
   next `write_batch` or by `close`.

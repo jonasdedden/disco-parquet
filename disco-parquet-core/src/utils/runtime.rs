@@ -1,7 +1,8 @@
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 use tokio::runtime::Runtime;
 
-static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+/// The runtime and the process it was started in.
+static RUNTIME: Mutex<Option<(u32, &'static Runtime)>> = Mutex::new(None);
 
 /// Opt-in, see the feature in the Cargo.toml of the Python bindings.
 #[cfg(feature = "mimalloc")]
@@ -24,14 +25,23 @@ fn idle() {
 /// The shared runtime, with tokio's default of one worker thread per CPU, or as many as the
 /// `TOKIO_WORKER_THREADS` environment variable says. Remote files are decoded on it, so this is
 /// how many decode in parallel.
+///
+/// A forked child, such as a worker of Python's `multiprocessing`, has none of its parent's
+/// threads, and would wait for them forever. It gets a runtime of its own.
 fn runtime() -> &'static Runtime {
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .on_thread_park(idle)
-            .enable_all()
-            .build()
-            .expect("failed to build tokio runtime")
-    })
+    let process = std::process::id();
+    let mut current = RUNTIME.lock().unwrap_or_else(PoisonError::into_inner);
+    match *current {
+        Some((owner, runtime)) if owner == process => runtime,
+        _ => {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .on_thread_park(idle)
+                .enable_all()
+                .build()
+                .expect("failed to build tokio runtime");
+            current.insert((process, Box::leak(Box::new(runtime)))).1
+        }
+    }
 }
 
 pub fn runtime_handle() -> tokio::runtime::Handle {

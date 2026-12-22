@@ -466,8 +466,8 @@ impl PyParquetFileWriter {
 /// the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
 /// multiple `.write_batch` calls.
 ///
-/// Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
-/// produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+/// Part files are encoded and uploaded in the background while you produce the next batches, up to
+/// `max_concurrent_files` at once. A failure while encoding or writing a file, such as a full disk, is
 /// therefore raised by a later `.write_batch` or by `.close()`.
 ///
 /// Finalizing the writer can lead to the last row group and/or file having less than expected rows,
@@ -565,9 +565,9 @@ impl PyParquetFileWriter {
 ///         `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
 ///         sidecar is only written once every part file has been finalised successfully, so a
 ///         failed write leaves none behind.
-///     max_concurrent_files: How many part files to encode at once, each on a thread of its own and
-///         each holding a row group in progress. Defaults to 4; fewer take less memory, and
-///         more write faster on enough cores.
+///     max_concurrent_files: How many part files may be open at once. At most two of them are encoded,
+///         each holding a row group in progress, and the others complete their uploads. Defaults to
+///         4; 1 takes the least memory, and more help over slow connections.
 ///     max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
 ///         an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
 ///         save memory on fast networks; higher values help over slow, long-distance links.
