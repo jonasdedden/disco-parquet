@@ -30,5 +30,4 @@ minor versions.
 
 ## License
 
-[MIT](https://github.com/jonasdedden/disco-parquet/blob/main/LICENSE-MIT) or
-[Apache-2.0](https://github.com/jonasdedden/disco-parquet/blob/main/LICENSE-APACHE), at your option.
+MIT or Apache-2.0, at your option.

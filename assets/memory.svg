@@ -8,31 +8,35 @@
 <text x="170.0" y="62.5" fill="#191919" font-size="13" font-weight="400" text-anchor="start">PyArrow</text>
 <path d="M248.0 48.8L257.2 65.4H238.8Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <text x="262.0" y="62.5" fill="#191919" font-size="13" font-weight="400" text-anchor="start">arro3</text>
-<circle cx="340.0" cy="58" r="5" fill="none" stroke="#666666" stroke-width="2"/>
-<text x="352.0" y="62.5" fill="#666666" font-size="13" font-weight="400" text-anchor="start">outline: other settings</text>
-<path d="M502 58h20" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
-<text x="528.0" y="62.5" fill="#666666" font-size="13" font-weight="400" text-anchor="start">frontier</text>
+<path d="M340.0 48.8L349.2 58.0L340.0 67.2L330.8 58.0Z" fill="#191919" stroke="#ffffff" stroke-width="2"/>
+<text x="354.0" y="62.5" fill="#191919" font-size="13" font-weight="400" text-anchor="start">DuckDB</text>
+<circle cx="432.0" cy="58" r="5" fill="none" stroke="#666666" stroke-width="2"/>
+<text x="444.0" y="62.5" fill="#666666" font-size="13" font-weight="400" text-anchor="start">outline: other settings</text>
+<path d="M594 58h20" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="620.0" y="62.5" fill="#666666" font-size="13" font-weight="400" text-anchor="start">frontier</text>
 <text x="62.0" y="98.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Read a file</text>
 <text x="62.0" y="115.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">local</text>
 <path d="M62 304.0h246" stroke="#ececf1"/>
 <text x="55.0" y="308.0" fill="#666666" font-size="11" font-weight="400" text-anchor="end">0</text>
-<path d="M62 232.1h246" stroke="#ececf1"/>
-<text x="55.0" y="236.1" fill="#666666" font-size="11" font-weight="400" text-anchor="end">100</text>
-<path d="M62 160.3h246" stroke="#ececf1"/>
-<text x="55.0" y="164.3" fill="#666666" font-size="11" font-weight="400" text-anchor="end">200</text>
+<path d="M62 244.2h246" stroke="#ececf1"/>
+<text x="55.0" y="248.2" fill="#666666" font-size="11" font-weight="400" text-anchor="end">100</text>
+<path d="M62 184.4h246" stroke="#ececf1"/>
+<text x="55.0" y="188.4" fill="#666666" font-size="11" font-weight="400" text-anchor="end">200</text>
 <text x="62.0" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">0</text>
 <text x="167.2" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">200</text>
-<text x="272.3" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">400</text>
+<text x="272.4" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">400</text>
 <path d="M62 304h246" stroke="#666666"/>
 <text x="18.0" y="215.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle" transform="rotate(-90 18 215.0)">Time, ms</text>
 <text x="185.0" y="340.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
-<rect x="207.8" y="251.6" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="188.7" y="144.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="199.3" y="242.8" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="169.2" cy="186.9" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<path d="M170.6 169.0L179.8 185.5H161.4Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
-<rect x="268.7" y="248.3" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="169.1" cy="270.6" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<path d="M164.6 193.0L171.6 205.1L186.6 272.6" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="171.6" cy="205.1" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="212.7" y="252.4" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="209.8" y="259.5" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="188.5" y="144.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<circle cx="186.6" cy="272.6" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="268.7" y="254.8" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<path d="M164.6 183.8L173.8 200.3H155.4Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<path d="M274.4 238.1L283.6 247.3L274.4 256.5L265.2 247.3Z" fill="#191919" stroke="#ffffff" stroke-width="2"/>
 <text x="370.0" y="98.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Read a file</text>
 <text x="370.0" y="115.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">S3, 20 ms away</text>
 <path d="M370 304.0h246" stroke="#ececf1"/>
@@ -49,37 +53,38 @@
 <path d="M370 304h246" stroke="#666666"/>
 <text x="493.0" y="340.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
 <path d="M501.5 209.8L503.7 257.0" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="542.2" cy="210.8" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="535.8" y="233.3" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="518.1" y="233.6" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="497.0" y="205.3" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="535.8" y="233.3" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="542.3" cy="210.8" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<path d="M549.0 140.0L558.2 156.6H539.8Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
-<rect x="576.7" y="231.2" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 <circle cx="503.7" cy="257.0" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="576.7" y="231.2" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<path d="M549.0 140.0L558.2 156.6H539.8Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <text x="678.0" y="98.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Stream batches</text>
 <text x="678.0" y="115.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">local</text>
 <path d="M678 304.0h246" stroke="#ececf1"/>
 <text x="671.0" y="308.0" fill="#666666" font-size="11" font-weight="400" text-anchor="end">0</text>
-<path d="M678 248.8h246" stroke="#ececf1"/>
-<text x="671.0" y="252.8" fill="#666666" font-size="11" font-weight="400" text-anchor="end">100</text>
-<path d="M678 193.5h246" stroke="#ececf1"/>
-<text x="671.0" y="197.5" fill="#666666" font-size="11" font-weight="400" text-anchor="end">200</text>
-<path d="M678 138.3h246" stroke="#ececf1"/>
-<text x="671.0" y="142.3" fill="#666666" font-size="11" font-weight="400" text-anchor="end">300</text>
+<path d="M678 250.5h246" stroke="#ececf1"/>
+<text x="671.0" y="254.5" fill="#666666" font-size="11" font-weight="400" text-anchor="end">100</text>
+<path d="M678 197.0h246" stroke="#ececf1"/>
+<text x="671.0" y="201.0" fill="#666666" font-size="11" font-weight="400" text-anchor="end">200</text>
+<path d="M678 143.5h246" stroke="#ececf1"/>
+<text x="671.0" y="147.5" fill="#666666" font-size="11" font-weight="400" text-anchor="end">300</text>
 <text x="678.0" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">0</text>
-<text x="759.3" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">100</text>
-<text x="840.6" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">200</text>
-<text x="921.9" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">300</text>
+<text x="750.2" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">100</text>
+<text x="822.4" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">200</text>
+<text x="894.6" y="320.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">300</text>
 <path d="M678 304h246" stroke="#666666"/>
 <text x="801.0" y="340.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
-<path d="M700.0 237.5L854.5 249.1L891.9 250.5" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
-<rect x="850.0" y="244.6" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="835.7" y="144.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="856.4" y="237.0" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="700.0" cy="237.5" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<path d="M704.3 208.5L713.5 225.0H695.1Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
-<rect x="884.7" y="243.3" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="702.7" cy="236.0" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<path d="M697.6 220.1L699.3 224.8L842.1 228.4L844.5 244.2L886.3 246.3" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="697.6" cy="220.1" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="837.6" y="223.9" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="840.0" y="239.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="819.7" y="144.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<circle cx="699.3" cy="223.2" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="879.1" y="239.1" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<path d="M699.3 215.6L708.5 232.1H690.1Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<path d="M891.9 205.5L901.1 214.7L891.9 223.9L882.7 214.7Z" fill="#191919" stroke="#ffffff" stroke-width="2"/>
 <text x="62.0" y="376.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Read 2 of 8 columns</text>
 <text x="62.0" y="393.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">S3, 20 ms away</text>
 <path d="M62 582.0h246" stroke="#ececf1"/>
@@ -91,39 +96,39 @@
 <text x="62.0" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">0</text>
 <text x="130.3" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">50</text>
 <text x="198.6" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">100</text>
-<text x="266.9" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">150</text>
+<text x="266.8" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">150</text>
 <path d="M62 582h246" stroke="#666666"/>
 <text x="18.0" y="493.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle" transform="rotate(-90 18 493.0)">Time, ms</text>
 <text x="185.0" y="618.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
 <path d="M163.2 427.2L186.0 436.2L188.5 523.3" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="163.2" cy="427.2" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="197.8" y="430.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="221.1" y="432.6" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="181.5" y="431.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="197.8" y="430.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="163.2" cy="427.2" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<rect x="268.7" y="427.7" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 <circle cx="188.5" cy="523.3" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="268.7" y="427.7" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 <text x="370.0" y="376.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Write a file</text>
 <text x="370.0" y="393.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">local</text>
 <path d="M370 582.0h246" stroke="#ececf1"/>
 <text x="363.0" y="586.0" fill="#666666" font-size="11" font-weight="400" text-anchor="end">0</text>
-<path d="M370 511.2h246" stroke="#ececf1"/>
-<text x="363.0" y="515.2" fill="#666666" font-size="11" font-weight="400" text-anchor="end">500</text>
-<path d="M370 440.4h246" stroke="#ececf1"/>
-<text x="363.0" y="444.4" fill="#666666" font-size="11" font-weight="400" text-anchor="end">1,000</text>
+<path d="M370 521.1h246" stroke="#ececf1"/>
+<text x="363.0" y="525.1" fill="#666666" font-size="11" font-weight="400" text-anchor="end">500</text>
+<path d="M370 460.3h246" stroke="#ececf1"/>
+<text x="363.0" y="464.3" fill="#666666" font-size="11" font-weight="400" text-anchor="end">1,000</text>
 <text x="370.0" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">0</text>
-<text x="444.8" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">25</text>
-<text x="519.6" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">50</text>
-<text x="594.4" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">75</text>
+<text x="463.9" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">100</text>
+<text x="557.7" y="598.0" fill="#666666" font-size="11" font-weight="400" text-anchor="middle">200</text>
 <path d="M370 582h246" stroke="#666666"/>
 <text x="493.0" y="618.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
-<path d="M455.3 474.8L498.3 546.9L499.2 547.5" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
-<rect x="532.7" y="442.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="532.7" y="459.4" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="532.7" y="442.8" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="499.2" cy="547.5" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<path d="M455.3 465.6L464.5 482.2H446.1Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
-<rect x="576.7" y="420.0" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="498.3" cy="546.9" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<path d="M394.5 487.6L406.9 546.9L583.9 557.3" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="406.9" cy="546.9" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="419.4" y="438.3" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="419.3" y="445.0" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<rect x="419.4" y="422.7" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<circle cx="408.1" cy="546.4" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="431.4" y="429.2" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<path d="M394.5 478.4L403.7 495.0H385.3Z" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<path d="M583.9 548.1L593.1 557.3L583.9 566.5L574.7 557.3Z" fill="#191919" stroke="#ffffff" stroke-width="2"/>
 <text x="678.0" y="376.0" fill="#191919" font-size="14" font-weight="650" text-anchor="start">Write a dataset</text>
 <text x="678.0" y="393.0" fill="#666666" font-size="12" font-weight="400" text-anchor="start">S3, 20 ms away</text>
 <path d="M678 582.0h246" stroke="#ececf1"/>
@@ -140,10 +145,10 @@
 <path d="M678 582h246" stroke="#666666"/>
 <text x="801.0" y="618.0" fill="#666666" font-size="12" font-weight="400" text-anchor="middle">Peak memory, MiB</text>
 <path d="M709.5 427.2L741.0 527.8" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="709.5" cy="427.2" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<rect x="887.4" y="503.4" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="875.4" y="503.8" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
 <rect x="873.2" y="503.6" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<rect x="887.4" y="503.4" width="9.0" height="9.0" rx="1.5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
-<circle cx="709.5" cy="427.2" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
-<rect x="867.0" y="498.0" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 <circle cx="741.0" cy="527.8" r="8" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<rect x="867.0" y="498.0" width="14.4" height="14.4" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 </svg>

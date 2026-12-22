@@ -24,7 +24,8 @@ Wheels use the system allocator, which keeps memory low. A build with
 
 ## Images
 
-`python3 assets/draw.py` redraws the banner and the benchmark charts from `assets/benchmarks.json`.
+`python3 assets/draw.py results.json` redraws the README's images from the results of a benchmark run. Without
+results, it only draws the banner and the diagram.
 
 ## Releasing
 

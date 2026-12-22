@@ -8,7 +8,6 @@ description = "Fast Parquet readers and writers with a small memory footprint, w
 requires-python = ">=3.12"
 authors = [{ name = "Johanna Görgen" }, { name = "Jonas Dedden" }]
 license = "MIT OR Apache-2.0"
-license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 keywords = ["parquet", "arrow", "pyarrow", "s3", "dataset", "columnar"]
 classifiers = [
     "Intended Audience :: Developers",

@@ -54,10 +54,7 @@ names = file.read(column_names=["name"])
 
 ## Why disco-parquet?
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/pipeline-dark.svg">
-  <img alt="Row groups are fetched ahead from any source, decoded in the background and handed out as batches of your size to any Arrow library" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/pipeline-light.svg" width="100%">
-</picture>
+<img alt="Row groups are fetched ahead from any source, decoded in the background and handed out as batches of your size to any Arrow library" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/pipeline.svg" width="100%">
 
 - **Small footprint.** You choose the batch, row group and file sizes, and data can be larger than memory.
 - **Everywhere.** Local files, S3, GCS, Azure, HTTP, `bytes` and Python file objects.
@@ -69,28 +66,20 @@ names = file.read(column_names=["name"])
 
 Across 29 workloads, disco-parquet is faster than PyArrow in 24, uses less memory in 26 and less CPU time in 28.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/memory-dark.svg">
-  <img alt="Time against peak memory for six workloads: disco-parquet, PyArrow and arro3" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/memory-light.svg" width="100%">
-</picture>
+<img alt="Time against peak memory for six workloads: disco-parquet, PyArrow, arro3 and DuckDB" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/memory.svg" width="100%">
 
 Less CPU time leaves more of the machine for your own code:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/cpu-dark.svg">
-  <img alt="Time against CPU-seconds for six workloads: disco-parquet, PyArrow and arro3" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/cpu-light.svg" width="100%">
-</picture>
+<img alt="Time against CPU-seconds for six workloads: disco-parquet, PyArrow, arro3 and DuckDB" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/cpu.svg" width="100%">
 
 Every call to a slow file object costs time. To write a file, disco-parquet makes 92 calls and PyArrow 1,968. PyArrow
 reads with even fewer calls, 4 instead of 17:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/calls-dark.svg">
-  <img alt="Time against the number of read or write calls on a Python file object: disco-parquet, PyArrow and arro3" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/calls-light.svg" width="100%">
-</picture>
+<img alt="Time against the number of read or write calls on a Python file object: disco-parquet, PyArrow and arro3" src="https://raw.githubusercontent.com/jonasdedden/disco-parquet/main/assets/calls.svg" width="100%">
 
-**Where others win:** PyArrow streams a local file and reads a single local row group faster, using 5 to 9 times the
-memory. arro3 needs a third less memory to write a file, but takes three times as long.
+**Where others win:** PyArrow streams a local file and reads a single local row group faster, using 5 to 10 times the
+memory. DuckDB writes a file 30% faster, using more than 5 times the memory. arro3 needs a third less memory to write a
+file, but takes almost three times as long.
 
 <details>
 <summary>Setup</summary>
@@ -98,12 +87,12 @@ memory. arro3 needs a third less memory to write a file, but takes three times a
 
 - **Data:** one 90 MiB Snappy file with 2 million rows, 8 columns and row groups of 131,072 rows.
 - **Machine:** 4 vCPUs (Intel Xeon, 2.30 GHz). S3 is a local server with 20 ms of added round-trip time.
-- **Versions:** disco-parquet at `72692b4`, PyArrow 26.0.1, arro3 0.9.1. arro3 is missing where it lacks the feature.
+- **Versions:** disco-parquet at `72692b4`, PyArrow 26.0.1, arro3 0.9.1, DuckDB 2.0.1. DuckDB was only tested on local files, and
+  arro3 is missing where it lacks the feature.
 - **Method:** the median of 3 fresh processes with up to 3 runs each. Memory is the peak growth during the runs.
 - **Other settings:** other allocators and a single thread for PyArrow, and the lowest memory limits for disco-parquet.
 
-The numbers for all workloads are in
-[`benchmarks.json`](https://github.com/jonasdedden/disco-parquet/blob/main/assets/benchmarks.json). The harness is on the
+The harness is on the
 [`bench/frontier-audit`](https://github.com/jonasdedden/disco-parquet/tree/bench/frontier-audit/disco-parquet-pyo3/benchmarks)
 branch.
 
@@ -122,5 +111,4 @@ Issues and pull requests are welcome.
 
 ## License
 
-[MIT](https://github.com/jonasdedden/disco-parquet/blob/main/LICENSE-MIT) or
-[Apache-2.0](https://github.com/jonasdedden/disco-parquet/blob/main/LICENSE-APACHE), at your option.
+MIT or Apache-2.0, at your option.

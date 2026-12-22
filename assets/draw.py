@@ -1,43 +1,28 @@
-"""Draws the README's images: `python3 assets/draw.py`. Needs only the standard library.
+"""Draws the README's images: `python3 assets/draw.py RESULTS...`. Needs only the standard library.
 
-The charts show `benchmarks.json`: the medians of each case, and the setup they were measured in.
-Every chart is drawn for a light and a dark page; the README picks one with `<picture>`.
+`RESULTS` are `results.json` files of the benchmarks, of which later ones replace the cases of earlier
+ones. Without any, only the banner and the diagram are drawn.
 """
 
 import json
 import math
 import random
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
+from statistics import median
+from typing import Any
 
 HERE = Path(__file__).parent
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 
 
-@dataclass(frozen=True)
-class Theme:
-    name: str
-    surface: str
-    border: str
-    ink: str
-    muted: str
-    grid: str
-    series: dict[str, str]
-
-
-# Blue, orange and aqua are told apart with any colour vision; the markers' shapes differ as well.
-LIGHT = Theme(
-    "light", "#ffffff", "#d9d9e3", "#191919", "#666666", "#ececf1",
-    {"disco-parquet": "#257de0", "pyarrow": "#f47230", "arro3": "#00b894"},
-)  # fmt: skip
-DARK = Theme(
-    "dark", "#191919", "#3a3a3f", "#efefef", "#9c9c9c", "#2c2c30",
-    {"disco-parquet": "#338ced", "pyarrow": "#e76624", "arro3": "#00a888"},
-)  # fmt: skip
-
-LABELS = {"disco-parquet": "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3"}
+SURFACE, BORDER, INK, MUTED, GRID = "#ffffff", "#d9d9e3", "#191919", "#666666", "#ececf1"
+# Told apart with any colour vision; the markers' shapes differ as well.
+SERIES = {"disco-parquet": "#257de0", "pyarrow": "#f47230", "arro3": "#00b894", "duckdb": INK}
+LABELS = {"disco-parquet": "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3", "duckdb": "DuckDB"}
 
 
 def text(x: float, y: float, content: str, fill: str, size: float = 13, weight: int = 400, anchor: str = "start",
@@ -187,6 +172,28 @@ def banner() -> str:
 # --- Charts -----------------------------------------------------------------------------------------
 
 
+type Results = dict[str, dict[str, float]]
+
+
+def load(paths: list[str]) -> Results:
+    """The median over a case's processes, each the median of its runs."""
+    results: Results = {}
+    for path in paths:
+        for case in json.loads(Path(path).read_text())["results"]:
+            trials = case["trials"]
+
+            def middle(metric: str, trials: list[dict[str, Any]] = trials) -> float:
+                return median(median(run[metric] or 0 for run in trial["runs"]) for trial in trials)
+
+            results[case["case"]] = {
+                "wall_ms": middle("wall_s") * 1000,
+                "cpu_s": middle("cpu_s"),
+                "calls": middle("calls"),
+                "peak_mib": median(trial["peak_mib"] for trial in trials),
+            }
+    return results
+
+
 @dataclass(frozen=True)
 class Panel:
     title: str
@@ -213,13 +220,13 @@ def scale(values: list[float], start: float, end: float, log: bool) -> tuple[Cal
     return lambda value: start + (end - start) * value / top, ticks(top)
 
 
-def marker(library: str, x: float, y: float, theme: Theme, tuned: bool = False) -> str:
+def marker(library: str, x: float, y: float, tuned: bool = False) -> str:
     """A shape per library: filled for its defaults, a small outline for other settings."""
-    color, r = theme.series[library], 5 if tuned else 8
+    color, r = SERIES[library], 5 if tuned else 8
     style = (
-        f'fill="{theme.surface}" stroke="{color}" stroke-width="2"'
+        f'fill="{SURFACE}" stroke="{color}" stroke-width="2"'
         if tuned
-        else f'fill="{color}" stroke="{theme.surface}" stroke-width="2"'
+        else f'fill="{color}" stroke="{SURFACE}" stroke-width="2"'
     )
     if library == "pyarrow":
         r *= 0.9
@@ -227,6 +234,9 @@ def marker(library: str, x: float, y: float, theme: Theme, tuned: bool = False) 
     if library == "arro3":
         r *= 1.15
         return f'<path d="M{x:.1f} {y - r:.1f}L{x + r:.1f} {y + r * 0.8:.1f}H{x - r:.1f}Z" {style}/>'
+    if library == "duckdb":
+        r *= 1.15
+        return f'<path d="M{x:.1f} {y - r:.1f}L{x + r:.1f} {y:.1f}L{x:.1f} {y + r:.1f}L{x - r:.1f} {y:.1f}Z" {style}/>'
     return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" {style}/>'
 
 
@@ -239,7 +249,7 @@ def pareto(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return front
 
 
-def frontier(data: dict, metric: str, axis: str, title: str, panels: list[Panel], theme: Theme, columns: int = 3,
+def frontier(data: Results, metric: str, axis: str, title: str, panels: list[Panel], columns: int = 3,
              log: bool = False, tuned: bool = True) -> str:  # fmt: skip
     """Small multiples of time against `metric`. Lower left is better."""
     cell_w, cell_h, left, top, gap_x, gap_y = 246, 178, 62, 126, 62, 100
@@ -247,26 +257,27 @@ def frontier(data: dict, metric: str, axis: str, title: str, panels: list[Panel]
     width = left + columns * cell_w + (columns - 1) * gap_x + 28
     height = top + rows * cell_h + (rows - 1) * gap_y + 58
     body = [
-        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{theme.surface}" '
-        f'stroke="{theme.border}"/>',
-        text(24, 36, title, theme.ink, 19, 700),
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{SURFACE}" stroke="{BORDER}"/>',
+        text(24, 36, title, INK, 19, 700),
     ]
     x = 30.0
-    for library in LABELS:
-        body += [marker(library, x, 58, theme), text(x + 14, 62.5, LABELS[library], theme.ink)]
+    shown = {name for case in data for operation, storage, name in [case.split("/")]
+             if any(panel.case == f"{operation}/{storage}" for panel in panels)}  # fmt: skip
+    for library in [library for library in LABELS if library in shown]:
+        body += [marker(library, x, 58), text(x + 14, 62.5, LABELS[library], INK)]
         x += 126 if library == "disco-parquet" else 92
     if tuned:
-        body.append(f'<circle cx="{x}" cy="58" r="5" fill="none" stroke="{theme.muted}" stroke-width="2"/>')
-        body.append(text(x + 12, 62.5, "outline: other settings", theme.muted))
+        body.append(f'<circle cx="{x}" cy="58" r="5" fill="none" stroke="{MUTED}" stroke-width="2"/>')
+        body.append(text(x + 12, 62.5, "outline: other settings", MUTED))
         x += 168
-    body.append(f'<path d="M{x - 6:.0f} 58h20" stroke="{theme.muted}" stroke-width="1.5" stroke-dasharray="4 3"/>')
-    body.append(text(x + 20, 62.5, "frontier", theme.muted))
+    body.append(f'<path d="M{x - 6:.0f} 58h20" stroke="{MUTED}" stroke-width="1.5" stroke-dasharray="4 3"/>')
+    body.append(text(x + 20, 62.5, "frontier", MUTED))
 
     for index, panel in enumerate(panels):
         x0 = left + (index % columns) * (cell_w + gap_x)
         y0 = top + (index // columns) * (cell_h + gap_y)
         points = []
-        for case, result in data["cases"].items():
+        for case, result in data.items():
             operation, storage, name = case.split("/")
             library = next(lib for lib in LABELS if name.startswith(lib))
             if f"{operation}/{storage}" == panel.case and (tuned or name in LABELS):
@@ -276,61 +287,58 @@ def frontier(data: dict, metric: str, axis: str, title: str, panels: list[Panel]
         to_x, x_ticks = scale(xs, x0, x0 + cell_w, log)
         to_y, y_ticks = scale(ys, y0 + cell_h, y0, log)
 
-        body.append(text(x0, y0 - 28, panel.title, theme.ink, 14, 650))
-        body.append(text(x0, y0 - 11, panel.subtitle, theme.muted, 12))
+        body.append(text(x0, y0 - 28, panel.title, INK, 14, 650))
+        body.append(text(x0, y0 - 11, panel.subtitle, MUTED, 12))
         for value in y_ticks:
             y = to_y(value)
-            body.append(f'<path d="M{x0} {y:.1f}h{cell_w}" stroke="{theme.grid}"/>')
-            body.append(text(x0 - 7, y + 4, f"{value:,.0f}", theme.muted, 11, anchor="end"))
+            body.append(f'<path d="M{x0} {y:.1f}h{cell_w}" stroke="{GRID}"/>')
+            body.append(text(x0 - 7, y + 4, f"{value:,.0f}", MUTED, 11, anchor="end"))
         for value in x_ticks:
             label = f"{value:g}" if value < 1000 else f"{value:,.0f}"
-            body.append(text(to_x(value), y0 + cell_h + 16, label, theme.muted, 11, anchor="middle"))
-        body.append(f'<path d="M{x0} {y0 + cell_h}h{cell_w}" stroke="{theme.muted}"/>')
+            body.append(text(to_x(value), y0 + cell_h + 16, label, MUTED, 11, anchor="middle"))
+        body.append(f'<path d="M{x0} {y0 + cell_h}h{cell_w}" stroke="{MUTED}"/>')
         if index % columns == 0:
             middle = y0 + cell_h / 2
-            body.append(text(18, middle, "Time, ms", theme.muted, 12, anchor="middle",
+            body.append(text(18, middle, "Time, ms", MUTED, 12, anchor="middle",
                              extra=f' transform="rotate(-90 18 {middle:.1f})"'))  # fmt: skip
-        body.append(text(x0 + cell_w / 2, y0 + cell_h + 36, axis, theme.muted, 12, anchor="middle"))
+        body.append(text(x0 + cell_w / 2, y0 + cell_h + 36, axis, MUTED, 12, anchor="middle"))
 
         front = [(to_x(x), to_y(y)) for x, y in pareto([(point[2], point[3]) for point in points])]
         if len(front) > 1:
             line = "L".join(f"{x:.1f} {y:.1f}" for x, y in front)
-            body.append(
-                f'<path d="M{line}" fill="none" stroke="{theme.muted}" stroke-width="1.5" stroke-dasharray="4 3"/>'
-            )
-        # Defaults last, on top; disco-parquet's own default above all.
-        for library, default, x, y in sorted(points, key=lambda p: (p[1], p[0] == "disco-parquet")):
-            body.append(marker(library, to_x(x), to_y(y), theme, tuned=not default))
+            body.append(f'<path d="M{line}" fill="none" stroke="{MUTED}" stroke-width="1.5" stroke-dasharray="4 3"/>')
+        # Defaults on top of other settings; disco-parquet's own below the others, so that it hides none.
+        for library, default, x, y in sorted(points, key=lambda p: (p[1], p[0] != "disco-parquet")):
+            body.append(marker(library, to_x(x), to_y(y), tuned=not default))
     return document(width, height, title, body)
 
 
 # --- Diagram ----------------------------------------------------------------------------------------
 
 
-def pipeline(theme: Theme) -> str:
+def pipeline() -> str:
     """How reading works: ranges fetched ahead, columns decoded, batches handed out."""
     width, height = 960, 250
-    blue, orange, aqua = theme.series.values()
+    blue, orange, aqua = list(SERIES.values())[:3]
     body = [
-        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{theme.surface}" '
-        f'stroke="{theme.border}"/>',
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{SURFACE}" stroke="{BORDER}"/>',
         f'<defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">'
-        f'<path d="M0 0L8 4L0 8Z" fill="{theme.muted}"/></marker></defs>',
+        f'<path d="M0 0L8 4L0 8Z" fill="{MUTED}"/></marker></defs>',
     ]
 
     def heading(x: float, title: str, note: str) -> None:
-        body.append(text(x, 38, title, theme.ink, 16, 700, "middle"))
-        body.append(text(x, 224, note, theme.muted, 12.5, anchor="middle"))
+        body.append(text(x, 38, title, INK, 16, 700, "middle"))
+        body.append(text(x, 224, note, MUTED, 12.5, anchor="middle"))
 
     def arrow(x: float) -> None:
-        body.append(f'<path d="M{x} 128h40" stroke="{theme.muted}" stroke-width="2" marker-end="url(#tip)"/>')
+        body.append(f'<path d="M{x} 128h40" stroke="{MUTED}" stroke-width="2" marker-end="url(#tip)"/>')
 
     heading(125, "Any source", "paths, URLs, bytes, file objects")
     for row, names in enumerate((("Local", "S3"), ("GCS", "Azure"), ("HTTP", "Python"))):
         for column, name in enumerate(names):
             x, y = 45 + column * 84, 64 + row * 46
-            body.append(f'<rect x="{x}" y="{y}" width="76" height="36" rx="8" fill="none" stroke="{theme.border}"/>')
-            body.append(text(x + 38, y + 23, name, theme.ink, 13, 500, "middle"))
+            body.append(f'<rect x="{x}" y="{y}" width="76" height="36" rx="8" fill="none" stroke="{BORDER}"/>')
+            body.append(text(x + 38, y + 23, name, INK, 13, 500, "middle"))
     arrow(222)
 
     # A Parquet file: row groups of column chunks. Read, being read, and not yet read.
@@ -343,7 +351,7 @@ def pipeline(theme: Theme) -> str:
             fill = f'fill="{color}" fill-opacity="{opacity}"' if opacity else 'fill="none"'
             body.append(f'<rect x="{x}" y="{y}" width="22" height="28" rx="4" {fill} stroke="{color}" '
                         f'stroke-opacity="{max(opacity, 0.45)}"/>')  # fmt: skip
-        body.append(text(420, y + 19, state, theme.ink if opacity == 1 else theme.muted, 12.5))
+        body.append(text(420, y + 19, state, INK if opacity == 1 else MUTED, 12.5))
     arrow(500)
 
     heading(630, "Batches of your size", "bounded memory, rows in order")
@@ -356,8 +364,8 @@ def pipeline(theme: Theme) -> str:
     heading(850, "Any Arrow library", "zero-copy, over PyCapsules")
     for row, name in enumerate(("PyArrow", "Polars", "DuckDB")):
         y = 64 + row * 46
-        body.append(f'<rect x="785" y="{y}" width="130" height="36" rx="8" fill="none" stroke="{theme.border}"/>')
-        body.append(text(850, y + 23, name, theme.ink, 13, 500, "middle"))
+        body.append(f'<rect x="785" y="{y}" width="130" height="36" rx="8" fill="none" stroke="{BORDER}"/>')
+        body.append(text(850, y + 23, name, INK, 13, 500, "middle"))
     return document(width, height, "Row groups are fetched ahead, decoded and handed out as batches", body)
 
 
@@ -377,18 +385,18 @@ CALLS = [
 
 
 def main() -> None:
-    (HERE / "banner.svg").write_text(banner())
-    data = json.loads((HERE / "benchmarks.json").read_text())
-    for theme in (LIGHT, DARK):
-        images = {
-            "pipeline": pipeline(theme),
-            "memory": frontier(data, "peak_mib", "Peak memory, MiB", "Time and memory: lower left is better", WORKLOADS, theme),
-            "cpu": frontier(data, "cpu_s", "CPU-seconds", "Time and CPU: lower left is better", WORKLOADS, theme),
-            "calls": frontier(data, "calls", "Calls (log scale)", "Time and I/O calls: lower left is better", CALLS, theme,
-                              log=True, tuned=False),
-        }  # fmt: skip
-        for name, svg in images.items():
-            (HERE / f"{name}-{theme.name}.svg").write_text(svg)
+    images = {"banner": banner(), "pipeline": pipeline()}
+    if data := load(sys.argv[1:]):
+        better = "lower left is better"
+        images |= {
+            "memory": frontier(data, "peak_mib", "Peak memory, MiB", f"Time and memory: {better}", WORKLOADS),
+            "cpu": frontier(data, "cpu_s", "CPU-seconds", f"Time and CPU: {better}", WORKLOADS),
+            "calls": frontier(
+                data, "calls", "Calls (log scale)", f"Time and I/O calls: {better}", CALLS, log=True, tuned=False
+            ),
+        }
+    for name, svg in images.items():
+        (HERE / f"{name}.svg").write_text(svg)
 
 
 if __name__ == "__main__":
