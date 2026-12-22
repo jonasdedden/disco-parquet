@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 426" width="960" height="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Few calls to slow files</title>
+<defs><linearGradient id="night" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#150b2e"/><stop offset="1" stop-color="#321258"/></linearGradient></defs><rect width="960" height="426" rx="18" fill="url(#night)"/>
+<text x="32.0" y="50.0" fill="#ffffff" font-size="27" font-weight="700" text-anchor="start">Few calls to slow files</text>
+<text x="32.0" y="78.0" fill="#bdb0dc" font-size="15" font-weight="400" text-anchor="start">Reading and writing a Python file object that takes 1 ms per call. Lower left is better.</text>
+<circle cx="38.0" cy="104.0" r="6.0" fill="#00a888" stroke="#180c33" stroke-width="1.2"/>
+<text x="52.0" y="109.0" fill="#ffffff" font-size="14" font-weight="600" text-anchor="start">disco-parquet</text>
+<rect x="189.8" y="98.6" width="10.8" height="10.8" rx="1.5" fill="#e76624" stroke="#180c33" stroke-width="1.2"/>
+<text x="209.2" y="109.0" fill="#ffffff" font-size="14" font-weight="600" text-anchor="start">PyArrow</text>
+<path d="M302.0 97.1L308.9 109.5H295.1Z" fill="#9887ef" stroke="#180c33" stroke-width="1.2"/>
+<text x="316.0" y="109.0" fill="#ffffff" font-size="14" font-weight="600" text-anchor="start">arro3</text>
+<rect x="78" y="176" width="228" height="190" fill="#180c33"/>
+<text x="78.0" y="160.0" fill="#ffffff" font-size="16" font-weight="700" text-anchor="start">Read a file</text>
+<path d="M78 366.0h228" stroke="#49367a"/>
+<text x="70.0" y="370.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">10</text>
+<path d="M78 302.7h228" stroke="#49367a"/>
+<text x="70.0" y="307.2" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">100</text>
+<path d="M78 239.3h228" stroke="#49367a"/>
+<text x="70.0" y="243.8" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">1,000</text>
+<path d="M78 176.0h228" stroke="#49367a"/>
+<text x="70.0" y="180.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">10,000</text>
+<text x="78.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">1</text>
+<text x="135.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10</text>
+<text x="192.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">100</text>
+<text x="249.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">1,000</text>
+<text x="306.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10,000</text>
+<text x="192.0" y="407.0" fill="#bdb0dc" font-size="13" font-weight="700" text-anchor="middle">Calls</text>
+<circle cx="148.1" cy="308.4" r="8.0" fill="#00a888" stroke="#180c33" stroke-width="1.2"/>
+<path d="M282.4 188.9L291.6 205.5H273.2Z" fill="#9887ef" stroke="#180c33" stroke-width="1.2"/>
+<rect x="105.1" y="300.7" width="14.4" height="14.4" rx="1.5" fill="#e76624" stroke="#180c33" stroke-width="1.2"/>
+<rect x="378" y="176" width="228" height="190" fill="#180c33"/>
+<text x="378.0" y="160.0" fill="#ffffff" font-size="16" font-weight="700" text-anchor="start">Stream batches</text>
+<path d="M378 366.0h228" stroke="#49367a"/>
+<text x="370.0" y="370.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">100</text>
+<path d="M378 271.0h228" stroke="#49367a"/>
+<text x="370.0" y="275.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">1,000</text>
+<path d="M378 176.0h228" stroke="#49367a"/>
+<text x="370.0" y="180.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">10,000</text>
+<text x="378.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">1</text>
+<text x="435.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10</text>
+<text x="492.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">100</text>
+<text x="549.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">1,000</text>
+<text x="606.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10,000</text>
+<text x="492.0" y="407.0" fill="#bdb0dc" font-size="13" font-weight="700" text-anchor="middle">Calls</text>
+<circle cx="448.1" cy="358.4" r="8.0" fill="#00a888" stroke="#180c33" stroke-width="1.2"/>
+<path d="M582.4 199.8L591.6 216.4H573.2Z" fill="#9887ef" stroke="#180c33" stroke-width="1.2"/>
+<rect x="405.1" y="340.8" width="14.4" height="14.4" rx="1.5" fill="#e76624" stroke="#180c33" stroke-width="1.2"/>
+<rect x="678" y="176" width="228" height="190" fill="#180c33"/>
+<text x="678.0" y="160.0" fill="#ffffff" font-size="16" font-weight="700" text-anchor="start">Write a file</text>
+<path d="M678 366.0h228" stroke="#49367a"/>
+<text x="670.0" y="370.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">100</text>
+<path d="M678 302.7h228" stroke="#49367a"/>
+<text x="670.0" y="307.2" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">1,000</text>
+<path d="M678 239.3h228" stroke="#49367a"/>
+<text x="670.0" y="243.8" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">10,000</text>
+<path d="M678 176.0h228" stroke="#49367a"/>
+<text x="670.0" y="180.5" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="end">100,000</text>
+<text x="678.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10</text>
+<text x="735.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">100</text>
+<text x="792.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">1,000</text>
+<text x="849.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">10,000</text>
+<text x="906.0" y="385.0" fill="#bdb0dc" font-size="12.5" font-weight="400" text-anchor="middle">100,000</text>
+<text x="792.0" y="407.0" fill="#bdb0dc" font-size="13" font-weight="700" text-anchor="middle">Calls</text>
+<circle cx="732.9" cy="329.5" r="8.0" fill="#00a888" stroke="#180c33" stroke-width="1.2"/>
+<path d="M853.7 220.4L862.9 236.9H844.5Z" fill="#9887ef" stroke="#180c33" stroke-width="1.2"/>
+<rect x="801.6" y="262.2" width="14.4" height="14.4" rx="1.5" fill="#e76624" stroke="#180c33" stroke-width="1.2"/>
+<text x="20.0" y="271.0" fill="#bdb0dc" font-size="13" font-weight="700" text-anchor="middle" transform="rotate(-90 20 271.0)">Time, ms</text>
+</svg>

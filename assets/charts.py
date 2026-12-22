@@ -104,7 +104,11 @@ def constellation(workloads: list[Workload]) -> str:
         "@media(prefers-reduced-motion:reduce){.p{animation:none}}</style>",
         f'<defs><radialGradient id="glow"><stop stop-color="{TEAL}" stop-opacity=".6"/>'
         f'<stop offset="1" stop-color="{TEAL}" stop-opacity="0"/></radialGradient></defs>',
-        *header(title, "Each mark is a rival in one workload: how many times what disco-parquet takes it needs.", NAMES),
+        *header(
+            title,
+            "No rival does as well in time, CPU and memory at once. Marks show rivals relative to disco-parquet, one per workload.",
+            NAMES,
+        ),
     ]
     low, high, size, top = -2, 6, 394, 160
 
@@ -124,7 +128,9 @@ def constellation(workloads: list[Workload]) -> str:
         for tick in range(low + 1, high):
             x, y = left + at(2.0**tick), bottom - at(2.0**tick)
             stroke = MUTED if tick == 0 else RULE
-            body.append(f'<path d="M{x:.1f} {top}V{bottom}M{left} {y:.1f}H{left + size}" stroke="{stroke}" stroke-opacity=".6"/>')
+            body.append(
+                f'<path d="M{x:.1f} {top}V{bottom}M{left} {y:.1f}H{left + size}" stroke="{stroke}" stroke-opacity=".6"/>'
+            )
             body.append(text(x, bottom + 20, times(2.0**tick), MUTED, 13, anchor="middle"))
             body.append(text(left - 8, y + 4.5, times(2.0**tick), MUTED, 13, anchor="end"))
         points = [(w.ratio(rival, WALL), w.ratio(rival, metric), rival) for w in workloads for rival in w.rivals]
@@ -191,7 +197,11 @@ def scale(values: list[float], start: float, end: float) -> tuple[Callable[[floa
 def calls(workloads: list[Workload]) -> str:
     """Time against the calls made on a Python file object."""
     title = "Few calls to slow files"
-    body = header(title, "Reading and writing a Python file object that takes 1 ms per call. Lower left is better.", list(NAMES)[:3])
+    body = header(
+        title,
+        "Reading and writing a Python file object that takes 1 ms per call. Lower left is better.",
+        list(NAMES)[:3],
+    )
     top, height, width = 176, 190, 228
     for column, operation in enumerate(("read_file", "stream_file", "write_file")):
         results = next(
@@ -230,4 +240,4 @@ if __name__ == "__main__":
     measured = load(sys.argv[1])
     for name, draw in {"frontier": constellation, "table": table, "calls": calls}.items():
         (HERE / f"{name}.svg").write_text(draw(measured))
-    print(summary(measured))
+    print(summary(measured))  # noqa: T201
