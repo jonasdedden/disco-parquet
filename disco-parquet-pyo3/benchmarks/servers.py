@@ -1,8 +1,11 @@
 """Starting the HTTP server, the S3 server and latency proxies in front of them."""
 
+import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -45,10 +48,25 @@ def container_runtime() -> str | None:
 
 @contextmanager
 def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
-    """Run versitygw in front of a tmpfs; yield its endpoint and container ID."""
+    """Run versitygw in front of a tmpfs; yield its endpoint and container ID or path."""
+    if (binary := shutil.which("versitygw")) is not None:
+        with socket.create_server(("127.0.0.1", 0)) as free, tempfile.TemporaryDirectory(dir="/dev/shm") as data:
+            address = f"127.0.0.1:{free.getsockname()[1]}"
+            free.close()
+            process = subprocess.Popen(
+                [binary, "--port", address, "--keep-alive", "--quiet", "posix", data],
+                env=os.environ | {"ROOT_ACCESS_KEY": access_key, "ROOT_SECRET_KEY": secret_key},
+                stdout=subprocess.DEVNULL,
+            )
+            try:
+                yield f"http://{address}", binary
+            finally:
+                process.terminate()
+                process.wait(10)
+        return
     runtime = container_runtime()
     if runtime is None:
-        raise RuntimeError("versitygw needs podman or docker")
+        raise RuntimeError("versitygw is not on PATH, and there is no podman or docker to run it")
     container = (
         subprocess.run(
             [
@@ -90,9 +108,9 @@ def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
 @contextmanager
 def s3_server(kind: str, access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
     """Yields the endpoint and the kind of server started: `kind` is `versitygw`, `moto` or `auto`
-    (versitygw if a container runtime is available, moto otherwise)."""
+    (versitygw if it is on PATH or a container runtime is available, moto otherwise)."""
     if kind == "auto":
-        kind = "versitygw" if container_runtime() is not None else "moto"
+        kind = "versitygw" if shutil.which("versitygw") or container_runtime() else "moto"
     if kind == "versitygw":
         with versitygw(access_key, secret_key) as (endpoint, _):
             yield endpoint, kind

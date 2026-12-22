@@ -17,7 +17,7 @@ from typing import Any
 import pyarrow.ipc
 
 from benchmarks.cases import LIBRARIES, OPERATIONS, all_cases
-from benchmarks.data import make_table, write_fixtures
+from benchmarks.data import SHAPES, make_table, write_fixtures
 from benchmarks.env import Env
 from benchmarks.report import render
 from benchmarks.servers import latency_proxies, python_server, s3_client, s3_server, upload_directory
@@ -30,6 +30,8 @@ def _floats(text: str) -> list[float]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m benchmarks", description=__doc__)
     parser.add_argument("--rows", type=int, default=2_000_000, help="rows of the table (default: %(default)s)")
+    parser.add_argument("--table", choices=list(SHAPES), default="mixed", help="(default: %(default)s)")
+    parser.add_argument("--cpus", type=int, help="CPUs the measured process may use (default: all; Linux only)")
     parser.add_argument("--row-group-size", type=int, default=128 * 1024, help="(default: %(default)s)")
     parser.add_argument("--batch-size", type=int, default=64 * 1024, help="(default: %(default)s)")
     parser.add_argument("--dataset-files", type=int, default=8, help="files of the dataset (default: %(default)s)")
@@ -49,8 +51,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--s3",
         choices=["auto", "versitygw", "moto", "none"],
         default="auto",
-        help="S3 server: versitygw in a container (podman or docker), moto in a process, or none; "
-        "auto takes versitygw if a container runtime is available (default: %(default)s)",
+        help="S3 server: versitygw (from PATH, or in a podman or docker container), moto in a process, or none; "
+        "auto takes versitygw if it is available (default: %(default)s)",
     )
     parser.add_argument("--no-http", action="store_true", help="skip the HTTP storages")
     parser.add_argument("--repeat", type=int, default=5, help="timed runs per case (default: %(default)s)")
@@ -88,7 +90,7 @@ def environment(args: argparse.Namespace, root: Path) -> Iterator[tuple[Env, dic
     data_dir.mkdir(parents=True)
     work_dir.mkdir()
     sys.stderr.write(f"Writing fixtures of {args.rows:,} rows to {data_dir}\n")
-    table = make_table(args.rows)
+    table = make_table(args.rows, args.table)
     # Identical batches for every writer, with no Parquet decode inside the worker.
     with pyarrow.ipc.new_file(str(work_dir / "input.arrow"), table.schema) as writer:
         writer.write_table(table, max_chunksize=args.row_group_size)
@@ -141,6 +143,9 @@ def run_case(case_id: str, env_file: Path, args: argparse.Namespace) -> dict[str
         str(args.repeat),
         str(args.max_seconds),
     ]
+    if args.cpus:
+        # Only the worker: the servers it talks to would not run on the same machine either.
+        command = ["taskset", "-c", f"0-{args.cpus - 1}", *command]
     try:
         process = subprocess.run(
             command, capture_output=True, text=True, timeout=args.timeout, cwd=Path(__file__).parent.parent, check=False
