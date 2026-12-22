@@ -193,11 +193,11 @@ def constellation(workloads: list[Workload]) -> str:
     return card.svg()
 
 
-def footer(card: Card, y: float) -> None:
+def footer(card: Card, y: float, scales: str = "Log scales  ·  ") -> None:
     card.text(
         42,
         y,
-        "Medians of 3 fresh processes per library and workload  ·  Defaults only  ·  Log scales  ·  4 CPUs unless noted",
+        f"Medians of 3 fresh processes per library and workload  ·  Defaults only  ·  {scales}4 CPUs unless noted",
         14,
         MUTED,
     )
@@ -397,7 +397,7 @@ def sweeps(workloads: list[Workload]) -> str:
                 for x, (label, _) in zip(xs, steps, strict=True):
                     card.text(x, y0 + height + 20, label, 13, MUTED, anchor="middle")
                 card.text(x0 + width / 2, y0 + height + 42, axis, 13, MUTED, 700, "middle")
-    footer(card, 912)
+    footer(card, 912, scales="")
     return card.svg()
 
 
@@ -419,14 +419,14 @@ def progress(data: dict[str, Any]) -> str:
         title,
         f"Each line runs from {labels[0]} (hollow) to {labels[-1]} (filled), relative to where it started. Left is better.",
     )
-    at = axis(-2.5, 1.5, width)
+    at = axis(-3.5, 1.5, width)
     places = {f"{n}/{o}/{s}/{DISCO}": Workload(n, o, s, {}) for n in SCENARIOS for s in STORAGES for o in OPERATIONS}
     for panel, (metric, name) in enumerate(
         (("wall_s", "Wall time"), ("cpu_s", "CPU time"), ("peak_mib", "Peak memory"))
     ):
         x0 = left + panel * (width + 30)
         card.text(x0, top - 36, name, 19, weight=700)
-        for tick in (-2, -1, 0, 1):
+        for tick in (-3, -2, -1, 0, 1):
             color = "#5d7396" if tick == 0 else "#22304d"
             card.raw(f'<path d="M{x0 + at(2.0**tick):.1f} {top - 6}V{top + len(cases) * row}" stroke="{color}"/>')
             card.text(

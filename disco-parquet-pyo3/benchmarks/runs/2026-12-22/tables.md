@@ -4,12 +4,12 @@
 
 | Library | Workloads | Fastest | Least CPU | Least memory | Frontier | Clear |
 |---|---:|---:|---:|---:|---:|---:|
-| disco-parquet | 216 | 189 | 161 | 157 | 216 | 203 |
-| PyArrow | 216 | 20 | 36 | 20 | 64 | 32 |
-| arro3 | 54 | 0 | 14 | 39 | 44 | 32 |
-| DuckDB | 32 | 7 | 5 | 0 | 7 | 4 |
+| disco-parquet | 216 | 201 | 176 | 160 | 216 | 203 |
+| PyArrow | 216 | 14 | 27 | 19 | 54 | 23 |
+| arro3 | 54 | 0 | 13 | 37 | 42 | 31 |
+| DuckDB | 32 | 1 | 0 | 0 | 1 | 0 |
 
-disco-parquet is ahead of every rival in all three at once in 116 of 216 workloads. Counting only two of the three, it is on the wall time/CPU time frontier in 197 and on the wall time/memory frontier in 216.
+disco-parquet is ahead of every rival in all three at once in 131 of 216 workloads. Counting only two of the three, it is on the wall time/CPU time frontier in 206 and on the wall time/memory frontier in 216.
 
 ## Where disco-parquet is not on the frontier (0)
 
@@ -18,521 +18,521 @@ disco-parquet is ahead of every rival in all three at once in 116 of 216 workloa
 
 | Workload | Library | Wall ms | CPU ms | Peak MiB | Frontier |
 |---|---|---:|---:|---:|---|
-| Read file, Local file | disco-parquet | 44.1 | 144.5 | 210.2 | yes |
-| Read file, Local file | PyArrow | 51.0 | 189.8 | 406.9 |  |
-| Read file, Local file | arro3 | 145.7 | 142.1 | 199.2 | yes |
-| Read file, Local file | DuckDB | 78.6 | 284.9 | 389.6 |  |
-| Read file, Buffer | disco-parquet | 44.8 | 137.9 | 235.2 | yes |
-| Read file, Buffer | PyArrow | 42.5 | 161.0 | 318.6 | yes |
-| Read file, Buffer | arro3 | 138.3 | 138.0 | 205.0 | yes |
-| Read file, BytesIO | disco-parquet | 53.8 | 151.7 | 263.3 | yes |
-| Read file, BytesIO | PyArrow | 54.2 | 189.5 | 411.5 |  |
-| Read file, BytesIO | arro3 | 159.7 | 159.6 | 195.0 | yes |
-| Read file, Python file | disco-parquet | 48.1 | 155.3 | 268.4 | yes |
-| Read file, Python file | PyArrow | 64.4 | 199.6 | 499.6 |  |
-| Read file, Python file | arro3 | 171.8 | 171.3 | 196.9 | yes |
-| Read file, Python file +1 ms | disco-parquet | 61.6 | 167.8 | 268.1 | yes |
-| Read file, Python file +1 ms | PyArrow | 62.2 | 193.9 | 501.1 |  |
-| Read file, Python file +1 ms | arro3 | 4,366.3 | 283.0 | 198.1 | yes |
-| Read file, HTTP | disco-parquet | 62.8 | 188.6 | 263.2 | yes |
-| Read file, HTTP | PyArrow | 142.9 | 302.2 | 497.3 |  |
-| Read file, HTTP | arro3 | 190.7 | 198.5 | 295.4 |  |
-| Read file, HTTP +20 ms | disco-parquet | 179.9 | 181.6 | 267.4 | yes |
-| Read file, HTTP +20 ms | PyArrow | 315.8 | 297.6 | 506.4 |  |
-| Read file, HTTP +20 ms | arro3 | 626.2 | 190.5 | 304.9 |  |
-| Read file, S3 | disco-parquet | 69.9 | 177.8 | 258.8 | yes |
-| Read file, S3 | PyArrow | 69.9 | 195.1 | 449.9 |  |
-| Read file, S3 | arro3 | 207.4 | 197.7 | 296.9 |  |
-| Read file, S3 +20 ms | disco-parquet | 161.9 | 173.9 | 257.9 | yes |
-| Read file, S3 +20 ms | PyArrow | 246.4 | 217.3 | 420.0 |  |
-| Read file, S3 +20 ms | arro3 | 606.4 | 194.6 | 323.8 |  |
-| Stream file, Local file | disco-parquet | 74.7 | 158.6 | 43.1 | yes |
-| Stream file, Local file | PyArrow | 84.1 | 180.8 | 278.9 |  |
-| Stream file, Local file | arro3 | 124.9 | 123.9 | 29.8 | yes |
-| Stream file, Local file | DuckDB | 126.5 | 265.6 | 297.1 |  |
-| Stream file, Buffer | disco-parquet | 72.6 | 144.9 | 40.7 | yes |
-| Stream file, Buffer | PyArrow | 75.7 | 175.4 | 140.7 |  |
-| Stream file, Buffer | arro3 | 124.2 | 124.1 | 29.5 | yes |
-| Stream file, BytesIO | disco-parquet | 70.0 | 123.1 | 60.9 | yes |
-| Stream file, BytesIO | PyArrow | 94.3 | 188.0 | 239.0 |  |
-| Stream file, BytesIO | arro3 | 133.4 | 133.3 | 30.1 | yes |
-| Stream file, Python file | disco-parquet | 79.5 | 134.3 | 62.5 | yes |
-| Stream file, Python file | PyArrow | 120.8 | 214.4 | 270.3 |  |
-| Stream file, Python file | arro3 | 148.1 | 147.5 | 29.9 | yes |
-| Stream file, Python file +1 ms | disco-parquet | 97.2 | 131.1 | 60.4 | yes |
-| Stream file, Python file +1 ms | PyArrow | 115.1 | 200.1 | 272.2 |  |
-| Stream file, Python file +1 ms | arro3 | 4,391.5 | 298.1 | 29.6 | yes |
-| Stream file, HTTP | disco-parquet | 84.0 | 190.1 | 120.5 | yes |
-| Stream file, HTTP | PyArrow | 180.7 | 273.0 | 308.5 |  |
-| Stream file, HTTP | arro3 | 5,088.6 | 5,047.7 | 45.3 | yes |
-| Stream file, HTTP +20 ms | disco-parquet | 175.1 | 188.3 | 111.2 | yes |
-| Stream file, HTTP +20 ms | PyArrow | 367.0 | 283.8 | 309.1 |  |
-| Stream file, HTTP +20 ms | arro3 | 47,007.6 | 5,066.4 | 46.6 | yes |
-| Stream file, S3 | disco-parquet | 81.2 | 177.2 | 117.7 | yes |
-| Stream file, S3 | PyArrow | 126.7 | 214.2 | 275.9 |  |
-| Stream file, S3 | arro3 | 6,482.6 | 5,327.5 | 46.8 | yes |
-| Stream file, S3 +20 ms | disco-parquet | 150.3 | 172.0 | 99.9 | yes |
-| Stream file, S3 +20 ms | PyArrow | 265.2 | 199.4 | 273.6 |  |
-| Stream file, S3 +20 ms | arro3 | 49,027.4 | 5,260.8 | 44.8 | yes |
-| Metadata, Local file | disco-parquet | 0.2 | 0.2 | 4.4 | yes |
-| Metadata, Local file | PyArrow | 0.3 | 0.3 | 2.7 | yes |
-| Metadata, Python file | disco-parquet | 0.2 | 0.2 | 4.4 | yes |
+| Read file, Local file | disco-parquet | 45.6 | 149.8 | 220.5 | yes |
+| Read file, Local file | PyArrow | 48.1 | 183.2 | 414.9 |  |
+| Read file, Local file | arro3 | 171.2 | 171.0 | 198.2 | yes |
+| Read file, Local file | DuckDB | 78.1 | 280.0 | 388.9 |  |
+| Read file, Buffer | disco-parquet | 43.0 | 147.4 | 248.8 | yes |
+| Read file, Buffer | PyArrow | 44.2 | 169.9 | 318.6 |  |
+| Read file, Buffer | arro3 | 137.6 | 137.5 | 203.2 | yes |
+| Read file, BytesIO | disco-parquet | 50.1 | 151.8 | 272.7 | yes |
+| Read file, BytesIO | PyArrow | 52.5 | 183.8 | 400.8 |  |
+| Read file, BytesIO | arro3 | 153.1 | 152.6 | 203.7 | yes |
+| Read file, Python file | disco-parquet | 59.9 | 163.8 | 260.7 | yes |
+| Read file, Python file | PyArrow | 61.2 | 195.9 | 499.1 |  |
+| Read file, Python file | arro3 | 173.9 | 173.7 | 200.8 | yes |
+| Read file, Python file +1 ms | disco-parquet | 63.4 | 165.0 | 265.8 | yes |
+| Read file, Python file +1 ms | PyArrow | 64.5 | 198.0 | 489.0 |  |
+| Read file, Python file +1 ms | arro3 | 4,392.1 | 298.8 | 193.1 | yes |
+| Read file, HTTP | disco-parquet | 71.3 | 202.3 | 266.3 | yes |
+| Read file, HTTP | PyArrow | 143.2 | 277.3 | 508.3 |  |
+| Read file, HTTP | arro3 | 220.1 | 228.8 | 294.4 |  |
+| Read file, HTTP +20 ms | disco-parquet | 196.8 | 198.9 | 264.8 | yes |
+| Read file, HTTP +20 ms | PyArrow | 321.1 | 319.7 | 495.5 |  |
+| Read file, HTTP +20 ms | arro3 | 627.6 | 228.5 | 340.0 |  |
+| Read file, S3 | disco-parquet | 76.8 | 190.0 | 263.3 | yes |
+| Read file, S3 | PyArrow | 75.7 | 210.3 | 420.1 | yes |
+| Read file, S3 | arro3 | 228.2 | 227.7 | 317.6 |  |
+| Read file, S3 +20 ms | disco-parquet | 174.2 | 194.7 | 255.0 | yes |
+| Read file, S3 +20 ms | PyArrow | 237.2 | 207.0 | 389.7 |  |
+| Read file, S3 +20 ms | arro3 | 624.5 | 222.1 | 334.9 |  |
+| Stream file, Local file | disco-parquet | 75.1 | 147.3 | 41.6 | yes |
+| Stream file, Local file | PyArrow | 89.1 | 193.1 | 250.9 |  |
+| Stream file, Local file | arro3 | 131.8 | 131.5 | 30.6 | yes |
+| Stream file, Local file | DuckDB | 135.7 | 269.4 | 299.8 |  |
+| Stream file, Buffer | disco-parquet | 83.0 | 159.2 | 42.9 | yes |
+| Stream file, Buffer | PyArrow | 66.0 | 161.7 | 138.7 | yes |
+| Stream file, Buffer | arro3 | 124.8 | 123.5 | 30.0 | yes |
+| Stream file, BytesIO | disco-parquet | 78.9 | 138.2 | 59.4 | yes |
+| Stream file, BytesIO | PyArrow | 102.5 | 207.9 | 235.0 |  |
+| Stream file, BytesIO | arro3 | 143.0 | 143.0 | 30.2 | yes |
+| Stream file, Python file | disco-parquet | 83.7 | 140.9 | 59.5 | yes |
+| Stream file, Python file | PyArrow | 126.4 | 228.4 | 260.2 |  |
+| Stream file, Python file | arro3 | 139.7 | 138.5 | 29.6 | yes |
+| Stream file, Python file +1 ms | disco-parquet | 101.2 | 137.3 | 60.4 | yes |
+| Stream file, Python file +1 ms | PyArrow | 131.9 | 229.5 | 266.5 |  |
+| Stream file, Python file +1 ms | arro3 | 4,405.4 | 313.0 | 29.1 | yes |
+| Stream file, HTTP | disco-parquet | 80.6 | 191.4 | 136.1 | yes |
+| Stream file, HTTP | PyArrow | 179.9 | 280.3 | 292.6 |  |
+| Stream file, HTTP | arro3 | 5,478.5 | 5,232.7 | 45.6 | yes |
+| Stream file, HTTP +20 ms | disco-parquet | 168.5 | 186.5 | 98.3 | yes |
+| Stream file, HTTP +20 ms | PyArrow | 363.5 | 290.8 | 297.7 |  |
+| Stream file, HTTP +20 ms | arro3 | 47,923.5 | 5,578.9 | 44.9 | yes |
+| Stream file, S3 | disco-parquet | 88.7 | 191.3 | 118.2 | yes |
+| Stream file, S3 | PyArrow | 110.9 | 200.6 | 291.8 |  |
+| Stream file, S3 | arro3 | 6,548.7 | 5,462.8 | 45.0 | yes |
+| Stream file, S3 +20 ms | disco-parquet | 164.8 | 183.9 | 100.9 | yes |
+| Stream file, S3 +20 ms | PyArrow | 296.0 | 224.0 | 251.7 |  |
+| Stream file, S3 +20 ms | arro3 | 50,133.0 | 5,841.1 | 45.8 | yes |
+| Metadata, Local file | disco-parquet | 0.2 | 0.2 | 4.1 | yes |
+| Metadata, Local file | PyArrow | 0.4 | 0.4 | 2.6 | yes |
+| Metadata, Python file | disco-parquet | 0.2 | 0.2 | 3.9 | yes |
 | Metadata, Python file | PyArrow | 0.3 | 0.3 | 2.5 | yes |
-| Metadata, Python file +1 ms | disco-parquet | 1.3 | 0.2 | 4.4 | yes |
-| Metadata, Python file +1 ms | PyArrow | 1.5 | 0.4 | 2.5 | yes |
-| Metadata, HTTP | disco-parquet | 0.9 | 0.6 | 8.8 | yes |
-| Metadata, HTTP | PyArrow | 2.0 | 1.5 | 2.8 | yes |
-| Metadata, HTTP +20 ms | disco-parquet | 21.9 | 0.7 | 8.8 | yes |
-| Metadata, HTTP +20 ms | PyArrow | 64.0 | 2.0 | 2.8 | yes |
-| Metadata, S3 | disco-parquet | 1.1 | 0.7 | 9.5 | yes |
-| Metadata, S3 | PyArrow | 1.8 | 1.1 | 11.5 |  |
-| Metadata, S3 +20 ms | disco-parquet | 21.7 | 0.7 | 9.5 | yes |
-| Metadata, S3 +20 ms | PyArrow | 63.7 | 1.3 | 11.5 |  |
-| 2 columns, Local file | disco-parquet | 13.4 | 35.6 | 61.1 | yes |
-| 2 columns, Local file | PyArrow | 11.4 | 33.4 | 152.4 | yes |
-| 2 columns, Local file | DuckDB | 17.9 | 59.7 | 116.4 |  |
-| 2 columns, Python file | disco-parquet | 13.4 | 35.5 | 69.8 | yes |
-| 2 columns, Python file | PyArrow | 22.2 | 47.2 | 139.1 |  |
-| 2 columns, Python file +1 ms | disco-parquet | 44.5 | 35.2 | 69.0 | yes |
-| 2 columns, Python file +1 ms | PyArrow | 56.6 | 52.7 | 153.4 |  |
-| 2 columns, HTTP | disco-parquet | 26.3 | 40.1 | 87.5 | yes |
-| 2 columns, HTTP | PyArrow | 142.5 | 162.3 | 268.3 |  |
-| 2 columns, HTTP +20 ms | disco-parquet | 97.1 | 44.0 | 89.3 | yes |
-| 2 columns, HTTP +20 ms | PyArrow | 921.9 | 161.5 | 292.8 |  |
-| 2 columns, S3 | disco-parquet | 24.5 | 42.0 | 88.2 | yes |
-| 2 columns, S3 | PyArrow | 24.0 | 45.4 | 146.2 | yes |
-| 2 columns, S3 +20 ms | disco-parquet | 86.9 | 46.9 | 90.3 | yes |
-| 2 columns, S3 +20 ms | PyArrow | 228.7 | 53.8 | 160.2 |  |
-| Row group, Local file | disco-parquet | 2.3 | 3.9 | 14.7 | yes |
-| Row group, Local file | PyArrow | 2.4 | 4.6 | 50.9 |  |
-| Row group, Python file | disco-parquet | 3.0 | 4.1 | 16.0 | yes |
-| Row group, Python file | PyArrow | 3.9 | 7.0 | 55.9 |  |
-| Row group, Python file +1 ms | disco-parquet | 5.1 | 4.5 | 16.9 | yes |
-| Row group, Python file +1 ms | PyArrow | 6.0 | 5.8 | 53.9 |  |
-| Row group, HTTP | disco-parquet | 4.0 | 5.6 | 21.0 | yes |
-| Row group, HTTP | PyArrow | 7.3 | 8.7 | 52.7 |  |
-| Row group, HTTP +20 ms | disco-parquet | 46.2 | 4.9 | 20.6 | yes |
-| Row group, HTTP +20 ms | PyArrow | 93.9 | 11.2 | 56.7 |  |
-| Row group, S3 | disco-parquet | 4.5 | 5.1 | 21.4 | yes |
-| Row group, S3 | PyArrow | 6.6 | 6.2 | 57.7 |  |
-| Row group, S3 +20 ms | disco-parquet | 47.9 | 6.3 | 21.5 | yes |
-| Row group, S3 +20 ms | PyArrow | 89.6 | 7.4 | 59.7 |  |
-| Read dataset, Local file | disco-parquet | 42.0 | 152.7 | 201.0 | yes |
-| Read dataset, Local file | PyArrow | 51.1 | 182.8 | 347.3 |  |
-| Read dataset, S3 | disco-parquet | 72.4 | 193.5 | 242.5 | yes |
-| Read dataset, S3 | PyArrow | 74.2 | 208.6 | 348.9 |  |
-| Read dataset, S3 +20 ms | disco-parquet | 168.7 | 180.1 | 252.2 | yes |
-| Read dataset, S3 +20 ms | PyArrow | 326.2 | 203.9 | 335.8 |  |
-| Small files, Local file | disco-parquet | 10.1 | 22.7 | 20.3 | yes |
-| Small files, Local file | PyArrow | 24.1 | 77.9 | 29.6 |  |
-| Small files, S3 | disco-parquet | 15.0 | 28.2 | 34.4 | yes |
-| Small files, S3 | PyArrow | 94.9 | 163.9 | 39.7 |  |
-| Small files, S3 +20 ms | disco-parquet | 55.2 | 26.9 | 34.5 | yes |
-| Small files, S3 +20 ms | PyArrow | 1,304.7 | 174.0 | 38.5 |  |
-| Write file, Local file | disco-parquet | 218.4 | 617.6 | 42.4 | yes |
-| Write file, Local file | PyArrow | 663.3 | 660.7 | 72.7 |  |
-| Write file, Local file | arro3 | 569.1 | 562.5 | 26.8 | yes |
-| Write file, Local file | DuckDB | 159.3 | 506.6 | 229.9 | yes |
-| Write file, BytesIO | disco-parquet | 259.8 | 678.9 | 120.9 | yes |
-| Write file, BytesIO | PyArrow | 680.7 | 680.3 | 163.5 |  |
-| Write file, BytesIO | arro3 | 629.6 | 629.3 | 115.4 | yes |
-| Write file, Python file | disco-parquet | 272.2 | 718.2 | 43.7 | yes |
-| Write file, Python file | PyArrow | 718.8 | 706.3 | 73.7 |  |
-| Write file, Python file | arro3 | 574.3 | 570.8 | 27.0 | yes |
-| Write file, Python file +1 ms | disco-parquet | 340.8 | 680.6 | 43.2 | yes |
-| Write file, Python file +1 ms | PyArrow | 2,902.5 | 808.4 | 73.7 |  |
-| Write file, Python file +1 ms | arro3 | 13,853.3 | 1,002.3 | 26.2 | yes |
-| Write file, S3 | disco-parquet | 315.5 | 673.2 | 71.7 | yes |
-| Write file, S3 | PyArrow | 870.8 | 849.6 | 114.2 |  |
-| Write file, S3 +20 ms | disco-parquet | 421.4 | 709.2 | 79.5 | yes |
-| Write file, S3 +20 ms | PyArrow | 973.1 | 839.0 | 114.3 |  |
-| Write dataset, Local file | disco-parquet | 153.7 | 543.3 | 77.0 | yes |
-| Write dataset, Local file | PyArrow | 223.6 | 836.8 | 302.2 |  |
-| Write dataset, S3 | disco-parquet | 277.3 | 644.9 | 124.7 | yes |
-| Write dataset, S3 | PyArrow | 277.0 | 805.6 | 403.3 | yes |
-| Write dataset, S3 +20 ms | disco-parquet | 441.3 | 753.9 | 132.7 | yes |
-| Write dataset, S3 +20 ms | PyArrow | 594.7 | 880.4 | 402.4 |  |
-| Read file, Local file, 100 columns | disco-parquet | 44.3 | 163.1 | 329.7 | yes |
-| Read file, Local file, 100 columns | PyArrow | 49.9 | 186.9 | 554.5 |  |
-| Read file, Local file, 100 columns | arro3 | 174.2 | 174.2 | 207.3 | yes |
-| Read file, Local file, 100 columns | DuckDB | 103.5 | 333.2 | 715.1 |  |
-| Read file, S3, 100 columns | disco-parquet | 95.6 | 245.9 | 464.4 | yes |
-| Read file, S3, 100 columns | PyArrow | 89.0 | 229.5 | 590.2 | yes |
-| Read file, S3, 100 columns | arro3 | 255.9 | 276.6 | 560.9 |  |
-| Read file, S3 +20 ms, 100 columns | disco-parquet | 237.6 | 262.6 | 492.5 | yes |
-| Read file, S3 +20 ms, 100 columns | PyArrow | 292.3 | 206.7 | 504.0 | yes |
-| Read file, S3 +20 ms, 100 columns | arro3 | 427.6 | 273.6 | 482.5 | yes |
-| Stream file, Local file, 100 columns | disco-parquet | 56.7 | 177.6 | 167.0 | yes |
-| Stream file, Local file, 100 columns | PyArrow | 75.0 | 190.2 | 511.9 |  |
-| Stream file, Local file, 100 columns | arro3 | 163.8 | 163.8 | 156.5 | yes |
-| Stream file, Local file, 100 columns | DuckDB | 97.5 | 317.1 | 721.2 |  |
-| Stream file, S3, 100 columns | disco-parquet | 119.8 | 277.1 | 230.0 | yes |
-| Stream file, S3, 100 columns | PyArrow | 115.8 | 213.3 | 516.6 | yes |
-| Stream file, S3 +20 ms, 100 columns | disco-parquet | 224.3 | 283.1 | 227.6 | yes |
-| Stream file, S3 +20 ms, 100 columns | PyArrow | 331.7 | 238.2 | 516.6 | yes |
-| Metadata, Local file, 100 columns | disco-parquet | 0.3 | 0.3 | 4.6 | yes |
+| Metadata, Python file +1 ms | disco-parquet | 1.3 | 0.3 | 3.9 | yes |
+| Metadata, Python file +1 ms | PyArrow | 1.4 | 0.4 | 2.5 | yes |
+| Metadata, HTTP | disco-parquet | 1.1 | 0.8 | 9.1 | yes |
+| Metadata, HTTP | PyArrow | 2.4 | 1.8 | 2.8 | yes |
+| Metadata, HTTP +20 ms | disco-parquet | 21.6 | 0.7 | 9.1 | yes |
+| Metadata, HTTP +20 ms | PyArrow | 66.6 | 2.7 | 2.8 | yes |
+| Metadata, S3 | disco-parquet | 1.5 | 0.9 | 9.4 | yes |
+| Metadata, S3 | PyArrow | 1.7 | 1.0 | 11.6 |  |
+| Metadata, S3 +20 ms | disco-parquet | 22.1 | 0.9 | 9.4 | yes |
+| Metadata, S3 +20 ms | PyArrow | 65.7 | 1.9 | 11.6 |  |
+| 2 columns, Local file | disco-parquet | 12.4 | 35.5 | 63.9 | yes |
+| 2 columns, Local file | PyArrow | 13.1 | 36.2 | 140.3 |  |
+| 2 columns, Local file | DuckDB | 21.5 | 66.3 | 114.9 |  |
+| 2 columns, Python file | disco-parquet | 15.7 | 42.3 | 69.3 | yes |
+| 2 columns, Python file | PyArrow | 23.6 | 52.3 | 150.5 |  |
+| 2 columns, Python file +1 ms | disco-parquet | 43.0 | 37.9 | 69.6 | yes |
+| 2 columns, Python file +1 ms | PyArrow | 55.3 | 51.7 | 153.4 |  |
+| 2 columns, HTTP | disco-parquet | 29.1 | 43.7 | 89.6 | yes |
+| 2 columns, HTTP | PyArrow | 131.1 | 151.0 | 298.8 |  |
+| 2 columns, HTTP +20 ms | disco-parquet | 99.0 | 52.4 | 89.5 | yes |
+| 2 columns, HTTP +20 ms | PyArrow | 938.2 | 203.8 | 279.3 |  |
+| 2 columns, S3 | disco-parquet | 29.2 | 46.5 | 94.3 | yes |
+| 2 columns, S3 | PyArrow | 28.2 | 48.6 | 152.1 | yes |
+| 2 columns, S3 +20 ms | disco-parquet | 89.7 | 45.4 | 89.5 | yes |
+| 2 columns, S3 +20 ms | PyArrow | 228.2 | 49.8 | 146.0 |  |
+| Row group, Local file | disco-parquet | 2.5 | 4.0 | 14.5 | yes |
+| Row group, Local file | PyArrow | 3.2 | 5.8 | 56.9 |  |
+| Row group, Python file | disco-parquet | 3.1 | 4.0 | 17.0 | yes |
+| Row group, Python file | PyArrow | 4.3 | 7.2 | 53.9 |  |
+| Row group, Python file +1 ms | disco-parquet | 5.8 | 4.8 | 16.3 | yes |
+| Row group, Python file +1 ms | PyArrow | 6.5 | 6.8 | 47.9 |  |
+| Row group, HTTP | disco-parquet | 4.3 | 5.2 | 23.0 | yes |
+| Row group, HTTP | PyArrow | 7.7 | 9.0 | 54.7 |  |
+| Row group, HTTP +20 ms | disco-parquet | 47.3 | 6.1 | 21.2 | yes |
+| Row group, HTTP +20 ms | PyArrow | 94.4 | 11.1 | 52.7 |  |
+| Row group, S3 | disco-parquet | 4.9 | 5.2 | 23.5 | yes |
+| Row group, S3 | PyArrow | 5.9 | 7.2 | 61.7 |  |
+| Row group, S3 +20 ms | disco-parquet | 47.7 | 5.9 | 22.4 | yes |
+| Row group, S3 +20 ms | PyArrow | 90.1 | 8.8 | 65.7 |  |
+| Read dataset, Local file | disco-parquet | 46.3 | 164.0 | 203.3 | yes |
+| Read dataset, Local file | PyArrow | 51.8 | 196.0 | 347.2 |  |
+| Read dataset, S3 | disco-parquet | 65.0 | 175.6 | 238.9 | yes |
+| Read dataset, S3 | PyArrow | 81.7 | 222.6 | 360.7 |  |
+| Read dataset, S3 +20 ms | disco-parquet | 170.0 | 182.5 | 246.9 | yes |
+| Read dataset, S3 +20 ms | PyArrow | 333.2 | 212.1 | 336.0 |  |
+| Small files, Local file | disco-parquet | 10.4 | 23.9 | 24.1 | yes |
+| Small files, Local file | PyArrow | 21.9 | 67.3 | 29.8 |  |
+| Small files, S3 | disco-parquet | 20.7 | 34.6 | 35.8 | yes |
+| Small files, S3 | PyArrow | 90.4 | 151.6 | 39.3 |  |
+| Small files, S3 +20 ms | disco-parquet | 57.4 | 31.2 | 35.6 | yes |
+| Small files, S3 +20 ms | PyArrow | 1,344.9 | 222.8 | 37.7 |  |
+| Write file, Local file | disco-parquet | 76.2 | 231.5 | 30.7 | yes |
+| Write file, Local file | PyArrow | 735.6 | 731.8 | 72.7 |  |
+| Write file, Local file | arro3 | 579.7 | 579.0 | 26.8 | yes |
+| Write file, Local file | DuckDB | 154.5 | 498.3 | 222.4 |  |
+| Write file, BytesIO | disco-parquet | 83.0 | 249.2 | 71.7 | yes |
+| Write file, BytesIO | PyArrow | 909.8 | 908.5 | 163.4 |  |
+| Write file, BytesIO | arro3 | 634.4 | 632.0 | 114.8 |  |
+| Write file, Python file | disco-parquet | 75.2 | 231.8 | 32.2 | yes |
+| Write file, Python file | PyArrow | 846.7 | 842.2 | 73.6 |  |
+| Write file, Python file | arro3 | 599.1 | 594.0 | 26.5 | yes |
+| Write file, Python file +1 ms | disco-parquet | 110.5 | 249.4 | 30.7 | yes |
+| Write file, Python file +1 ms | PyArrow | 3,128.2 | 1,041.2 | 73.6 |  |
+| Write file, Python file +1 ms | arro3 | 13,930.4 | 1,062.5 | 26.8 | yes |
+| Write file, S3 | disco-parquet | 151.0 | 284.9 | 72.9 | yes |
+| Write file, S3 | PyArrow | 945.2 | 942.7 | 114.2 |  |
+| Write file, S3 +20 ms | disco-parquet | 210.8 | 283.8 | 75.8 | yes |
+| Write file, S3 +20 ms | PyArrow | 1,051.4 | 917.4 | 116.1 |  |
+| Write dataset, Local file | disco-parquet | 67.5 | 233.4 | 42.2 | yes |
+| Write dataset, Local file | PyArrow | 261.1 | 967.9 | 290.0 |  |
+| Write dataset, S3 | disco-parquet | 123.8 | 309.7 | 66.2 | yes |
+| Write dataset, S3 | PyArrow | 320.4 | 959.9 | 394.6 |  |
+| Write dataset, S3 +20 ms | disco-parquet | 156.8 | 278.9 | 68.6 | yes |
+| Write dataset, S3 +20 ms | PyArrow | 614.6 | 943.7 | 412.2 |  |
+| Read file, Local file, 100 columns | disco-parquet | 44.8 | 167.3 | 330.5 | yes |
+| Read file, Local file, 100 columns | PyArrow | 48.2 | 177.4 | 522.7 |  |
+| Read file, Local file, 100 columns | arro3 | 172.3 | 171.6 | 206.9 | yes |
+| Read file, Local file, 100 columns | DuckDB | 86.3 | 300.7 | 726.2 |  |
+| Read file, S3, 100 columns | disco-parquet | 96.4 | 238.1 | 474.4 | yes |
+| Read file, S3, 100 columns | PyArrow | 87.0 | 243.6 | 611.8 | yes |
+| Read file, S3, 100 columns | arro3 | 281.4 | 297.5 | 560.8 |  |
+| Read file, S3 +20 ms, 100 columns | disco-parquet | 228.7 | 239.8 | 493.6 | yes |
+| Read file, S3 +20 ms, 100 columns | PyArrow | 293.4 | 224.1 | 591.9 | yes |
+| Read file, S3 +20 ms, 100 columns | arro3 | 464.0 | 305.0 | 640.7 |  |
+| Stream file, Local file, 100 columns | disco-parquet | 60.4 | 186.3 | 169.8 | yes |
+| Stream file, Local file, 100 columns | PyArrow | 80.0 | 202.4 | 529.8 |  |
+| Stream file, Local file, 100 columns | arro3 | 162.6 | 162.2 | 155.4 | yes |
+| Stream file, Local file, 100 columns | DuckDB | 107.7 | 346.5 | 826.1 |  |
+| Stream file, S3, 100 columns | disco-parquet | 100.4 | 244.7 | 279.5 | yes |
+| Stream file, S3, 100 columns | PyArrow | 123.9 | 236.4 | 516.6 | yes |
+| Stream file, S3 +20 ms, 100 columns | disco-parquet | 233.8 | 232.8 | 268.6 | yes |
+| Stream file, S3 +20 ms, 100 columns | PyArrow | 320.8 | 243.3 | 522.4 |  |
+| Metadata, Local file, 100 columns | disco-parquet | 0.3 | 0.3 | 4.4 | yes |
 | Metadata, Local file, 100 columns | PyArrow | 0.6 | 0.6 | 3.1 | yes |
-| Metadata, S3, 100 columns | disco-parquet | 1.2 | 0.8 | 9.6 | yes |
-| Metadata, S3, 100 columns | PyArrow | 1.8 | 1.2 | 11.8 |  |
-| Metadata, S3 +20 ms, 100 columns | disco-parquet | 21.5 | 0.7 | 9.7 | yes |
-| Metadata, S3 +20 ms, 100 columns | PyArrow | 64.2 | 1.4 | 11.8 |  |
-| 2 columns, Local file, 100 columns | disco-parquet | 1.6 | 3.2 | 15.1 | yes |
-| 2 columns, Local file, 100 columns | PyArrow | 2.6 | 5.5 | 74.6 |  |
-| 2 columns, Local file, 100 columns | DuckDB | 4.5 | 9.7 | 22.1 |  |
-| 2 columns, S3, 100 columns | disco-parquet | 4.8 | 6.2 | 22.8 | yes |
-| 2 columns, S3, 100 columns | PyArrow | 8.4 | 9.4 | 85.9 |  |
-| 2 columns, S3 +20 ms, 100 columns | disco-parquet | 46.7 | 6.4 | 22.6 | yes |
-| 2 columns, S3 +20 ms, 100 columns | PyArrow | 156.9 | 13.0 | 89.9 |  |
-| Row group, Local file, 100 columns | disco-parquet | 16.9 | 55.5 | 89.7 | yes |
-| Row group, Local file, 100 columns | PyArrow | 16.4 | 42.9 | 155.6 | yes |
-| Row group, S3, 100 columns | disco-parquet | 42.3 | 82.5 | 131.3 | yes |
-| Row group, S3, 100 columns | PyArrow | 28.9 | 48.1 | 160.4 | yes |
-| Row group, S3 +20 ms, 100 columns | disco-parquet | 85.8 | 78.9 | 131.1 | yes |
-| Row group, S3 +20 ms, 100 columns | PyArrow | 144.2 | 51.5 | 164.4 | yes |
-| Read dataset, Local file, 100 columns | disco-parquet | 52.0 | 194.7 | 244.3 | yes |
-| Read dataset, Local file, 100 columns | PyArrow | 48.9 | 179.5 | 432.9 | yes |
-| Read dataset, S3, 100 columns | disco-parquet | 77.7 | 204.9 | 287.8 | yes |
-| Read dataset, S3, 100 columns | PyArrow | 93.8 | 237.6 | 393.6 |  |
-| Read dataset, S3 +20 ms, 100 columns | disco-parquet | 227.7 | 247.6 | 307.2 | yes |
-| Read dataset, S3 +20 ms, 100 columns | PyArrow | 362.5 | 221.0 | 388.5 | yes |
-| Small files, Local file, 100 columns | disco-parquet | 97.2 | 247.7 | 111.7 | yes |
-| Small files, Local file, 100 columns | PyArrow | 157.0 | 527.1 | 175.8 |  |
-| Small files, S3, 100 columns | disco-parquet | 125.1 | 218.9 | 211.7 | yes |
-| Small files, S3, 100 columns | PyArrow | 237.2 | 560.0 | 186.5 | yes |
-| Small files, S3 +20 ms, 100 columns | disco-parquet | 181.6 | 198.0 | 221.4 | yes |
-| Small files, S3 +20 ms, 100 columns | PyArrow | 1,377.9 | 585.6 | 163.8 | yes |
-| Write file, Local file, 100 columns | disco-parquet | 195.1 | 602.1 | 102.3 | yes |
-| Write file, Local file, 100 columns | PyArrow | 1,084.0 | 1,082.8 | 29.0 | yes |
-| Write file, Local file, 100 columns | arro3 | 710.3 | 709.6 | 150.6 |  |
-| Write file, Local file, 100 columns | DuckDB | 173.2 | 500.5 | 436.0 | yes |
-| Write file, S3, 100 columns | disco-parquet | 354.6 | 704.7 | 198.0 | yes |
-| Write file, S3, 100 columns | PyArrow | 1,036.4 | 1,017.0 | 64.4 | yes |
-| Write file, S3 +20 ms, 100 columns | disco-parquet | 458.2 | 757.2 | 199.1 | yes |
-| Write file, S3 +20 ms, 100 columns | PyArrow | 1,139.4 | 1,018.0 | 79.3 | yes |
-| Write dataset, Local file, 100 columns | disco-parquet | 147.0 | 537.2 | 110.5 | yes |
-| Write dataset, Local file, 100 columns | PyArrow | 241.6 | 878.5 | 179.3 |  |
-| Write dataset, S3, 100 columns | disco-parquet | 325.7 | 706.4 | 190.2 | yes |
-| Write dataset, S3, 100 columns | PyArrow | 380.3 | 1,002.6 | 377.4 |  |
-| Write dataset, S3 +20 ms, 100 columns | disco-parquet | 455.4 | 738.1 | 190.8 | yes |
-| Write dataset, S3 +20 ms, 100 columns | PyArrow | 627.9 | 959.3 | 385.6 |  |
-| Read file, Local file, Long text | disco-parquet | 34.9 | 107.2 | 189.7 | yes |
-| Read file, Local file, Long text | PyArrow | 31.2 | 95.5 | 347.8 | yes |
-| Read file, Local file, Long text | arro3 | 107.1 | 107.0 | 142.5 | yes |
-| Read file, Local file, Long text | DuckDB | 41.4 | 143.6 | 285.4 |  |
-| Read file, S3, Long text | disco-parquet | 43.8 | 114.9 | 262.5 | yes |
-| Read file, S3, Long text | PyArrow | 45.1 | 102.1 | 367.0 | yes |
-| Read file, S3, Long text | arro3 | 109.8 | 109.4 | 289.6 | yes |
-| Read file, S3 +20 ms, Long text | disco-parquet | 107.0 | 137.9 | 244.3 | yes |
-| Read file, S3 +20 ms, Long text | PyArrow | 174.2 | 106.4 | 359.0 | yes |
-| Read file, S3 +20 ms, Long text | arro3 | 255.6 | 103.3 | 270.5 | yes |
-| Stream file, Local file, Long text | disco-parquet | 50.5 | 94.1 | 112.9 | yes |
-| Stream file, Local file, Long text | PyArrow | 39.6 | 88.1 | 184.7 | yes |
-| Stream file, Local file, Long text | arro3 | 83.0 | 83.0 | 63.9 | yes |
-| Stream file, Local file, Long text | DuckDB | 69.7 | 142.2 | 234.3 |  |
-| Stream file, S3, Long text | disco-parquet | 60.3 | 112.5 | 121.6 | yes |
-| Stream file, S3, Long text | PyArrow | 50.2 | 94.1 | 187.7 | yes |
-| Stream file, S3 +20 ms, Long text | disco-parquet | 113.7 | 116.1 | 123.4 | yes |
-| Stream file, S3 +20 ms, Long text | PyArrow | 138.6 | 92.3 | 193.6 | yes |
-| Metadata, Local file, Long text | disco-parquet | 0.1 | 0.1 | 4.2 | yes |
-| Metadata, Local file, Long text | PyArrow | 0.2 | 0.2 | 2.6 | yes |
-| Metadata, S3, Long text | disco-parquet | 1.0 | 0.6 | 9.4 | yes |
-| Metadata, S3, Long text | PyArrow | 1.7 | 1.0 | 11.5 |  |
-| Metadata, S3 +20 ms, Long text | disco-parquet | 21.2 | 0.5 | 9.4 | yes |
-| Metadata, S3 +20 ms, Long text | PyArrow | 63.4 | 1.1 | 11.5 |  |
-| 2 columns, Local file, Long text | disco-parquet | 2.8 | 5.8 | 24.8 | yes |
-| 2 columns, Local file, Long text | PyArrow | 3.3 | 7.9 | 79.9 |  |
-| 2 columns, Local file, Long text | DuckDB | 5.9 | 18.2 | 48.7 |  |
-| 2 columns, S3, Long text | disco-parquet | 7.8 | 12.1 | 39.0 | yes |
-| 2 columns, S3, Long text | PyArrow | 8.9 | 11.8 | 89.4 | yes |
-| 2 columns, S3 +20 ms, Long text | disco-parquet | 49.5 | 11.2 | 40.4 | yes |
-| 2 columns, S3 +20 ms, Long text | PyArrow | 154.9 | 13.9 | 87.3 |  |
-| Row group, Local file, Long text | disco-parquet | 7.3 | 16.6 | 55.3 | yes |
-| Row group, Local file, Long text | PyArrow | 10.2 | 22.8 | 162.7 |  |
-| Row group, S3, Long text | disco-parquet | 16.4 | 27.1 | 82.1 | yes |
-| Row group, S3, Long text | PyArrow | 14.6 | 24.1 | 167.7 | yes |
-| Row group, S3 +20 ms, Long text | disco-parquet | 57.9 | 27.9 | 94.1 | yes |
-| Row group, S3 +20 ms, Long text | PyArrow | 97.5 | 23.9 | 167.6 | yes |
-| Read dataset, Local file, Long text | disco-parquet | 30.5 | 109.0 | 154.2 | yes |
-| Read dataset, Local file, Long text | PyArrow | 27.2 | 98.6 | 340.5 | yes |
-| Read dataset, S3, Long text | disco-parquet | 45.0 | 125.9 | 186.3 | yes |
-| Read dataset, S3, Long text | PyArrow | 48.6 | 119.5 | 382.1 | yes |
-| Read dataset, S3 +20 ms, Long text | disco-parquet | 114.1 | 121.8 | 189.5 | yes |
-| Read dataset, S3 +20 ms, Long text | PyArrow | 287.3 | 122.7 | 367.8 |  |
-| Small files, Local file, Long text | disco-parquet | 12.5 | 31.1 | 44.4 | yes |
-| Small files, Local file, Long text | PyArrow | 23.0 | 73.8 | 120.9 |  |
-| Small files, S3, Long text | disco-parquet | 14.7 | 33.5 | 54.1 | yes |
-| Small files, S3, Long text | PyArrow | 86.2 | 150.8 | 114.5 |  |
-| Small files, S3 +20 ms, Long text | disco-parquet | 56.8 | 33.6 | 51.4 | yes |
-| Small files, S3 +20 ms, Long text | PyArrow | 1,297.9 | 177.0 | 88.6 |  |
-| Write file, Local file, Long text | disco-parquet | 73.3 | 195.7 | 65.6 | yes |
-| Write file, Local file, Long text | PyArrow | 171.0 | 170.8 | 72.7 | yes |
-| Write file, Local file, Long text | arro3 | 236.6 | 236.1 | 26.4 | yes |
-| Write file, Local file, Long text | DuckDB | 75.1 | 261.8 | 365.5 |  |
-| Write file, S3, Long text | disco-parquet | 133.8 | 226.8 | 79.6 | yes |
-| Write file, S3, Long text | PyArrow | 199.9 | 184.3 | 112.1 | yes |
-| Write file, S3 +20 ms, Long text | disco-parquet | 197.7 | 234.6 | 80.4 | yes |
-| Write file, S3 +20 ms, Long text | PyArrow | 320.8 | 189.2 | 112.1 | yes |
-| Write dataset, Local file, Long text | disco-parquet | 64.5 | 212.9 | 57.5 | yes |
-| Write dataset, Local file, Long text | PyArrow | 60.6 | 218.4 | 245.1 | yes |
-| Write dataset, S3, Long text | disco-parquet | 97.6 | 230.8 | 76.5 | yes |
-| Write dataset, S3, Long text | PyArrow | 95.4 | 252.4 | 330.0 | yes |
-| Write dataset, S3 +20 ms, Long text | disco-parquet | 130.0 | 228.4 | 77.1 | yes |
-| Write dataset, S3 +20 ms, Long text | PyArrow | 356.4 | 251.5 | 299.6 |  |
-| Read file, Local file, Nested | disco-parquet | 24.4 | 81.3 | 164.8 | yes |
-| Read file, Local file, Nested | PyArrow | 28.7 | 85.6 | 276.2 |  |
-| Read file, Local file, Nested | arro3 | 81.1 | 81.0 | 109.7 | yes |
-| Read file, Local file, Nested | DuckDB | 45.9 | 144.6 | 256.3 |  |
-| Read file, S3, Nested | disco-parquet | 41.8 | 105.5 | 228.6 | yes |
-| Read file, S3, Nested | PyArrow | 47.9 | 100.9 | 281.3 | yes |
-| Read file, S3, Nested | arro3 | 117.1 | 121.2 | 266.4 |  |
-| Read file, S3 +20 ms, Nested | disco-parquet | 114.4 | 115.7 | 231.1 | yes |
-| Read file, S3 +20 ms, Nested | PyArrow | 190.5 | 102.6 | 289.3 | yes |
-| Read file, S3 +20 ms, Nested | arro3 | 263.6 | 109.4 | 236.4 | yes |
-| Stream file, Local file, Nested | disco-parquet | 42.9 | 81.4 | 72.7 | yes |
-| Stream file, Local file, Nested | PyArrow | 44.8 | 85.2 | 234.7 |  |
-| Stream file, Local file, Nested | arro3 | 71.3 | 71.1 | 50.9 | yes |
-| Stream file, Local file, Nested | DuckDB | 61.3 | 146.8 | 236.2 |  |
-| Stream file, S3, Nested | disco-parquet | 56.0 | 101.1 | 133.2 | yes |
-| Stream file, S3, Nested | PyArrow | 63.7 | 94.2 | 221.7 | yes |
-| Stream file, S3 +20 ms, Nested | disco-parquet | 121.5 | 102.3 | 134.0 | yes |
-| Stream file, S3 +20 ms, Nested | PyArrow | 172.8 | 92.5 | 225.7 | yes |
-| Metadata, Local file, Nested | disco-parquet | 0.1 | 0.1 | 4.3 | yes |
-| Metadata, Local file, Nested | PyArrow | 0.2 | 0.2 | 2.6 | yes |
-| Metadata, S3, Nested | disco-parquet | 1.0 | 0.6 | 9.5 | yes |
-| Metadata, S3, Nested | PyArrow | 1.6 | 1.0 | 11.5 |  |
-| Metadata, S3 +20 ms, Nested | disco-parquet | 21.5 | 0.6 | 9.5 | yes |
-| Metadata, S3 +20 ms, Nested | PyArrow | 63.1 | 1.0 | 11.5 |  |
-| 2 columns, Local file, Nested | disco-parquet | 3.0 | 6.9 | 24.3 | yes |
-| 2 columns, Local file, Nested | PyArrow | 3.4 | 8.7 | 82.0 |  |
-| 2 columns, Local file, Nested | DuckDB | 6.3 | 18.5 | 46.4 |  |
-| 2 columns, S3, Nested | disco-parquet | 7.5 | 13.3 | 40.2 | yes |
-| 2 columns, S3, Nested | PyArrow | 10.3 | 13.5 | 95.4 |  |
-| 2 columns, S3 +20 ms, Nested | disco-parquet | 49.4 | 12.3 | 40.8 | yes |
-| 2 columns, S3 +20 ms, Nested | PyArrow | 155.5 | 15.5 | 89.4 |  |
-| Row group, Local file, Nested | disco-parquet | 11.9 | 23.3 | 47.8 | yes |
-| Row group, Local file, Nested | PyArrow | 10.7 | 19.9 | 134.8 | yes |
-| Row group, S3, Nested | disco-parquet | 16.2 | 24.3 | 78.0 | yes |
-| Row group, S3, Nested | PyArrow | 17.3 | 22.8 | 141.6 | yes |
-| Row group, S3 +20 ms, Nested | disco-parquet | 58.0 | 25.0 | 86.6 | yes |
-| Row group, S3 +20 ms, Nested | PyArrow | 100.5 | 22.9 | 125.6 | yes |
-| Read dataset, Local file, Nested | disco-parquet | 25.6 | 87.7 | 131.6 | yes |
-| Read dataset, Local file, Nested | PyArrow | 26.0 | 90.0 | 263.0 |  |
-| Read dataset, S3, Nested | disco-parquet | 46.1 | 118.8 | 170.0 | yes |
-| Read dataset, S3, Nested | PyArrow | 51.5 | 114.7 | 260.2 | yes |
-| Read dataset, S3 +20 ms, Nested | disco-parquet | 128.0 | 113.6 | 176.9 | yes |
-| Read dataset, S3 +20 ms, Nested | PyArrow | 296.5 | 125.1 | 244.0 |  |
-| Small files, Local file, Nested | disco-parquet | 16.0 | 37.6 | 32.8 | yes |
-| Small files, Local file, Nested | PyArrow | 29.3 | 95.6 | 78.4 |  |
-| Small files, S3, Nested | disco-parquet | 60.5 | 64.3 | 52.2 | yes |
-| Small files, S3, Nested | PyArrow | 109.8 | 173.6 | 91.4 |  |
-| Small files, S3 +20 ms, Nested | disco-parquet | 117.0 | 59.3 | 55.4 | yes |
-| Small files, S3 +20 ms, Nested | PyArrow | 1,320.9 | 199.1 | 82.3 |  |
-| Write file, Local file, Nested | disco-parquet | 89.2 | 239.6 | 62.5 | yes |
-| Write file, Local file, Nested | PyArrow | 324.3 | 321.4 | 82.7 |  |
-| Write file, Local file, Nested | arro3 | 267.0 | 264.5 | 39.7 | yes |
-| Write file, Local file, Nested | DuckDB | 85.5 | 264.4 | 276.0 | yes |
-| Write file, S3, Nested | disco-parquet | 158.9 | 285.1 | 97.7 | yes |
-| Write file, S3, Nested | PyArrow | 380.8 | 365.1 | 94.3 | yes |
-| Write file, S3 +20 ms, Nested | disco-parquet | 225.2 | 287.6 | 100.3 | yes |
-| Write file, S3 +20 ms, Nested | PyArrow | 461.1 | 338.8 | 122.6 |  |
-| Write dataset, Local file, Nested | disco-parquet | 96.7 | 307.4 | 66.3 | yes |
-| Write dataset, Local file, Nested | PyArrow | 115.3 | 431.8 | 321.6 |  |
-| Write dataset, S3, Nested | disco-parquet | 151.4 | 350.8 | 97.1 | yes |
-| Write dataset, S3, Nested | PyArrow | 174.6 | 481.4 | 390.2 |  |
-| Write dataset, S3 +20 ms, Nested | disco-parquet | 185.4 | 368.6 | 105.2 | yes |
-| Write dataset, S3 +20 ms, Nested | PyArrow | 438.2 | 508.8 | 380.8 |  |
-| Read file, Local file, 16k-row groups | disco-parquet | 42.2 | 137.3 | 187.9 | yes |
-| Read file, Local file, 16k-row groups | PyArrow | 58.9 | 210.9 | 482.7 |  |
-| Read file, Local file, 16k-row groups | arro3 | 144.2 | 144.1 | 170.3 | yes |
-| Read file, Local file, 16k-row groups | DuckDB | 64.9 | 236.7 | 236.6 |  |
-| Read file, S3 +20 ms, 16k-row groups | disco-parquet | 173.9 | 173.8 | 240.2 | yes |
-| Read file, S3 +20 ms, 16k-row groups | PyArrow | 248.6 | 240.6 | 528.7 |  |
-| Read file, S3 +20 ms, 16k-row groups | arro3 | 2,903.0 | 225.3 | 209.4 | yes |
-| Stream file, Local file, 16k-row groups | disco-parquet | 66.9 | 129.3 | 34.7 | yes |
-| Stream file, Local file, 16k-row groups | PyArrow | 84.6 | 181.4 | 219.7 |  |
-| Stream file, Local file, 16k-row groups | arro3 | 123.6 | 122.6 | 22.1 | yes |
-| Stream file, Local file, 16k-row groups | DuckDB | 58.5 | 211.2 | 76.3 | yes |
-| Stream file, S3 +20 ms, 16k-row groups | disco-parquet | 185.5 | 190.0 | 68.9 | yes |
-| Stream file, S3 +20 ms, 16k-row groups | PyArrow | 269.4 | 192.5 | 220.3 |  |
-| Metadata, Local file, 16k-row groups | disco-parquet | 0.4 | 0.4 | 4.9 | yes |
-| Metadata, Local file, 16k-row groups | PyArrow | 0.7 | 0.7 | 3.4 | yes |
-| Metadata, S3 +20 ms, 16k-row groups | disco-parquet | 42.9 | 1.1 | 9.9 | yes |
-| Metadata, S3 +20 ms, 16k-row groups | PyArrow | 85.9 | 2.3 | 12.1 |  |
-| 2 columns, Local file, 16k-row groups | disco-parquet | 9.6 | 29.6 | 57.9 | yes |
-| 2 columns, Local file, 16k-row groups | PyArrow | 17.2 | 48.3 | 161.1 |  |
-| 2 columns, Local file, 16k-row groups | DuckDB | 18.5 | 60.7 | 74.6 |  |
-| 2 columns, S3 +20 ms, 16k-row groups | disco-parquet | 127.2 | 49.7 | 108.3 | yes |
-| 2 columns, S3 +20 ms, 16k-row groups | PyArrow | 850.0 | 134.8 | 145.5 |  |
-| Row group, Local file, 16k-row groups | disco-parquet | 0.6 | 0.6 | 7.0 | yes |
-| Row group, Local file, 16k-row groups | PyArrow | 1.2 | 1.5 | 15.6 |  |
-| Row group, S3 +20 ms, 16k-row groups | disco-parquet | 64.6 | 2.0 | 12.6 | yes |
-| Row group, S3 +20 ms, 16k-row groups | PyArrow | 106.9 | 3.6 | 24.4 |  |
-| Read dataset, Local file, 16k-row groups | disco-parquet | 38.8 | 140.4 | 173.3 | yes |
-| Read dataset, Local file, 16k-row groups | PyArrow | 56.7 | 217.5 | 359.0 |  |
-| Read dataset, S3 +20 ms, 16k-row groups | disco-parquet | 262.1 | 197.0 | 196.5 | yes |
-| Read dataset, S3 +20 ms, 16k-row groups | PyArrow | 327.5 | 236.2 | 374.8 |  |
-| Small files, Local file, 16k-row groups | disco-parquet | 9.8 | 21.6 | 21.5 | yes |
-| Small files, Local file, 16k-row groups | PyArrow | 24.6 | 78.3 | 30.2 |  |
-| Small files, S3 +20 ms, 16k-row groups | disco-parquet | 55.9 | 26.2 | 34.2 | yes |
-| Small files, S3 +20 ms, 16k-row groups | PyArrow | 1,308.4 | 176.2 | 38.2 |  |
-| Write file, Local file, 16k-row groups | disco-parquet | 250.9 | 516.0 | 17.8 | yes |
-| Write file, Local file, 16k-row groups | PyArrow | 642.5 | 640.9 | 23.4 |  |
-| Write file, Local file, 16k-row groups | arro3 | 579.7 | 579.5 | 11.4 | yes |
-| Write file, Local file, 16k-row groups | DuckDB | 136.0 | 462.1 | 109.6 | yes |
-| Write file, S3 +20 ms, 16k-row groups | disco-parquet | 413.5 | 601.2 | 53.3 | yes |
-| Write file, S3 +20 ms, 16k-row groups | PyArrow | 741.0 | 610.7 | 86.7 |  |
-| Write dataset, Local file, 16k-row groups | disco-parquet | 217.1 | 551.8 | 23.1 | yes |
-| Write dataset, Local file, 16k-row groups | PyArrow | 171.3 | 641.1 | 221.0 | yes |
-| Write dataset, S3 +20 ms, 16k-row groups | disco-parquet | 394.4 | 643.6 | 87.3 | yes |
-| Write dataset, S3 +20 ms, 16k-row groups | PyArrow | 552.9 | 729.6 | 425.7 |  |
-| Read file, Local file, 1M-row groups | disco-parquet | 41.5 | 141.3 | 209.1 | yes |
-| Read file, Local file, 1M-row groups | PyArrow | 49.5 | 158.0 | 410.1 |  |
-| Read file, Local file, 1M-row groups | arro3 | 125.5 | 125.5 | 192.4 | yes |
-| Read file, Local file, 1M-row groups | DuckDB | 126.1 | 240.1 | 369.0 |  |
-| Read file, S3 +20 ms, 1M-row groups | disco-parquet | 161.7 | 207.1 | 297.8 | yes |
-| Read file, S3 +20 ms, 1M-row groups | PyArrow | 232.5 | 182.5 | 429.5 | yes |
-| Read file, S3 +20 ms, 1M-row groups | arro3 | 321.5 | 203.4 | 491.6 |  |
-| Stream file, Local file, 1M-row groups | disco-parquet | 58.8 | 112.8 | 43.7 | yes |
-| Stream file, Local file, 1M-row groups | PyArrow | 69.7 | 151.7 | 242.8 |  |
-| Stream file, Local file, 1M-row groups | arro3 | 114.8 | 114.7 | 30.3 | yes |
-| Stream file, Local file, 1M-row groups | DuckDB | 213.6 | 249.6 | 205.3 |  |
-| Stream file, S3 +20 ms, 1M-row groups | disco-parquet | 171.9 | 173.7 | 119.8 | yes |
-| Stream file, S3 +20 ms, 1M-row groups | PyArrow | 240.9 | 169.7 | 243.8 | yes |
-| Metadata, Local file, 1M-row groups | disco-parquet | 0.1 | 0.1 | 4.3 | yes |
-| Metadata, Local file, 1M-row groups | PyArrow | 0.3 | 0.3 | 2.6 | yes |
-| Metadata, S3 +20 ms, 1M-row groups | disco-parquet | 21.5 | 0.6 | 9.5 | yes |
-| Metadata, S3 +20 ms, 1M-row groups | PyArrow | 64.5 | 1.4 | 11.6 |  |
-| 2 columns, Local file, 1M-row groups | disco-parquet | 12.6 | 24.7 | 54.4 | yes |
-| 2 columns, Local file, 1M-row groups | PyArrow | 13.8 | 28.2 | 174.0 |  |
-| 2 columns, Local file, 1M-row groups | DuckDB | 26.5 | 50.7 | 107.7 |  |
-| 2 columns, S3 +20 ms, 1M-row groups | disco-parquet | 69.2 | 34.8 | 132.5 | yes |
-| 2 columns, S3 +20 ms, 1M-row groups | PyArrow | 170.3 | 34.2 | 195.6 | yes |
-| Row group, Local file, 1M-row groups | disco-parquet | 32.4 | 65.1 | 108.2 | yes |
-| Row group, Local file, 1M-row groups | PyArrow | 37.0 | 75.7 | 260.8 |  |
-| Row group, S3 +20 ms, 1M-row groups | disco-parquet | 105.6 | 92.3 | 174.8 | yes |
-| Row group, S3 +20 ms, 1M-row groups | PyArrow | 163.7 | 88.0 | 281.8 | yes |
-| Read dataset, Local file, 1M-row groups | disco-parquet | 40.8 | 150.2 | 192.4 | yes |
-| Read dataset, Local file, 1M-row groups | PyArrow | 46.4 | 166.8 | 328.9 |  |
-| Read dataset, S3 +20 ms, 1M-row groups | disco-parquet | 169.3 | 195.4 | 248.1 | yes |
-| Read dataset, S3 +20 ms, 1M-row groups | PyArrow | 329.7 | 208.0 | 333.7 |  |
-| Small files, Local file, 1M-row groups | disco-parquet | 10.6 | 24.0 | 20.5 | yes |
-| Small files, Local file, 1M-row groups | PyArrow | 24.3 | 75.8 | 30.4 |  |
-| Small files, S3 +20 ms, 1M-row groups | disco-parquet | 55.3 | 28.3 | 33.6 | yes |
-| Small files, S3 +20 ms, 1M-row groups | PyArrow | 1,301.5 | 180.2 | 37.6 |  |
-| Write file, Local file, 1M-row groups | disco-parquet | 134.7 | 276.8 | 114.3 | yes |
-| Write file, Local file, 1M-row groups | PyArrow | 317.6 | 317.3 | 58.6 | yes |
-| Write file, Local file, 1M-row groups | arro3 | 312.2 | 312.1 | 61.6 | yes |
-| Write file, Local file, 1M-row groups | DuckDB | 568.3 | 648.2 | 810.4 |  |
-| Write file, S3 +20 ms, 1M-row groups | disco-parquet | 264.7 | 340.6 | 149.5 | yes |
-| Write file, S3 +20 ms, 1M-row groups | PyArrow | 488.2 | 361.0 | 124.7 | yes |
-| Write dataset, Local file, 1M-row groups | disco-parquet | 121.0 | 420.9 | 71.7 | yes |
-| Write dataset, Local file, 1M-row groups | PyArrow | 206.3 | 748.3 | 268.3 |  |
-| Write dataset, S3 +20 ms, 1M-row groups | disco-parquet | 248.6 | 524.4 | 112.2 | yes |
-| Write dataset, S3 +20 ms, 1M-row groups | PyArrow | 595.3 | 889.0 | 408.3 |  |
-| Read file, Local file, 1 CPU | disco-parquet | 142.7 | 142.6 | 207.5 | yes |
-| Read file, Local file, 1 CPU | PyArrow | 183.9 | 183.8 | 352.3 |  |
-| Read file, Local file, 1 CPU | arro3 | 154.7 | 154.7 | 199.5 | yes |
-| Read file, Local file, 1 CPU | DuckDB | 269.0 | 267.2 | 403.6 |  |
-| Read file, S3 +20 ms, 1 CPU | disco-parquet | 232.9 | 155.2 | 229.9 | yes |
-| Read file, S3 +20 ms, 1 CPU | PyArrow | 353.1 | 213.0 | 361.4 |  |
-| Read file, S3 +20 ms, 1 CPU | arro3 | 603.2 | 161.2 | 189.7 | yes |
-| Stream file, Local file, 1 CPU | disco-parquet | 125.9 | 125.9 | 35.8 | yes |
-| Stream file, Local file, 1 CPU | PyArrow | 169.5 | 169.5 | 216.8 |  |
-| Stream file, Local file, 1 CPU | arro3 | 134.6 | 134.0 | 29.9 | yes |
-| Stream file, Local file, 1 CPU | DuckDB | 252.5 | 251.8 | 309.0 |  |
-| Stream file, S3 +20 ms, 1 CPU | disco-parquet | 231.1 | 153.3 | 86.3 | yes |
-| Stream file, S3 +20 ms, 1 CPU | PyArrow | 343.2 | 194.1 | 225.6 |  |
-| Metadata, Local file, 1 CPU | disco-parquet | 0.2 | 0.2 | 4.4 | yes |
+| Metadata, S3, 100 columns | disco-parquet | 1.4 | 1.0 | 9.6 | yes |
+| Metadata, S3, 100 columns | PyArrow | 2.4 | 1.5 | 11.9 |  |
+| Metadata, S3 +20 ms, 100 columns | disco-parquet | 22.4 | 1.0 | 9.6 | yes |
+| Metadata, S3 +20 ms, 100 columns | PyArrow | 65.4 | 2.1 | 11.9 |  |
+| 2 columns, Local file, 100 columns | disco-parquet | 1.9 | 3.2 | 15.3 | yes |
+| 2 columns, Local file, 100 columns | PyArrow | 3.9 | 6.6 | 72.5 |  |
+| 2 columns, Local file, 100 columns | DuckDB | 5.5 | 10.9 | 22.6 |  |
+| 2 columns, S3, 100 columns | disco-parquet | 5.0 | 6.1 | 22.2 | yes |
+| 2 columns, S3, 100 columns | PyArrow | 8.0 | 9.7 | 85.8 |  |
+| 2 columns, S3 +20 ms, 100 columns | disco-parquet | 48.1 | 7.1 | 22.8 | yes |
+| 2 columns, S3 +20 ms, 100 columns | PyArrow | 157.4 | 13.1 | 89.9 |  |
+| Row group, Local file, 100 columns | disco-parquet | 16.7 | 52.8 | 89.5 | yes |
+| Row group, Local file, 100 columns | PyArrow | 21.3 | 46.8 | 163.6 | yes |
+| Row group, S3, 100 columns | disco-parquet | 35.1 | 74.7 | 133.3 | yes |
+| Row group, S3, 100 columns | PyArrow | 34.9 | 55.4 | 162.4 | yes |
+| Row group, S3 +20 ms, 100 columns | disco-parquet | 94.6 | 84.5 | 133.7 | yes |
+| Row group, S3 +20 ms, 100 columns | PyArrow | 149.9 | 58.2 | 166.4 | yes |
+| Read dataset, Local file, 100 columns | disco-parquet | 52.7 | 199.1 | 247.5 | yes |
+| Read dataset, Local file, 100 columns | PyArrow | 54.2 | 196.6 | 442.3 | yes |
+| Read dataset, S3, 100 columns | disco-parquet | 88.7 | 235.4 | 287.1 | yes |
+| Read dataset, S3, 100 columns | PyArrow | 95.1 | 238.0 | 392.0 |  |
+| Read dataset, S3 +20 ms, 100 columns | disco-parquet | 229.2 | 210.2 | 301.8 | yes |
+| Read dataset, S3 +20 ms, 100 columns | PyArrow | 379.7 | 242.7 | 397.1 |  |
+| Small files, Local file, 100 columns | disco-parquet | 97.9 | 252.6 | 109.2 | yes |
+| Small files, Local file, 100 columns | PyArrow | 162.3 | 527.1 | 203.7 |  |
+| Small files, S3, 100 columns | disco-parquet | 132.1 | 221.3 | 202.2 | yes |
+| Small files, S3, 100 columns | PyArrow | 231.3 | 541.5 | 185.1 | yes |
+| Small files, S3 +20 ms, 100 columns | disco-parquet | 190.1 | 218.1 | 212.2 | yes |
+| Small files, S3 +20 ms, 100 columns | PyArrow | 1,422.0 | 706.0 | 164.3 | yes |
+| Write file, Local file, 100 columns | disco-parquet | 65.1 | 196.8 | 78.4 | yes |
+| Write file, Local file, 100 columns | PyArrow | 1,085.1 | 1,084.8 | 29.0 | yes |
+| Write file, Local file, 100 columns | arro3 | 738.5 | 736.0 | 151.5 |  |
+| Write file, Local file, 100 columns | DuckDB | 171.3 | 498.0 | 434.4 |  |
+| Write file, S3, 100 columns | disco-parquet | 170.3 | 284.4 | 152.4 | yes |
+| Write file, S3, 100 columns | PyArrow | 1,182.2 | 1,191.7 | 64.3 | yes |
+| Write file, S3 +20 ms, 100 columns | disco-parquet | 246.5 | 290.3 | 156.7 | yes |
+| Write file, S3 +20 ms, 100 columns | PyArrow | 1,295.7 | 1,159.0 | 64.3 | yes |
+| Write dataset, Local file, 100 columns | disco-parquet | 63.4 | 222.8 | 76.0 | yes |
+| Write dataset, Local file, 100 columns | PyArrow | 239.7 | 896.1 | 163.2 |  |
+| Write dataset, S3, 100 columns | disco-parquet | 152.0 | 291.2 | 97.0 | yes |
+| Write dataset, S3, 100 columns | PyArrow | 379.2 | 1,023.2 | 371.6 |  |
+| Write dataset, S3 +20 ms, 100 columns | disco-parquet | 198.7 | 299.9 | 95.0 | yes |
+| Write dataset, S3 +20 ms, 100 columns | PyArrow | 658.4 | 998.6 | 371.6 |  |
+| Read file, Local file, Long text | disco-parquet | 35.6 | 110.6 | 187.3 | yes |
+| Read file, Local file, Long text | PyArrow | 33.3 | 101.5 | 337.8 | yes |
+| Read file, Local file, Long text | arro3 | 103.0 | 103.0 | 156.7 | yes |
+| Read file, Local file, Long text | DuckDB | 46.7 | 147.8 | 293.2 |  |
+| Read file, S3, Long text | disco-parquet | 49.6 | 120.1 | 247.1 | yes |
+| Read file, S3, Long text | PyArrow | 48.6 | 113.0 | 359.0 | yes |
+| Read file, S3, Long text | arro3 | 114.3 | 110.6 | 282.5 | yes |
+| Read file, S3 +20 ms, Long text | disco-parquet | 104.1 | 127.7 | 246.7 | yes |
+| Read file, S3 +20 ms, Long text | PyArrow | 186.4 | 116.1 | 355.0 | yes |
+| Read file, S3 +20 ms, Long text | arro3 | 265.8 | 113.8 | 299.8 | yes |
+| Stream file, Local file, Long text | disco-parquet | 48.9 | 102.0 | 103.7 | yes |
+| Stream file, Local file, Long text | PyArrow | 44.6 | 97.7 | 178.6 | yes |
+| Stream file, Local file, Long text | arro3 | 92.1 | 92.1 | 67.7 | yes |
+| Stream file, Local file, Long text | DuckDB | 73.4 | 144.1 | 232.3 |  |
+| Stream file, S3, Long text | disco-parquet | 65.9 | 116.6 | 126.1 | yes |
+| Stream file, S3, Long text | PyArrow | 53.3 | 100.5 | 199.7 | yes |
+| Stream file, S3 +20 ms, Long text | disco-parquet | 122.2 | 124.4 | 129.5 | yes |
+| Stream file, S3 +20 ms, Long text | PyArrow | 153.5 | 106.8 | 185.6 | yes |
+| Metadata, Local file, Long text | disco-parquet | 0.1 | 0.1 | 4.1 | yes |
+| Metadata, Local file, Long text | PyArrow | 0.3 | 0.3 | 2.6 | yes |
+| Metadata, S3, Long text | disco-parquet | 1.0 | 0.7 | 9.4 | yes |
+| Metadata, S3, Long text | PyArrow | 1.8 | 1.1 | 11.6 |  |
+| Metadata, S3 +20 ms, Long text | disco-parquet | 21.9 | 0.8 | 9.4 | yes |
+| Metadata, S3 +20 ms, Long text | PyArrow | 64.5 | 1.7 | 11.6 |  |
+| 2 columns, Local file, Long text | disco-parquet | 3.2 | 6.5 | 25.6 | yes |
+| 2 columns, Local file, Long text | PyArrow | 4.5 | 9.1 | 77.8 |  |
+| 2 columns, Local file, Long text | DuckDB | 8.3 | 20.9 | 46.8 |  |
+| 2 columns, S3, Long text | disco-parquet | 9.8 | 13.4 | 40.9 | yes |
+| 2 columns, S3, Long text | PyArrow | 10.3 | 14.0 | 87.3 |  |
+| 2 columns, S3 +20 ms, Long text | disco-parquet | 52.9 | 15.1 | 41.1 | yes |
+| 2 columns, S3 +20 ms, Long text | PyArrow | 160.0 | 17.4 | 91.4 |  |
+| Row group, Local file, Long text | disco-parquet | 9.5 | 20.6 | 58.0 | yes |
+| Row group, Local file, Long text | PyArrow | 11.1 | 26.0 | 166.7 |  |
+| Row group, S3, Long text | disco-parquet | 18.9 | 33.0 | 78.6 | yes |
+| Row group, S3, Long text | PyArrow | 17.6 | 27.1 | 175.6 | yes |
+| Row group, S3 +20 ms, Long text | disco-parquet | 62.0 | 34.2 | 94.5 | yes |
+| Row group, S3 +20 ms, Long text | PyArrow | 103.2 | 29.6 | 167.6 | yes |
+| Read dataset, Local file, Long text | disco-parquet | 34.6 | 121.9 | 155.7 | yes |
+| Read dataset, Local file, Long text | PyArrow | 30.8 | 109.8 | 354.6 | yes |
+| Read dataset, S3, Long text | disco-parquet | 46.4 | 126.5 | 182.3 | yes |
+| Read dataset, S3, Long text | PyArrow | 52.0 | 131.7 | 371.9 |  |
+| Read dataset, S3 +20 ms, Long text | disco-parquet | 116.0 | 133.9 | 192.8 | yes |
+| Read dataset, S3 +20 ms, Long text | PyArrow | 302.0 | 137.0 | 363.7 |  |
+| Small files, Local file, Long text | disco-parquet | 13.7 | 32.5 | 48.5 | yes |
+| Small files, Local file, Long text | PyArrow | 22.4 | 69.7 | 94.7 |  |
+| Small files, S3, Long text | disco-parquet | 16.7 | 35.8 | 53.6 | yes |
+| Small files, S3, Long text | PyArrow | 92.4 | 154.1 | 114.8 |  |
+| Small files, S3 +20 ms, Long text | disco-parquet | 59.1 | 37.7 | 53.4 | yes |
+| Small files, S3 +20 ms, Long text | PyArrow | 1,333.9 | 210.9 | 96.5 |  |
+| Write file, Local file, Long text | disco-parquet | 63.6 | 186.6 | 73.4 | yes |
+| Write file, Local file, Long text | PyArrow | 183.8 | 183.6 | 72.6 | yes |
+| Write file, Local file, Long text | arro3 | 234.3 | 234.2 | 26.4 | yes |
+| Write file, Local file, Long text | DuckDB | 78.6 | 274.4 | 374.5 |  |
+| Write file, S3, Long text | disco-parquet | 105.6 | 217.6 | 86.9 | yes |
+| Write file, S3, Long text | PyArrow | 230.2 | 214.9 | 112.2 | yes |
+| Write file, S3 +20 ms, Long text | disco-parquet | 170.0 | 221.5 | 88.5 | yes |
+| Write file, S3 +20 ms, Long text | PyArrow | 355.2 | 212.5 | 112.0 | yes |
+| Write dataset, Local file, Long text | disco-parquet | 54.2 | 198.4 | 65.9 | yes |
+| Write dataset, Local file, Long text | PyArrow | 66.8 | 241.2 | 207.0 |  |
+| Write dataset, S3, Long text | disco-parquet | 83.2 | 211.1 | 83.1 | yes |
+| Write dataset, S3, Long text | PyArrow | 101.2 | 274.4 | 326.0 |  |
+| Write dataset, S3 +20 ms, Long text | disco-parquet | 130.6 | 229.5 | 86.9 | yes |
+| Write dataset, S3 +20 ms, Long text | PyArrow | 363.2 | 256.2 | 323.6 |  |
+| Read file, Local file, Nested | disco-parquet | 26.4 | 93.2 | 164.5 | yes |
+| Read file, Local file, Nested | PyArrow | 29.9 | 89.7 | 296.1 | yes |
+| Read file, Local file, Nested | arro3 | 91.5 | 91.4 | 108.4 | yes |
+| Read file, Local file, Nested | DuckDB | 47.3 | 158.2 | 260.9 |  |
+| Read file, S3, Nested | disco-parquet | 49.1 | 128.8 | 213.2 | yes |
+| Read file, S3, Nested | PyArrow | 51.3 | 107.0 | 285.4 | yes |
+| Read file, S3, Nested | arro3 | 128.8 | 126.6 | 248.5 | yes |
+| Read file, S3 +20 ms, Nested | disco-parquet | 120.4 | 123.7 | 212.7 | yes |
+| Read file, S3 +20 ms, Nested | PyArrow | 198.6 | 110.5 | 279.3 | yes |
+| Read file, S3 +20 ms, Nested | arro3 | 269.0 | 118.3 | 269.1 | yes |
+| Stream file, Local file, Nested | disco-parquet | 49.9 | 91.2 | 68.3 | yes |
+| Stream file, Local file, Nested | PyArrow | 48.7 | 90.8 | 236.7 | yes |
+| Stream file, Local file, Nested | arro3 | 77.9 | 77.8 | 50.6 | yes |
+| Stream file, Local file, Nested | DuckDB | 69.2 | 157.4 | 226.9 |  |
+| Stream file, S3, Nested | disco-parquet | 58.7 | 113.2 | 124.9 | yes |
+| Stream file, S3, Nested | PyArrow | 65.9 | 99.1 | 239.7 | yes |
+| Stream file, S3 +20 ms, Nested | disco-parquet | 125.3 | 105.5 | 129.3 | yes |
+| Stream file, S3 +20 ms, Nested | PyArrow | 176.8 | 99.9 | 239.7 | yes |
+| Metadata, Local file, Nested | disco-parquet | 0.2 | 0.2 | 4.1 | yes |
+| Metadata, Local file, Nested | PyArrow | 0.4 | 0.4 | 2.6 | yes |
+| Metadata, S3, Nested | disco-parquet | 1.3 | 0.7 | 9.5 | yes |
+| Metadata, S3, Nested | PyArrow | 1.8 | 1.0 | 11.6 |  |
+| Metadata, S3 +20 ms, Nested | disco-parquet | 22.4 | 0.9 | 9.4 | yes |
+| Metadata, S3 +20 ms, Nested | PyArrow | 64.8 | 1.9 | 11.6 |  |
+| 2 columns, Local file, Nested | disco-parquet | 3.4 | 7.4 | 25.9 | yes |
+| 2 columns, Local file, Nested | PyArrow | 4.3 | 10.2 | 77.9 |  |
+| 2 columns, Local file, Nested | DuckDB | 8.0 | 20.4 | 47.4 |  |
+| 2 columns, S3, Nested | disco-parquet | 8.3 | 12.0 | 40.5 | yes |
+| 2 columns, S3, Nested | PyArrow | 11.8 | 16.3 | 91.5 |  |
+| 2 columns, S3 +20 ms, Nested | disco-parquet | 51.7 | 13.4 | 40.2 | yes |
+| 2 columns, S3 +20 ms, Nested | PyArrow | 160.2 | 17.5 | 93.5 |  |
+| Row group, Local file, Nested | disco-parquet | 12.1 | 26.2 | 47.3 | yes |
+| Row group, Local file, Nested | PyArrow | 11.4 | 20.3 | 112.7 | yes |
+| Row group, S3, Nested | disco-parquet | 19.2 | 30.5 | 66.2 | yes |
+| Row group, S3, Nested | PyArrow | 18.5 | 25.8 | 135.7 | yes |
+| Row group, S3 +20 ms, Nested | disco-parquet | 60.6 | 29.3 | 77.1 | yes |
+| Row group, S3 +20 ms, Nested | PyArrow | 100.8 | 24.7 | 127.6 | yes |
+| Read dataset, Local file, Nested | disco-parquet | 29.1 | 98.2 | 129.9 | yes |
+| Read dataset, Local file, Nested | PyArrow | 29.7 | 101.9 | 243.0 |  |
+| Read dataset, S3, Nested | disco-parquet | 46.7 | 113.1 | 175.3 | yes |
+| Read dataset, S3, Nested | PyArrow | 53.4 | 121.0 | 274.4 |  |
+| Read dataset, S3 +20 ms, Nested | disco-parquet | 137.5 | 118.3 | 179.4 | yes |
+| Read dataset, S3 +20 ms, Nested | PyArrow | 303.4 | 127.6 | 256.0 |  |
+| Small files, Local file, Nested | disco-parquet | 16.3 | 36.7 | 36.1 | yes |
+| Small files, Local file, Nested | PyArrow | 27.8 | 92.0 | 81.9 |  |
+| Small files, S3, Nested | disco-parquet | 68.3 | 69.2 | 53.3 | yes |
+| Small files, S3, Nested | PyArrow | 114.5 | 173.3 | 87.8 |  |
+| Small files, S3 +20 ms, Nested | disco-parquet | 124.4 | 64.2 | 55.4 | yes |
+| Small files, S3 +20 ms, Nested | PyArrow | 1,370.5 | 248.8 | 73.5 |  |
+| Write file, Local file, Nested | disco-parquet | 38.4 | 122.1 | 51.8 | yes |
+| Write file, Local file, Nested | PyArrow | 376.3 | 376.2 | 82.7 |  |
+| Write file, Local file, Nested | arro3 | 281.5 | 281.4 | 39.4 | yes |
+| Write file, Local file, Nested | DuckDB | 90.6 | 274.3 | 279.4 |  |
+| Write file, S3, Nested | disco-parquet | 95.9 | 153.6 | 83.7 | yes |
+| Write file, S3, Nested | PyArrow | 395.8 | 383.2 | 94.0 |  |
+| Write file, S3 +20 ms, Nested | disco-parquet | 163.2 | 165.2 | 84.5 | yes |
+| Write file, S3 +20 ms, Nested | PyArrow | 580.9 | 444.4 | 122.5 |  |
+| Write dataset, Local file, Nested | disco-parquet | 33.9 | 121.0 | 39.5 | yes |
+| Write dataset, Local file, Nested | PyArrow | 136.7 | 516.3 | 289.5 |  |
+| Write dataset, S3, Nested | disco-parquet | 81.5 | 161.1 | 54.7 | yes |
+| Write dataset, S3, Nested | PyArrow | 189.2 | 523.5 | 394.4 |  |
+| Write dataset, S3 +20 ms, Nested | disco-parquet | 124.1 | 175.8 | 55.2 | yes |
+| Write dataset, S3 +20 ms, Nested | PyArrow | 456.5 | 547.3 | 387.8 |  |
+| Read file, Local file, 16k-row groups | disco-parquet | 47.0 | 151.1 | 195.6 | yes |
+| Read file, Local file, 16k-row groups | PyArrow | 66.2 | 240.0 | 489.1 |  |
+| Read file, Local file, 16k-row groups | arro3 | 164.0 | 164.0 | 166.9 | yes |
+| Read file, Local file, 16k-row groups | DuckDB | 71.8 | 261.3 | 239.8 |  |
+| Read file, S3 +20 ms, 16k-row groups | disco-parquet | 199.2 | 203.4 | 232.9 | yes |
+| Read file, S3 +20 ms, 16k-row groups | PyArrow | 285.7 | 299.7 | 513.1 |  |
+| Read file, S3 +20 ms, 16k-row groups | arro3 | 3,104.5 | 276.9 | 208.3 | yes |
+| Stream file, Local file, 16k-row groups | disco-parquet | 81.1 | 160.8 | 35.1 | yes |
+| Stream file, Local file, 16k-row groups | PyArrow | 102.8 | 208.4 | 209.6 |  |
+| Stream file, Local file, 16k-row groups | arro3 | 135.2 | 134.6 | 21.6 | yes |
+| Stream file, Local file, 16k-row groups | DuckDB | 66.2 | 231.3 | 74.2 | yes |
+| Stream file, S3 +20 ms, 16k-row groups | disco-parquet | 223.5 | 233.8 | 76.1 | yes |
+| Stream file, S3 +20 ms, 16k-row groups | PyArrow | 304.4 | 226.1 | 228.3 | yes |
+| Metadata, Local file, 16k-row groups | disco-parquet | 0.4 | 0.4 | 4.6 | yes |
+| Metadata, Local file, 16k-row groups | PyArrow | 1.0 | 1.0 | 3.4 | yes |
+| Metadata, S3 +20 ms, 16k-row groups | disco-parquet | 45.5 | 2.3 | 9.8 | yes |
+| Metadata, S3 +20 ms, 16k-row groups | PyArrow | 88.6 | 3.3 | 12.1 |  |
+| 2 columns, Local file, 16k-row groups | disco-parquet | 13.3 | 34.6 | 60.1 | yes |
+| 2 columns, Local file, 16k-row groups | PyArrow | 18.3 | 48.2 | 170.3 |  |
+| 2 columns, Local file, 16k-row groups | DuckDB | 21.6 | 68.4 | 75.4 |  |
+| 2 columns, S3 +20 ms, 16k-row groups | disco-parquet | 133.3 | 52.7 | 105.5 | yes |
+| 2 columns, S3 +20 ms, 16k-row groups | PyArrow | 877.7 | 173.3 | 157.2 |  |
+| Row group, Local file, 16k-row groups | disco-parquet | 0.8 | 0.8 | 7.0 | yes |
+| Row group, Local file, 16k-row groups | PyArrow | 1.8 | 2.2 | 17.6 |  |
+| Row group, S3 +20 ms, 16k-row groups | disco-parquet | 66.5 | 2.8 | 12.4 | yes |
+| Row group, S3 +20 ms, 16k-row groups | PyArrow | 113.2 | 5.4 | 26.3 |  |
+| Read dataset, Local file, 16k-row groups | disco-parquet | 40.3 | 145.2 | 172.9 | yes |
+| Read dataset, Local file, 16k-row groups | PyArrow | 70.8 | 267.5 | 385.1 |  |
+| Read dataset, S3 +20 ms, 16k-row groups | disco-parquet | 303.0 | 198.6 | 198.1 | yes |
+| Read dataset, S3 +20 ms, 16k-row groups | PyArrow | 369.7 | 324.7 | 389.4 |  |
+| Small files, Local file, 16k-row groups | disco-parquet | 11.5 | 23.5 | 23.1 | yes |
+| Small files, Local file, 16k-row groups | PyArrow | 25.1 | 82.0 | 30.2 |  |
+| Small files, S3 +20 ms, 16k-row groups | disco-parquet | 63.2 | 36.3 | 36.6 | yes |
+| Small files, S3 +20 ms, 16k-row groups | PyArrow | 1,341.6 | 202.9 | 38.5 |  |
+| Write file, Local file, 16k-row groups | disco-parquet | 127.3 | 367.2 | 14.6 | yes |
+| Write file, Local file, 16k-row groups | PyArrow | 668.7 | 668.0 | 23.4 |  |
+| Write file, Local file, 16k-row groups | arro3 | 610.5 | 610.4 | 11.2 | yes |
+| Write file, Local file, 16k-row groups | DuckDB | 147.7 | 517.3 | 108.7 |  |
+| Write file, S3 +20 ms, 16k-row groups | disco-parquet | 240.8 | 348.9 | 51.2 | yes |
+| Write file, S3 +20 ms, 16k-row groups | PyArrow | 776.5 | 660.9 | 86.6 |  |
+| Write dataset, Local file, 16k-row groups | disco-parquet | 121.6 | 400.3 | 15.9 | yes |
+| Write dataset, Local file, 16k-row groups | PyArrow | 209.6 | 766.4 | 194.9 |  |
+| Write dataset, S3 +20 ms, 16k-row groups | disco-parquet | 184.5 | 358.2 | 48.4 | yes |
+| Write dataset, S3 +20 ms, 16k-row groups | PyArrow | 608.1 | 900.0 | 400.9 |  |
+| Read file, Local file, 1M-row groups | disco-parquet | 44.6 | 153.2 | 211.8 | yes |
+| Read file, Local file, 1M-row groups | PyArrow | 59.6 | 170.7 | 436.1 |  |
+| Read file, Local file, 1M-row groups | arro3 | 132.2 | 131.2 | 192.7 | yes |
+| Read file, Local file, 1M-row groups | DuckDB | 128.7 | 246.8 | 366.9 |  |
+| Read file, S3 +20 ms, 1M-row groups | disco-parquet | 153.0 | 195.1 | 292.2 | yes |
+| Read file, S3 +20 ms, 1M-row groups | PyArrow | 240.6 | 180.2 | 435.4 | yes |
+| Read file, S3 +20 ms, 1M-row groups | arro3 | 316.8 | 208.3 | 401.9 |  |
+| Stream file, Local file, 1M-row groups | disco-parquet | 70.8 | 136.0 | 43.5 | yes |
+| Stream file, Local file, 1M-row groups | PyArrow | 76.6 | 166.8 | 234.8 |  |
+| Stream file, Local file, 1M-row groups | arro3 | 121.6 | 120.9 | 29.8 | yes |
+| Stream file, Local file, 1M-row groups | DuckDB | 238.2 | 270.3 | 210.9 |  |
+| Stream file, S3 +20 ms, 1M-row groups | disco-parquet | 174.7 | 168.2 | 132.9 | yes |
+| Stream file, S3 +20 ms, 1M-row groups | PyArrow | 259.4 | 184.0 | 233.8 |  |
+| Metadata, Local file, 1M-row groups | disco-parquet | 0.2 | 0.2 | 4.1 | yes |
+| Metadata, Local file, 1M-row groups | PyArrow | 0.5 | 0.4 | 2.6 | yes |
+| Metadata, S3 +20 ms, 1M-row groups | disco-parquet | 22.7 | 1.0 | 9.4 | yes |
+| Metadata, S3 +20 ms, 1M-row groups | PyArrow | 65.3 | 1.7 | 11.6 |  |
+| 2 columns, Local file, 1M-row groups | disco-parquet | 15.6 | 27.3 | 54.5 | yes |
+| 2 columns, Local file, 1M-row groups | PyArrow | 18.8 | 35.7 | 187.9 |  |
+| 2 columns, Local file, 1M-row groups | DuckDB | 29.6 | 55.4 | 102.2 |  |
+| 2 columns, S3 +20 ms, 1M-row groups | disco-parquet | 65.6 | 32.4 | 111.4 | yes |
+| 2 columns, S3 +20 ms, 1M-row groups | PyArrow | 174.7 | 38.6 | 207.5 |  |
+| Row group, Local file, 1M-row groups | disco-parquet | 32.9 | 70.4 | 110.6 | yes |
+| Row group, Local file, 1M-row groups | PyArrow | 37.3 | 81.7 | 268.8 |  |
+| Row group, S3 +20 ms, 1M-row groups | disco-parquet | 116.1 | 98.5 | 166.6 | yes |
+| Row group, S3 +20 ms, 1M-row groups | PyArrow | 175.9 | 93.2 | 263.7 | yes |
+| Read dataset, Local file, 1M-row groups | disco-parquet | 43.5 | 163.6 | 187.9 | yes |
+| Read dataset, Local file, 1M-row groups | PyArrow | 49.0 | 175.4 | 324.8 |  |
+| Read dataset, S3 +20 ms, 1M-row groups | disco-parquet | 172.7 | 188.8 | 241.7 | yes |
+| Read dataset, S3 +20 ms, 1M-row groups | PyArrow | 344.8 | 227.4 | 334.0 |  |
+| Small files, Local file, 1M-row groups | disco-parquet | 11.9 | 26.4 | 20.8 | yes |
+| Small files, Local file, 1M-row groups | PyArrow | 22.7 | 68.4 | 30.4 |  |
+| Small files, S3 +20 ms, 1M-row groups | disco-parquet | 61.9 | 34.1 | 35.1 | yes |
+| Small files, S3 +20 ms, 1M-row groups | PyArrow | 1,334.1 | 211.6 | 38.4 |  |
+| Write file, Local file, 1M-row groups | disco-parquet | 90.1 | 259.9 | 142.8 | yes |
+| Write file, Local file, 1M-row groups | PyArrow | 340.3 | 340.1 | 58.6 | yes |
+| Write file, Local file, 1M-row groups | arro3 | 324.5 | 324.5 | 60.9 | yes |
+| Write file, Local file, 1M-row groups | DuckDB | 616.6 | 680.3 | 719.4 |  |
+| Write file, S3 +20 ms, 1M-row groups | disco-parquet | 238.8 | 361.7 | 190.9 | yes |
+| Write file, S3 +20 ms, 1M-row groups | PyArrow | 554.9 | 410.9 | 124.6 | yes |
+| Write dataset, Local file, 1M-row groups | disco-parquet | 64.0 | 229.7 | 50.5 | yes |
+| Write dataset, Local file, 1M-row groups | PyArrow | 244.4 | 947.6 | 288.1 |  |
+| Write dataset, S3 +20 ms, 1M-row groups | disco-parquet | 166.8 | 286.5 | 79.3 | yes |
+| Write dataset, S3 +20 ms, 1M-row groups | PyArrow | 628.9 | 997.1 | 400.0 |  |
+| Read file, Local file, 1 CPU | disco-parquet | 145.0 | 143.5 | 207.6 | yes |
+| Read file, Local file, 1 CPU | PyArrow | 182.2 | 182.1 | 350.2 |  |
+| Read file, Local file, 1 CPU | arro3 | 156.3 | 156.3 | 200.5 | yes |
+| Read file, Local file, 1 CPU | DuckDB | 293.4 | 288.5 | 410.2 |  |
+| Read file, S3 +20 ms, 1 CPU | disco-parquet | 232.7 | 165.5 | 224.8 | yes |
+| Read file, S3 +20 ms, 1 CPU | PyArrow | 361.9 | 212.1 | 359.5 |  |
+| Read file, S3 +20 ms, 1 CPU | arro3 | 614.3 | 184.9 | 189.9 | yes |
+| Stream file, Local file, 1 CPU | disco-parquet | 130.6 | 128.9 | 36.2 | yes |
+| Stream file, Local file, 1 CPU | PyArrow | 161.1 | 160.7 | 216.8 |  |
+| Stream file, Local file, 1 CPU | arro3 | 137.6 | 137.6 | 30.5 | yes |
+| Stream file, Local file, 1 CPU | DuckDB | 272.0 | 271.7 | 306.2 |  |
+| Stream file, S3 +20 ms, 1 CPU | disco-parquet | 265.1 | 159.1 | 85.9 | yes |
+| Stream file, S3 +20 ms, 1 CPU | PyArrow | 370.0 | 199.4 | 225.7 |  |
+| Metadata, Local file, 1 CPU | disco-parquet | 0.2 | 0.2 | 4.1 | yes |
 | Metadata, Local file, 1 CPU | PyArrow | 0.3 | 0.3 | 2.7 | yes |
-| Metadata, S3 +20 ms, 1 CPU | disco-parquet | 21.8 | 0.5 | 9.4 | yes |
-| Metadata, S3 +20 ms, 1 CPU | PyArrow | 63.7 | 1.3 | 11.5 |  |
-| 2 columns, Local file, 1 CPU | disco-parquet | 26.6 | 26.5 | 58.6 | yes |
-| 2 columns, Local file, 1 CPU | PyArrow | 29.7 | 29.7 | 100.1 |  |
-| 2 columns, Local file, 1 CPU | DuckDB | 61.7 | 59.5 | 120.4 |  |
-| 2 columns, S3 +20 ms, 1 CPU | disco-parquet | 98.8 | 33.9 | 84.5 | yes |
-| 2 columns, S3 +20 ms, 1 CPU | PyArrow | 228.7 | 47.1 | 133.9 |  |
-| Row group, Local file, 1 CPU | disco-parquet | 3.3 | 3.3 | 11.6 | yes |
-| Row group, Local file, 1 CPU | PyArrow | 3.3 | 3.2 | 22.8 | yes |
-| Row group, S3 +20 ms, 1 CPU | disco-parquet | 46.7 | 4.1 | 18.4 | yes |
-| Row group, S3 +20 ms, 1 CPU | PyArrow | 90.0 | 5.6 | 31.6 |  |
-| Read dataset, Local file, 1 CPU | disco-parquet | 154.5 | 154.5 | 186.2 | yes |
-| Read dataset, Local file, 1 CPU | PyArrow | 180.7 | 180.7 | 262.6 |  |
-| Read dataset, S3 +20 ms, 1 CPU | disco-parquet | 252.1 | 152.5 | 203.9 | yes |
-| Read dataset, S3 +20 ms, 1 CPU | PyArrow | 404.6 | 213.8 | 273.8 |  |
-| Small files, Local file, 1 CPU | disco-parquet | 15.1 | 15.1 | 18.4 | yes |
-| Small files, Local file, 1 CPU | PyArrow | 39.6 | 39.1 | 23.1 |  |
-| Small files, S3 +20 ms, 1 CPU | disco-parquet | 61.4 | 19.9 | 28.3 | yes |
-| Small files, S3 +20 ms, 1 CPU | PyArrow | 1,337.3 | 116.2 | 33.0 |  |
-| Write file, Local file, 1 CPU | disco-parquet | 585.2 | 584.9 | 22.8 | yes |
-| Write file, Local file, 1 CPU | PyArrow | 738.3 | 738.1 | 72.9 |  |
-| Write file, Local file, 1 CPU | arro3 | 620.2 | 620.1 | 27.1 |  |
-| Write file, Local file, 1 CPU | DuckDB | 514.0 | 499.6 | 222.0 | yes |
-| Write file, S3 +20 ms, 1 CPU | disco-parquet | 774.0 | 657.6 | 100.1 | yes |
-| Write file, S3 +20 ms, 1 CPU | PyArrow | 980.7 | 801.8 | 116.5 |  |
-| Write dataset, Local file, 1 CPU | disco-parquet | 574.5 | 572.8 | 58.0 | yes |
-| Write dataset, Local file, 1 CPU | PyArrow | 873.1 | 872.9 | 247.7 |  |
-| Write dataset, S3 +20 ms, 1 CPU | disco-parquet | 806.9 | 678.4 | 113.6 | yes |
-| Write dataset, S3 +20 ms, 1 CPU | PyArrow | 1,240.5 | 952.2 | 402.1 |  |
-| Read file, Local file, 2 CPUs | disco-parquet | 78.1 | 138.0 | 213.7 | yes |
-| Read file, Local file, 2 CPUs | PyArrow | 94.3 | 187.3 | 384.6 |  |
-| Read file, Local file, 2 CPUs | arro3 | 151.2 | 151.2 | 201.4 | yes |
-| Read file, Local file, 2 CPUs | DuckDB | 144.4 | 278.0 | 418.3 |  |
-| Read file, S3 +20 ms, 2 CPUs | disco-parquet | 177.3 | 183.2 | 236.7 | yes |
-| Read file, S3 +20 ms, 2 CPUs | PyArrow | 248.5 | 197.0 | 387.7 |  |
-| Read file, S3 +20 ms, 2 CPUs | arro3 | 595.3 | 179.6 | 240.6 | yes |
-| Stream file, Local file, 2 CPUs | disco-parquet | 89.8 | 131.9 | 37.3 | yes |
-| Stream file, Local file, 2 CPUs | PyArrow | 124.3 | 160.5 | 236.8 |  |
-| Stream file, Local file, 2 CPUs | arro3 | 124.0 | 122.4 | 30.0 | yes |
-| Stream file, Local file, 2 CPUs | DuckDB | 149.0 | 237.9 | 318.4 |  |
-| Stream file, S3 +20 ms, 2 CPUs | disco-parquet | 149.8 | 158.2 | 100.8 | yes |
-| Stream file, S3 +20 ms, 2 CPUs | PyArrow | 302.3 | 195.1 | 241.7 |  |
-| Metadata, Local file, 2 CPUs | disco-parquet | 0.2 | 0.2 | 4.4 | yes |
+| Metadata, S3 +20 ms, 1 CPU | disco-parquet | 21.8 | 0.6 | 9.3 | yes |
+| Metadata, S3 +20 ms, 1 CPU | PyArrow | 64.6 | 1.8 | 11.6 |  |
+| 2 columns, Local file, 1 CPU | disco-parquet | 29.8 | 29.6 | 60.1 | yes |
+| 2 columns, Local file, 1 CPU | PyArrow | 30.3 | 30.3 | 100.1 |  |
+| 2 columns, Local file, 1 CPU | DuckDB | 63.0 | 62.5 | 128.8 |  |
+| 2 columns, S3 +20 ms, 1 CPU | disco-parquet | 102.3 | 35.2 | 84.8 | yes |
+| 2 columns, S3 +20 ms, 1 CPU | PyArrow | 233.7 | 51.6 | 119.9 |  |
+| Row group, Local file, 1 CPU | disco-parquet | 3.6 | 3.6 | 12.0 | yes |
+| Row group, Local file, 1 CPU | PyArrow | 3.8 | 3.8 | 22.7 |  |
+| Row group, S3 +20 ms, 1 CPU | disco-parquet | 48.3 | 4.5 | 18.4 | yes |
+| Row group, S3 +20 ms, 1 CPU | PyArrow | 92.7 | 6.8 | 31.6 |  |
+| Read dataset, Local file, 1 CPU | disco-parquet | 152.9 | 152.6 | 192.0 | yes |
+| Read dataset, Local file, 1 CPU | PyArrow | 186.8 | 186.7 | 262.6 |  |
+| Read dataset, S3 +20 ms, 1 CPU | disco-parquet | 260.3 | 158.6 | 209.8 | yes |
+| Read dataset, S3 +20 ms, 1 CPU | PyArrow | 416.5 | 218.7 | 273.8 |  |
+| Small files, Local file, 1 CPU | disco-parquet | 15.8 | 15.7 | 19.3 | yes |
+| Small files, Local file, 1 CPU | PyArrow | 41.2 | 41.0 | 25.3 |  |
+| Small files, S3 +20 ms, 1 CPU | disco-parquet | 63.4 | 21.7 | 28.7 | yes |
+| Small files, S3 +20 ms, 1 CPU | PyArrow | 1,365.5 | 146.4 | 33.8 |  |
+| Write file, Local file, 1 CPU | disco-parquet | 230.1 | 230.0 | 16.5 | yes |
+| Write file, Local file, 1 CPU | PyArrow | 816.0 | 815.7 | 72.8 |  |
+| Write file, Local file, 1 CPU | arro3 | 622.6 | 622.1 | 27.0 |  |
+| Write file, Local file, 1 CPU | DuckDB | 506.9 | 497.6 | 227.1 |  |
+| Write file, S3 +20 ms, 1 CPU | disco-parquet | 369.7 | 271.9 | 64.1 | yes |
+| Write file, S3 +20 ms, 1 CPU | PyArrow | 1,065.0 | 901.6 | 114.3 |  |
+| Write dataset, Local file, 1 CPU | disco-parquet | 230.0 | 229.9 | 23.4 | yes |
+| Write dataset, Local file, 1 CPU | PyArrow | 968.4 | 968.1 | 241.6 |  |
+| Write dataset, S3 +20 ms, 1 CPU | disco-parquet | 329.4 | 280.1 | 52.0 | yes |
+| Write dataset, S3 +20 ms, 1 CPU | PyArrow | 1,356.3 | 1,084.0 | 383.3 |  |
+| Read file, Local file, 2 CPUs | disco-parquet | 76.5 | 142.8 | 225.4 | yes |
+| Read file, Local file, 2 CPUs | PyArrow | 101.8 | 201.9 | 404.5 |  |
+| Read file, Local file, 2 CPUs | arro3 | 151.8 | 150.2 | 203.4 | yes |
+| Read file, Local file, 2 CPUs | DuckDB | 149.0 | 280.4 | 426.2 |  |
+| Read file, S3 +20 ms, 2 CPUs | disco-parquet | 202.9 | 188.1 | 240.1 | yes |
+| Read file, S3 +20 ms, 2 CPUs | PyArrow | 273.3 | 213.5 | 419.7 |  |
+| Read file, S3 +20 ms, 2 CPUs | arro3 | 636.4 | 203.5 | 218.6 | yes |
+| Stream file, Local file, 2 CPUs | disco-parquet | 94.0 | 140.2 | 38.2 | yes |
+| Stream file, Local file, 2 CPUs | PyArrow | 135.0 | 184.2 | 216.8 |  |
+| Stream file, Local file, 2 CPUs | arro3 | 137.3 | 137.0 | 30.5 | yes |
+| Stream file, Local file, 2 CPUs | DuckDB | 158.7 | 279.2 | 308.1 |  |
+| Stream file, S3 +20 ms, 2 CPUs | disco-parquet | 162.9 | 180.5 | 90.9 | yes |
+| Stream file, S3 +20 ms, 2 CPUs | PyArrow | 333.4 | 218.5 | 239.7 |  |
+| Metadata, Local file, 2 CPUs | disco-parquet | 0.2 | 0.2 | 4.1 | yes |
 | Metadata, Local file, 2 CPUs | PyArrow | 0.3 | 0.3 | 2.7 | yes |
-| Metadata, S3 +20 ms, 2 CPUs | disco-parquet | 21.7 | 0.6 | 9.5 | yes |
-| Metadata, S3 +20 ms, 2 CPUs | PyArrow | 63.7 | 1.2 | 11.5 |  |
-| 2 columns, Local file, 2 CPUs | disco-parquet | 17.5 | 31.2 | 61.5 | yes |
-| 2 columns, Local file, 2 CPUs | PyArrow | 17.3 | 30.0 | 126.2 | yes |
-| 2 columns, Local file, 2 CPUs | DuckDB | 27.4 | 51.7 | 118.1 |  |
-| 2 columns, S3 +20 ms, 2 CPUs | disco-parquet | 87.8 | 36.6 | 83.7 | yes |
-| 2 columns, S3 +20 ms, 2 CPUs | PyArrow | 227.4 | 50.1 | 133.9 |  |
-| Row group, Local file, 2 CPUs | disco-parquet | 2.4 | 3.5 | 13.3 | yes |
-| Row group, Local file, 2 CPUs | PyArrow | 3.1 | 3.9 | 34.9 |  |
-| Row group, S3 +20 ms, 2 CPUs | disco-parquet | 46.0 | 5.2 | 20.3 | yes |
-| Row group, S3 +20 ms, 2 CPUs | PyArrow | 89.7 | 6.2 | 45.7 |  |
-| Read dataset, Local file, 2 CPUs | disco-parquet | 80.1 | 152.6 | 187.1 | yes |
-| Read dataset, Local file, 2 CPUs | PyArrow | 90.5 | 179.1 | 295.0 |  |
-| Read dataset, S3 +20 ms, 2 CPUs | disco-parquet | 185.8 | 172.4 | 246.1 | yes |
-| Read dataset, S3 +20 ms, 2 CPUs | PyArrow | 345.4 | 212.9 | 303.8 |  |
-| Small files, Local file, 2 CPUs | disco-parquet | 16.0 | 22.7 | 20.3 | yes |
-| Small files, Local file, 2 CPUs | PyArrow | 36.0 | 66.2 | 25.8 |  |
-| Small files, S3 +20 ms, 2 CPUs | disco-parquet | 59.2 | 26.3 | 31.6 | yes |
-| Small files, S3 +20 ms, 2 CPUs | PyArrow | 1,301.2 | 127.3 | 35.7 |  |
-| Write file, Local file, 2 CPUs | disco-parquet | 371.0 | 587.2 | 31.2 | yes |
-| Write file, Local file, 2 CPUs | PyArrow | 691.0 | 689.9 | 72.7 |  |
-| Write file, Local file, 2 CPUs | arro3 | 553.6 | 549.3 | 27.0 | yes |
-| Write file, Local file, 2 CPUs | DuckDB | 255.2 | 451.8 | 271.7 | yes |
-| Write file, S3 +20 ms, 2 CPUs | disco-parquet | 497.8 | 674.2 | 68.9 | yes |
-| Write file, S3 +20 ms, 2 CPUs | PyArrow | 869.0 | 739.3 | 116.3 |  |
-| Write dataset, Local file, 2 CPUs | disco-parquet | 252.7 | 495.4 | 61.9 | yes |
-| Write dataset, Local file, 2 CPUs | PyArrow | 428.5 | 838.7 | 294.0 |  |
-| Write dataset, S3 +20 ms, 2 CPUs | disco-parquet | 504.7 | 685.9 | 120.2 | yes |
-| Write dataset, S3 +20 ms, 2 CPUs | PyArrow | 727.3 | 835.6 | 408.0 |  |
-| Read file, S3 +100 ms | disco-parquet | 393.8 | 172.6 | 265.8 | yes |
-| Read file, S3 +100 ms | PyArrow | 785.0 | 227.4 | 405.6 |  |
-| Read file, S3 +100 ms | arro3 | 2,184.7 | 243.7 | 308.5 |  |
-| Stream file, S3 +100 ms | disco-parquet | 375.5 | 170.7 | 102.4 | yes |
-| Stream file, S3 +100 ms | PyArrow | 718.0 | 194.3 | 267.6 |  |
-| Metadata, S3 +100 ms | disco-parquet | 101.9 | 0.7 | 9.5 | yes |
-| Metadata, S3 +100 ms | PyArrow | 305.8 | 1.8 | 11.5 |  |
-| 2 columns, S3 +100 ms | disco-parquet | 325.6 | 40.8 | 92.7 | yes |
-| 2 columns, S3 +100 ms | PyArrow | 1,032.7 | 63.4 | 124.5 |  |
-| Row group, S3 +100 ms | disco-parquet | 206.9 | 5.7 | 22.2 | yes |
-| Row group, S3 +100 ms | PyArrow | 413.5 | 8.7 | 61.6 |  |
-| Read dataset, S3 +100 ms | disco-parquet | 409.2 | 196.7 | 242.0 | yes |
-| Read dataset, S3 +100 ms | PyArrow | 1,293.4 | 250.6 | 312.3 |  |
-| Small files, S3 +100 ms | disco-parquet | 213.8 | 25.7 | 34.6 | yes |
-| Small files, S3 +100 ms | PyArrow | 5,945.6 | 169.5 | 35.7 |  |
-| Write file, S3 +100 ms | disco-parquet | 645.4 | 713.5 | 109.5 | yes |
-| Write file, S3 +100 ms | PyArrow | 1,336.8 | 803.6 | 153.3 |  |
-| Write dataset, S3 +100 ms | disco-parquet | 930.2 | 656.6 | 129.2 | yes |
-| Write dataset, S3 +100 ms | PyArrow | 1,789.1 | 883.4 | 431.3 |  |
+| Metadata, S3 +20 ms, 2 CPUs | disco-parquet | 23.0 | 1.1 | 9.4 | yes |
+| Metadata, S3 +20 ms, 2 CPUs | PyArrow | 64.4 | 1.7 | 11.5 |  |
+| 2 columns, Local file, 2 CPUs | disco-parquet | 17.4 | 32.5 | 62.7 | yes |
+| 2 columns, Local file, 2 CPUs | PyArrow | 19.7 | 31.1 | 126.1 | yes |
+| 2 columns, Local file, 2 CPUs | DuckDB | 33.8 | 61.5 | 123.8 |  |
+| 2 columns, S3 +20 ms, 2 CPUs | disco-parquet | 91.3 | 45.5 | 83.3 | yes |
+| 2 columns, S3 +20 ms, 2 CPUs | PyArrow | 231.2 | 52.0 | 138.0 |  |
+| Row group, Local file, 2 CPUs | disco-parquet | 2.5 | 3.3 | 12.7 | yes |
+| Row group, Local file, 2 CPUs | PyArrow | 3.8 | 4.7 | 34.8 |  |
+| Row group, S3 +20 ms, 2 CPUs | disco-parquet | 48.4 | 6.1 | 20.3 | yes |
+| Row group, S3 +20 ms, 2 CPUs | PyArrow | 93.3 | 7.4 | 45.7 |  |
+| Read dataset, Local file, 2 CPUs | disco-parquet | 80.7 | 157.3 | 196.9 | yes |
+| Read dataset, Local file, 2 CPUs | PyArrow | 100.0 | 197.4 | 298.9 |  |
+| Read dataset, S3 +20 ms, 2 CPUs | disco-parquet | 205.3 | 181.0 | 253.2 | yes |
+| Read dataset, S3 +20 ms, 2 CPUs | PyArrow | 349.2 | 235.0 | 306.2 |  |
+| Small files, Local file, 2 CPUs | disco-parquet | 17.5 | 24.6 | 20.0 | yes |
+| Small files, Local file, 2 CPUs | PyArrow | 35.0 | 61.9 | 25.6 |  |
+| Small files, S3 +20 ms, 2 CPUs | disco-parquet | 60.7 | 27.7 | 32.4 | yes |
+| Small files, S3 +20 ms, 2 CPUs | PyArrow | 1,351.9 | 174.5 | 34.7 |  |
+| Write file, Local file, 2 CPUs | disco-parquet | 118.2 | 224.5 | 22.4 | yes |
+| Write file, Local file, 2 CPUs | PyArrow | 872.2 | 865.3 | 72.7 |  |
+| Write file, Local file, 2 CPUs | arro3 | 658.1 | 654.9 | 27.0 |  |
+| Write file, Local file, 2 CPUs | DuckDB | 288.0 | 514.9 | 258.8 |  |
+| Write file, S3 +20 ms, 2 CPUs | disco-parquet | 265.1 | 288.2 | 66.2 | yes |
+| Write file, S3 +20 ms, 2 CPUs | PyArrow | 1,032.3 | 909.3 | 116.2 |  |
+| Write dataset, Local file, 2 CPUs | disco-parquet | 122.8 | 237.2 | 32.6 | yes |
+| Write dataset, Local file, 2 CPUs | PyArrow | 484.1 | 962.3 | 277.6 |  |
+| Write dataset, S3 +20 ms, 2 CPUs | disco-parquet | 211.8 | 320.9 | 64.4 | yes |
+| Write dataset, S3 +20 ms, 2 CPUs | PyArrow | 860.5 | 1,032.3 | 393.9 |  |
+| Read file, S3 +100 ms | disco-parquet | 424.1 | 220.1 | 271.6 | yes |
+| Read file, S3 +100 ms | PyArrow | 797.2 | 282.0 | 411.7 |  |
+| Read file, S3 +100 ms | arro3 | 2,161.3 | 223.5 | 318.8 |  |
+| Stream file, S3 +100 ms | disco-parquet | 391.7 | 191.1 | 103.0 | yes |
+| Stream file, S3 +100 ms | PyArrow | 749.9 | 225.9 | 265.7 |  |
+| Metadata, S3 +100 ms | disco-parquet | 103.7 | 1.2 | 9.4 | yes |
+| Metadata, S3 +100 ms | PyArrow | 307.3 | 2.1 | 11.6 |  |
+| 2 columns, S3 +100 ms | disco-parquet | 330.5 | 52.1 | 94.3 | yes |
+| 2 columns, S3 +100 ms | PyArrow | 1,040.6 | 87.2 | 127.7 |  |
+| Row group, S3 +100 ms | disco-parquet | 210.3 | 7.5 | 22.0 | yes |
+| Row group, S3 +100 ms | PyArrow | 413.6 | 9.9 | 57.7 |  |
+| Read dataset, S3 +100 ms | disco-parquet | 420.0 | 207.8 | 249.4 | yes |
+| Read dataset, S3 +100 ms | PyArrow | 1,304.4 | 270.3 | 312.4 |  |
+| Small files, S3 +100 ms | disco-parquet | 219.8 | 35.0 | 35.5 | yes |
+| Small files, S3 +100 ms | PyArrow | 6,019.1 | 263.7 | 38.1 |  |
+| Write file, S3 +100 ms | disco-parquet | 450.3 | 304.7 | 73.7 | yes |
+| Write file, S3 +100 ms | PyArrow | 1,450.8 | 936.5 | 129.6 |  |
+| Write dataset, S3 +100 ms | disco-parquet | 323.4 | 291.2 | 68.5 | yes |
+| Write dataset, S3 +100 ms | PyArrow | 1,813.5 | 869.0 | 446.3 |  |
