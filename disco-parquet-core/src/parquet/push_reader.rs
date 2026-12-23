@@ -121,8 +121,12 @@ impl Blocks {
         let row_groups = planned
             .chunk_by(|a, b| a.row_group == b.row_group)
             .flat_map(|group| {
-                let ranges = group.iter().map(|planned| planned.range.clone()).collect();
-                merge_ranges(ranges, MAX_COALESCE_GAP, |_| MAX_READ.max(*sizes.end()))
+                let ranges: Vec<_> = group.iter().map(|planned| planned.range.clone()).collect();
+                // Parts of about the same size, not a large one and a small rest.
+                let bytes: u64 = ranges.iter().map(|range| range.end - range.start).sum();
+                let parts = bytes.div_ceil(MAX_READ.max(*sizes.end())).max(1);
+                let part = bytes / parts + MAX_COALESCE_GAP;
+                merge_ranges(ranges, MAX_COALESCE_GAP, |_| part)
             });
         let ranges = merge_ranges(row_groups.collect(), MAX_COALESCE_GAP, |before| {
             (sizes.start() + before).min(*sizes.end())
