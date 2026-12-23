@@ -664,7 +664,9 @@ class ParquetFile:
         read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
             Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
-            current one is decoded, in addition to that row group. Defaults to 64 MiB.
+            current one is decoded, in addition to that row group. Defaults to 64 MiB. It is also the
+            most that small row groups are joined to, to read them from a file-like object at once: the
+            slower its calls, the more, and 4 MiB if they are fast.
     """
     def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...

@@ -1,5 +1,7 @@
 use crate::errors::DiscoParquetError;
-use crate::parquet::push_reader::{READ_AHEAD_BYTES, Tail, read_remote_footer};
+use crate::parquet::push_reader::{
+    COPIED_PER_NANOSECOND, MIN_READ, READ_AHEAD_BYTES, Tail, read_remote_footer,
+};
 use crate::parquet::table_reader::{MAX_LOCAL_DECODES, local_decodes};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
@@ -12,6 +14,7 @@ use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 /// Where a `ParquetFile` reads from.
@@ -37,6 +40,8 @@ pub enum FileSource {
 pub(crate) struct FileFooter {
     pub metadata: ArrowReaderMetadata,
     pub tail: Option<Tail>,
+    /// How long a call to a caller's source took, zero for any other.
+    pub call: Duration,
 }
 
 impl FileFooter {
@@ -45,6 +50,12 @@ impl FileFooter {
         self.tail
             .as_ref()
             .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()))
+    }
+
+    /// How much to read from a caller's source at once: more if its calls are slow, up to `budget`.
+    pub(crate) fn read_size(&self, budget: u64) -> u64 {
+        let copied = self.call.as_nanos() as u64 * COPIED_PER_NANOSECOND;
+        copied.min(budget).max(MIN_READ)
     }
 
     async fn remote(
@@ -56,6 +67,7 @@ impl FileFooter {
             metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
             // A second fetch means the whole buffer is metadata, not column data.
             tail: (tail.data.len() as u64 <= FOOTER_PREFETCH).then_some(tail),
+            call: Duration::ZERO,
         })
     }
 }
@@ -73,7 +85,8 @@ pub struct ReadLimits {
     /// 0 decodes a local file on the caller's thread.
     pub read_ahead_batches: Option<usize>,
     /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
-    /// files open at once, in addition to the row group each is decoding.
+    /// files open at once, in addition to the row group each is decoding. Also the most to read at
+    /// once from a caller's source with slow calls, unless a row group is larger.
     pub read_ahead_bytes: u64,
 }
 
@@ -231,12 +244,14 @@ impl ParquetFile {
             FileSource::Local(path) => Ok(FileFooter {
                 metadata: ArrowReaderMetadata::load(&FileReader::new(path.clone())?, options)?,
                 tail: None,
+                call: Duration::ZERO,
             }),
             FileSource::Reader { reader, .. } => {
-                let (raw, data) = read_footer(reader, &options)?;
+                let (raw, data, call) = read_footer(reader, &options)?;
                 Ok(FileFooter {
                     metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
                     tail: data.map(|data| Tail { start: 0, data }),
+                    call,
                 })
             }
             FileSource::Remote(remote) => block_on(FileFooter::remote(remote, options)),

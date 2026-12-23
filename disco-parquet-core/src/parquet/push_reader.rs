@@ -23,7 +23,7 @@ use parquet::file::metadata::ParquetMetaData;
 use std::collections::VecDeque;
 use std::io;
 use std::iter::Peekable;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio_util::task::AbortOnDropHandle;
 
@@ -38,22 +38,38 @@ pub const MAX_COALESCE_GAP: u64 = object_store::OBJECT_STORE_COALESCE_DEFAULT;
 /// each has a limited throughput.
 const MAX_REQUEST: u64 = 8 * 1024 * 1024;
 
-/// The same for a caller's source, whose reads are made one after another. glibc maps anything above
-/// 32 MiB anew, and the page faults of that take as long as copying the data.
+/// The same for a caller's source with fast calls, which are made one after another. glibc maps
+/// anything above 32 MiB anew, and the page faults of that take as long as copying the data.
 const MAX_READ: u64 = 24 * 1024 * 1024;
 
-/// Small row groups of a caller's source are read together up to this size.
-const MAX_JOINED: u64 = 4 * 1024 * 1024;
+/// Small row groups of a caller's source are read together up to this size, or more if its calls are
+/// slow, see [`COPIED_PER_NANOSECOND`].
+pub(crate) const MIN_READ: u64 = 4 * 1024 * 1024;
+
+/// The first read of a stream, for the first batches not to wait for much more data than they need.
+/// Later ones grow by what was read before.
+pub(crate) const FIRST_READ: u64 = 16 * 1024 * 1024;
+
+/// About how fast memory is copied. Reads of a caller's source are as large as what could be copied
+/// while a call to it takes, for the calls not to take most of the time.
+pub(crate) const COPIED_PER_NANOSECOND: u64 = 8;
 
 /// How many requests of a row group are made at once.
 const MAX_REQUESTS: usize = 8;
 
-fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64, max_size: u64) -> Vec<Range<u64>> {
+/// Merge ranges at most `max_gap` apart, up to a size that depends on how far into them all it is.
+fn merge_ranges(
+    mut sorted: Vec<Range<u64>>,
+    max_gap: u64,
+    max_size: impl Fn(u64) -> u64,
+) -> Vec<Range<u64>> {
     sorted.retain(|r| !r.is_empty());
     sorted.sort_unstable_by_key(|r| r.start);
+    let start = sorted.first().map_or(0, |first| first.start);
     sorted.dedup_by(|range, last| {
         let near = range.start <= last.end.saturating_add(max_gap);
-        if range.start < last.end || near && range.end - last.start <= max_size {
+        if range.start < last.end || near && range.end - last.start <= max_size(last.start - start)
+        {
             last.end = last.end.max(range.end);
             return true;
         }
@@ -62,7 +78,8 @@ fn merge_ranges(mut sorted: Vec<Range<u64>>, max_gap: u64, max_size: u64) -> Vec
     sorted
 }
 
-/// The data a read needs from a caller's source, in blocks: a row group or a part of it, or several small ones.
+/// The data a read needs from a caller's source, in blocks: a row group or a part of it, or several
+/// small ones.
 ///
 /// Decoders of different columns take their parts of a block, which is dropped after the last one.
 pub(crate) struct Blocks {
@@ -94,16 +111,26 @@ impl Block {
 }
 
 impl Blocks {
-    /// `decoder` is one of all columns to read.
-    pub(crate) fn new(source: SharedReadAt, decoder: &ParquetPushDecoder) -> Self {
+    /// `decoder` is one of all columns to read. `sizes` are those of the first and the largest read.
+    pub(crate) fn new(
+        source: SharedReadAt,
+        decoder: &ParquetPushDecoder,
+        sizes: &RangeInclusive<u64>,
+    ) -> Self {
         let planned: Vec<_> = decoder.scan_plan().collect();
         let row_groups = planned
             .chunk_by(|a, b| a.row_group == b.row_group)
             .flat_map(|group| {
-                let ranges = group.iter().map(|planned| planned.range.clone()).collect();
-                merge_ranges(ranges, MAX_COALESCE_GAP, MAX_READ)
+                let ranges: Vec<_> = group.iter().map(|planned| planned.range.clone()).collect();
+                // Parts of about the same size, not a large one and a small rest.
+                let bytes: u64 = ranges.iter().map(|range| range.end - range.start).sum();
+                let parts = bytes.div_ceil(MAX_READ.max(*sizes.end())).max(1);
+                let part = bytes / parts + MAX_COALESCE_GAP;
+                merge_ranges(ranges, MAX_COALESCE_GAP, |_| part)
             });
-        let ranges = merge_ranges(row_groups.collect(), MAX_COALESCE_GAP, MAX_JOINED);
+        let ranges = merge_ranges(row_groups.collect(), MAX_COALESCE_GAP, |before| {
+            (sizes.start() + before).min(*sizes.end())
+        });
         let mut left = vec![0; ranges.len()];
         for PlannedRange { range, .. } in &planned {
             if let Some(index) = containing(&ranges, range) {
@@ -375,7 +402,7 @@ impl ReadAhead {
                 planned.retain(|range| range.start < tail.start);
             }
             if !planned.is_empty() {
-                return Some(merge_ranges(planned, MAX_COALESCE_GAP, MAX_REQUEST));
+                return Some(merge_ranges(planned, MAX_COALESCE_GAP, |_| MAX_REQUEST));
             }
         }
     }
@@ -407,7 +434,7 @@ impl ReadAhead {
                     break;
                 }
                 ranges.extend(next);
-                ranges = merge_ranges(ranges, MAX_COALESCE_GAP, MAX_REQUEST);
+                ranges = merge_ranges(ranges, MAX_COALESCE_GAP, |_| MAX_REQUEST);
             }
             let bytes = size(&ranges);
             if !self.fetches.is_empty() {
@@ -501,19 +528,29 @@ mod tests {
     #[test]
     fn coalescing_merges_close_and_overlapping_ranges() {
         assert_eq!(
-            merge_ranges(vec![20..30, 0..10, 12..15, 100..110, 5..8, 40..40], 2, 1000),
+            merge_ranges(
+                vec![20..30, 0..10, 12..15, 100..110, 5..8, 40..40],
+                2,
+                |_| 1000
+            ),
             vec![0..15, 20..30, 100..110]
         );
         assert_eq!(
-            merge_ranges(vec![0..10, 11..20], 0, 1000),
+            merge_ranges(vec![0..10, 11..20], 0, |_| 1000),
             vec![0..10, 11..20]
         );
-        assert_eq!(merge_ranges(vec![0..10, 10..20], 0, 1000), vec![0..20]);
-        assert!(merge_ranges(vec![], 5, 1000).is_empty());
+        assert_eq!(merge_ranges(vec![0..10, 10..20], 0, |_| 1000), vec![0..20]);
+        assert!(merge_ranges(vec![], 5, |_| 1000).is_empty());
         // Close ranges are not merged beyond the maximum size, but overlapping ones always are.
         assert_eq!(
-            merge_ranges(vec![0..10, 10..20, 20..30, 25..50], 0, 20),
+            merge_ranges(vec![0..10, 10..20, 20..30, 25..50], 0, |_| 20),
             vec![0..20, 20..50]
+        );
+        // The size may grow: here to 10, 20 and 40.
+        assert_eq!(
+            merge_ranges((0..14).map(|i| i * 5..i * 5 + 5).collect(), 0, |before| 10
+                + before),
+            vec![0..10, 10..30, 30..70]
         );
     }
 

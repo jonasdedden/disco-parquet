@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES};
 use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile, ReadLimits};
-use crate::parquet::push_reader::{Blocks, ReadAhead};
+use crate::parquet::push_reader::{Blocks, FIRST_READ, ReadAhead};
 use crate::parquet::schemas::coerce_record_batch_to_explicit_schema;
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::FileReader;
@@ -21,9 +21,10 @@ use parquet::arrow::arrow_reader::{
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ParquetPushDecoderBuilder};
 use parquet::file::metadata::RowGroupMetaData;
 use std::collections::VecDeque;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -262,11 +263,12 @@ impl LocalFileRecordBatchReader {
         metadata: &ArrowReaderMetadata,
         options: Arc<ReadOptions>,
         threads: usize,
+        read_sizes: &RangeInclusive<u64>,
         now: bool,
     ) -> Result<Self, DiscoParquetError> {
         let schema = output_schema(metadata, &options)?;
         let all = push_decoder(metadata, &options, all_columns(metadata, &options)?)?;
-        let blocks = Arc::new(Blocks::new(reader, &all));
+        let blocks = Arc::new(Blocks::new(reader, &all, read_sizes));
         if now {
             blocks.read_all()?;
         }
@@ -278,13 +280,20 @@ impl LocalFileRecordBatchReader {
             })
             .collect::<Result<_, DiscoParquetError>>()?;
         let mut lanes = Lanes::new(decoders, metadata, &options, threads)?;
+        // The first batches do not wait for data read ahead.
+        let mut started = false;
         let mut next_batch = move || {
             while !lanes.ready() {
                 let decode = lanes.run(
                     |(decoder, blocks), batches, rows| {
                         decode(decoder, batches, rows, |ranges| blocks.take(ranges))
                     },
-                    || Ok(blocks.read_ahead()?),
+                    || {
+                        if started {
+                            blocks.read_ahead()?;
+                        }
+                        Ok(())
+                    },
                 );
                 let needed = block_on(decode)?.concat();
                 if needed.is_empty() {
@@ -292,6 +301,7 @@ impl LocalFileRecordBatchReader {
                 }
                 blocks.read(&needed)?;
             }
+            started = true;
             lanes.next_batch()
         };
         Ok(Self {
@@ -717,8 +727,14 @@ impl ParquetFile {
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
                 let (reader, metadata) = (footer.source(reader), footer.metadata.clone());
+                let size = footer.read_size(self.limits.read_ahead_bytes);
                 FileRecordBatchIterator::Direct(LocalFileRecordBatchReader::try_from_reader(
-                    reader, &metadata, options, threads, false,
+                    reader,
+                    &metadata,
+                    options,
+                    threads,
+                    &(FIRST_READ..=size),
+                    false,
                 )?)
             }
             FileSource::Remote(remote) => {
@@ -839,6 +855,7 @@ pub(crate) fn open_local(
         None => file.keep_footer(FileFooter {
             metadata: ArrowReaderMetadata::load(&reader, ArrowReaderOptions::default())?,
             tail: None,
+            call: Duration::ZERO,
         }),
     };
     Ok((reader, footer.metadata.clone()))

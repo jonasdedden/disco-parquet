@@ -99,7 +99,8 @@ fn split_row_groups(
 /// Where the parts of one file are read from.
 enum PartSource {
     Local(FileReader),
-    Reader(SharedReadAt),
+    /// With how much to read at once.
+    Reader(SharedReadAt, u64),
     Remote(RemoteFile, FileFooter),
 }
 
@@ -130,11 +131,12 @@ impl FilePlan {
             PartSource::Local(file) => {
                 LocalFileRecordBatchReader::new(file, metadata, part, self.threads)
             }
-            PartSource::Reader(reader) => LocalFileRecordBatchReader::try_from_reader(
+            PartSource::Reader(reader, read_size) => LocalFileRecordBatchReader::try_from_reader(
                 Arc::clone(reader),
                 metadata,
                 part,
                 self.threads,
+                &(*read_size..=*read_size),
                 now,
             ),
             PartSource::Remote(..) => unreachable!("remote parts are read asynchronously"),
@@ -161,7 +163,7 @@ impl FilePlan {
                 })
             }
             // On this thread, for all others to decode what is there already.
-            PartSource::Reader(_) if self.threads > 1 => {
+            PartSource::Reader(..) if self.threads > 1 => {
                 let part = self.open_part(index, true)?;
                 spawn_blocking(move || part.collect())
             }
@@ -222,7 +224,7 @@ impl ParquetFile {
     fn plan(
         &self,
         options: Arc<ReadOptions>,
-        max_parts: usize,
+        mut max_parts: usize,
     ) -> Result<FilePlan, DiscoParquetError> {
         let (source, metadata) = match &self.source {
             FileSource::Local(path) => {
@@ -231,7 +233,10 @@ impl ParquetFile {
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
-                let source = PartSource::Reader(footer.source(reader));
+                let size = footer.read_size(self.limits.read_ahead_bytes);
+                // A part is at least one call.
+                max_parts = max_parts.min(reader.size().div_ceil(size) as usize);
+                let source = PartSource::Reader(footer.source(reader), size);
                 (source, footer.metadata.clone())
             }
             FileSource::Remote(remote) => {
@@ -244,7 +249,7 @@ impl ParquetFile {
         let decoders = self.limits.decoders();
         // Few parts of a caller's source arrive one after another, so each may use all threads.
         let threads = match source {
-            PartSource::Reader(_) if parts.len() <= decoders => decoders,
+            PartSource::Reader(..) if parts.len() <= decoders => decoders,
             _ => (decoders / parts.len()).max(1),
         };
         Ok(FilePlan {
