@@ -2278,7 +2278,9 @@ Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.<
             <td>
               <div class="doc-md-description">
                 <p>How many bytes of upcoming row groups to fetch from a URL while the
-current one is decoded, in addition to that row group. Defaults to 64 MiB.</p>
+current one is decoded, in addition to that row group. Defaults to 64 MiB. It is also the
+most that small row groups are joined to, to read them from a file-like object at once: the
+slower its calls, the more, and 4 MiB if they are fast.</p>
               </div>
             </td>
             <td>
