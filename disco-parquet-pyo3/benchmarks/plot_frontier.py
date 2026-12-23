@@ -136,7 +136,7 @@ def legend(card: Card, x: float, y: float, libraries: list[str] | None = None) -
 
 
 def header(card: Card, title: str, *subtitles: str) -> None:
-    card.text(42, 72, title, 38, weight=700)
+    card.text(42, 72, title, 36, weight=700)
     for index, subtitle in enumerate(subtitles):
         card.text(42, 106 + 24 * index, subtitle, 16.5, MUTED)
 
@@ -311,7 +311,7 @@ def atlas(workloads: list[Workload]) -> str:
         key=lambda key: (settings.index(SCENARIOS[key[0]]), list(STORAGES).index(key[1])),
     )
     cells = {(w.scenario, w.storage, w.operation): w for w in workloads if "pyarrow" in w.results}
-    left, top, cell, height = 250, 262, 30, 22
+    left, top, cell, height = 246, 262, 28.8, 22
     wins = [sum(w.ratio("pyarrow", m) > 1 for w in cells.values()) for m in range(3)]
     title = "PyArrow, in units of disco-parquet"
     groups = len({SCENARIOS[scenario] for scenario, _ in rows}) - 1
@@ -377,7 +377,7 @@ def memory(workloads: list[Workload]) -> str:
     ]
     least = sum(panels[0][2](w) <= 1 for w in workloads)
     title = f"Low memory: the leanest in {least} of {len(workloads)}"
-    row, left, top, width, pitch = 48, 150, 218, 236, 262
+    row, left, top, width, pitch = 48, 150, 238, 236, 262
     bottom = top + len(OPERATIONS) * row
     card = Card(1200, bottom + 110, title, "Memory and time of disco-parquet's low-memory settings per task", FONT)
     header(
@@ -397,7 +397,8 @@ def memory(workloads: list[Workload]) -> str:
         for tick in range(-4, 5, 2):
             x = x0 + at(2.0**tick)
             card.raw(f'<path d="M{x:.1f} {top - 6}V{bottom}" stroke="{"#5d7396" if tick == 0 else "#22304d"}"/>')
-            card.text(x, top - 13, times(2.0**tick), 12, MUTED, anchor="middle")
+            if abs(tick) < 4:
+                card.text(x, top - 13, times(2.0**tick), 12, MUTED, anchor="middle")
         for row_index, operation in enumerate(OPERATIONS):
             values = sorted(ratio(w) for w in workloads if w.operation == operation)
             if not values:
@@ -405,7 +406,7 @@ def memory(workloads: list[Workload]) -> str:
             y = top + row_index * row + row / 2
             for index, value in enumerate(values):
                 color = COLORS[DISCO] if value <= 1 else COLORS["pyarrow"]
-                offset = (index % 5 - 2) * 6
+                offset = (index * 2 % 5 - 2) * 6
                 card.raw(
                     f'<circle cx="{x0 + at(value):.1f}" cy="{y + offset:.1f}" r="3.6" fill="{color}" opacity=".8"/>'
                 )
@@ -457,7 +458,7 @@ def sweeps(workloads: list[Workload]) -> str:
             ],
         ),
     ]
-    title = "Latency, slow files, cores and row groups"
+    title = "Latency, cores and row groups"
     card = Card(1200, 960, title, "Time, CPU and memory over latency, CPUs and row group size", FONT)
     header(
         card,
@@ -515,8 +516,8 @@ def progress(data: dict[str, Any]) -> str:
     def value(label: str, case: str, metric: str) -> float:
         return float(median(trial[metric] for trial in versions[label][case]))
 
-    title = f"{len(labels) - 1} pull requests later"
-    row, left, top, width = 22, 290, 190, 272
+    title = f"From {labels[0]} to {labels[-1]}"
+    row, left, top, width = 22, 345, 190, 252
     height = top + len(cases) * row + 100
     card = Card(1200, height, title, "Time, CPU and memory of disco-parquet versions relative to the first", FONT)
     header(
@@ -524,7 +525,7 @@ def progress(data: dict[str, Any]) -> str:
         title,
         f"Each line runs from {labels[0]} (hollow) to {labels[-1]} (filled), relative to where it started. Left is better.",
     )
-    at = axis(-3.5, 1.5, width)
+    at = axis(-4.5, 2, width)
     places = {
         f"{n}/{o}/{s}/{DISCO}": Workload(n, o, s, {}, {}) for n in SCENARIOS for s in STORAGES for o in OPERATIONS
     }
@@ -533,11 +534,11 @@ def progress(data: dict[str, Any]) -> str:
     ):
         x0 = left + panel * (width + 30)
         card.text(x0, top - 36, name, 19, weight=700)
-        for tick in (-3, -2, -1, 0, 1):
+        for tick in (-4, -2, 0, 1):
             color = "#5d7396" if tick == 0 else "#22304d"
             card.raw(f'<path d="M{x0 + at(2.0**tick):.1f} {top - 6}V{top + len(cases) * row}" stroke="{color}"/>')
             card.text(
-                x0 + at(2.0**tick), top - 14, "same" if tick == 0 else f"{2.0**tick:g}×", 13, MUTED, anchor="middle"
+                x0 + at(2.0**tick), top - 14, "same" if tick == 0 else times(2.0**tick), 13, MUTED, anchor="middle"
             )
         for index, case in enumerate(case for case in places if case in cases):
             y = top + index * row + row / 2

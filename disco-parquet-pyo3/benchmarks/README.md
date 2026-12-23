@@ -1,8 +1,8 @@
 # Benchmarks: disco-parquet vs. PyArrow vs. arro3 vs. DuckDB
 
-[![disco-parquet is on the time/CPU/memory frontier in every workload measured](runs/2026-12-22/constellation.svg)](runs/2026-12-22/README.md)
+[![disco-parquet is on the time/CPU/memory frontier in 320 of 322 workloads](runs/2026-12-23/constellation.svg)](runs/2026-12-23/README.md)
 
-**[216 workloads: tasks, inputs and environments](runs/2026-12-22/README.md)**
+**[322 workloads: tasks, inputs and environments](runs/2026-12-23/README.md)**
 · [Earlier report, with the controls behind the harness](runs/2026-12-21/README.md)
 
 `python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
