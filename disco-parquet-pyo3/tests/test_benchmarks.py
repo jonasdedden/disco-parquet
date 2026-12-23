@@ -71,6 +71,7 @@ def test_every_operation_and_library_is_covered() -> None:
         "read_row_group",
         "read_dataset",
         "read_small_files",
+        "stream_dataset",
         "write_file",
         "write_dataset",
     }
@@ -86,12 +87,18 @@ def test_every_operation_and_library_is_covered() -> None:
     }
 
 
-def test_arro3_uses_no_adapters_of_our_own() -> None:
-    """arro3 gets the operations it or obstore (as fsspec for pyarrow) provides, no harness shims."""
-    cases = {(c.operation, c.storage.split("+")[0]) for c in CASES if c.library == "arro3"}
-    assert {op for op, _ in cases} == {"read_file", "stream_file", "write_file"}
-    for remote in ("s3", "http"):
-        assert {op for op, storage in cases if storage == remote} == {"read_file", "stream_file"}
+def test_only_what_a_library_cannot_do_is_left_out() -> None:
+    kinds = {(c.operation, c.storage.split("+")[0], c.library) for c in CASES}
+    missing = {
+        (library, operation, kind)
+        for operation, kind, _ in kinds
+        for library in {c.library for c in CASES}
+        if (operation, kind, library) not in kinds
+    }
+    memory = {"memory", "bytesio", "file", "pyfile"}
+    assert missing == {("arro3", "read_row_group", kind) for kind in memory | {"local", "http", "s3"}} | {
+        ("duckdb", "read_row_group", kind) for kind in memory
+    } | {("duckdb", "write_file", "file"), ("duckdb", "write_file", "pyfile")}
 
 
 def point(name: str, wall: float, cpu: float, rss: float) -> Result:

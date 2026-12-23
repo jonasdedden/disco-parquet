@@ -24,7 +24,8 @@ def _to_pyarrow(data: Any) -> pyarrow.Table:
 
 def _normalised(table: pyarrow.Table) -> pyarrow.Table:
     table = table.replace_schema_metadata(None).combine_chunks()
-    return table.sort_by("id") if "id" in table.column_names else table
+    # Files of a dataset can hold the rows in another order. Without an id, one float is as unique.
+    return table.sort_by("id" if "id" in table.column_names else "value") if table.num_rows else table
 
 
 def _expected(case: Case, env: Env) -> pyarrow.Table:
@@ -59,7 +60,10 @@ def _written(case: Case, outcome: Outcome, env: Env) -> pyarrow.Table:
 def check(case: Case, outcome: Outcome, env: Env) -> None:
     """Raise `AssertionError` if `outcome` is not what `case` should have produced."""
     if case.operation == "read_metadata":
-        assert outcome.rows == env.num_rows, outcome.rows
+        if outcome.data is not None:  # arro3 only tells the schema
+            assert pyarrow.schema(outcome.data).names == pyarrow.parquet.read_schema(env.file_path).names
+        else:
+            assert outcome.rows == env.num_rows, outcome.rows
         return
     expected = _normalised(_expected(case, env))
     assert outcome.rows == expected.num_rows, (outcome.rows, expected.num_rows)
@@ -74,5 +78,5 @@ def check(case: Case, outcome: Outcome, env: Env) -> None:
         actual = actual.select(expected.column_names)
     assert actual.schema.equals(expected.schema), f"{actual.schema}\n!=\n{expected.schema}"
     assert actual.equals(expected), "the data differs"
-    if case.operation == "stream_file":
+    if case.operation in ("stream_file", "stream_dataset"):
         assert outcome.first_batch_s is not None

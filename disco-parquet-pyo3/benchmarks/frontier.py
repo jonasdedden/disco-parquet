@@ -22,28 +22,53 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-# arro3 streams remote files through obstore with a request per small read, which takes up to a
-# minute each: measured once, in `core`.
-NO_REMOTE_ARRO3_STREAMS = r"^(?!stream_file/(s3|http)[^/]*/arro3)"
-LOCAL_AND_S3 = NO_REMOTE_ARRO3_STREAMS + r".*/(local|s3|s3\+20ms)/"
-LOCAL_AND_FAR = NO_REMOTE_ARRO3_STREAMS + r".*/(local|s3\+20ms)/"
+# Some take up to minutes per read of a slow source, as they make thousands of small requests: arro3
+# streaming remote files (through obstore), arro3 and DuckDB with Python file objects. Those are only
+# measured with the shortest delays, in `core`.
+NOT_THE_SLOWEST = r"^(?!stream_[^/]*/(s3|http)[^/]*/arro3|[^/]*/pyfile\+[^/]*/(arro3|duckdb))"
+LOCAL_AND_S3 = NOT_THE_SLOWEST + r".*/(local|s3|s3\+20ms)/"
+LOCAL_AND_FAR = NOT_THE_SLOWEST + r".*/(local|s3\+20ms)/"
+LIBRARIES = "disco-parquet,disco-parquet-lowmem,pyarrow,arro3,duckdb"
+NO_SERVERS = ["--no-http", "--s3=none"]
+READ_A_FILE = r"(read_file|stream_file|read_columns|read_row_group)"
+WIDE = ["--table=wide", "--rows=200000", "--row-group-size=50000"]
+FILE_OBJECTS = f"--filter={NOT_THE_SLOWEST}{READ_A_FILE}/(bytesio|file|pyfile|pyfile\\+20ms)/"
 
 # What differs from the defaults of `python -m benchmarks`: 2 M rows of 8 mixed columns in row
 # groups of 131,072 rows, every storage and every CPU.
 SCENARIOS: dict[str, list[str]] = {
-    "core": [],
-    "wide": ["--table=wide", "--rows=200000", "--row-group-size=50000", f"--filter={LOCAL_AND_S3}"],
+    "core": [r"--filter=^(?!stream_dataset/s3\+[^/]*/arro3)", f"--libraries={LIBRARIES},pyarrow-lowmem"],
+    "wide": [*WIDE, f"--filter={LOCAL_AND_S3}"],
     "text": ["--table=text", "--rows=500000", f"--filter={LOCAL_AND_S3}"],
     "nested": ["--table=nested", "--rows=500000", f"--filter={LOCAL_AND_S3}"],
     "small-row-groups": ["--row-group-size=16384", f"--filter={LOCAL_AND_FAR}"],
     "large-row-groups": ["--row-group-size=1000000", f"--filter={LOCAL_AND_FAR}"],
     "1-cpu": ["--cpus=1", f"--filter={LOCAL_AND_FAR}"],
     "2-cpus": ["--cpus=2", f"--filter={LOCAL_AND_FAR}"],
-    "far-away": ["--rtt-ms=100", f"--filter={NO_REMOTE_ARRO3_STREAMS}.*/s3\\+100ms/", "--no-http"],
+    "far-away": ["--rtt-ms=100", f"--filter={NOT_THE_SLOWEST}.*/s3\\+100ms/", "--no-http"],
+    "slow-files": ["--pyfile-delay-ms=5,20", f"--filter={NOT_THE_SLOWEST}.*/pyfile\\+", *NO_SERVERS],
+    "small-row-group-files": ["--row-group-size=16384", "--pyfile-delay-ms=20", FILE_OBJECTS, *NO_SERVERS],
+    "wide-files": [*WIDE, "--pyfile-delay-ms=20", FILE_OBJECTS, *NO_SERVERS],
+    "8M-rows": [
+        "--rows=8000000",
+        f"--filter={NOT_THE_SLOWEST}({READ_A_FILE}|write_file)/(local|file|s3\\+20ms)/",
+        "--no-http",
+    ],
+    # Every small read of a file object waits for the other thread, up to 5 ms: minutes for some.
+    "busy": [
+        "--busy",
+        r"--filter=^(read_file|stream_file|write_file)/(local/|bytesio/|(file|pyfile)/(disco|pyarrow))",
+        *NO_SERVERS,
+    ],
 }
-COMMON = ["--trials=3", "--repeat=3", "--max-seconds=10", "--libraries=disco-parquet,pyarrow,arro3,duckdb"]
+COMMON = ["--trials=3", "--repeat=3", "--max-seconds=10", f"--libraries={LIBRARIES}"]
 # Where versions of disco-parquet are compared: the scenario whose arguments apply, and which cases.
-VERSIONED = {"core": LOCAL_AND_S3, "small-row-groups": r"^stream_file/(s3|s3\+20ms)/"}
+VERSIONED = {
+    "core": NOT_THE_SLOWEST + r".*/(local|bytesio|pyfile|s3|s3\+20ms)/",
+    "small-row-groups": r"^stream_file/(s3|s3\+20ms)/",
+    "small-row-group-files": rf"^{READ_A_FILE}/(pyfile|pyfile\+20ms)/",
+    "wide-files": rf"^{READ_A_FILE}/(bytesio|pyfile|pyfile\+20ms)/",
+}
 
 
 def trial(result: dict[str, Any]) -> dict[str, float]:

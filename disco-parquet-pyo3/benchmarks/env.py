@@ -17,6 +17,8 @@ class Env:
     num_rows: int
     row_group_size: int
     batch_size: int
+    busy: bool
+    """Whether another Python thread competes for the interpreter all the time."""
     dataset_files: int
     small_file_count: int
     small_file_rows: int

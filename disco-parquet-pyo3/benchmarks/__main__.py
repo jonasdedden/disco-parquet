@@ -32,6 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--rows", type=int, default=2_000_000, help="rows of the table (default: %(default)s)")
     parser.add_argument("--table", choices=list(SHAPES), default="mixed", help="(default: %(default)s)")
     parser.add_argument("--cpus", type=int, help="CPUs the measured process may use (default: all; Linux only)")
+    parser.add_argument("--busy", action="store_true", help="keep another Python thread of the process busy")
     parser.add_argument("--row-group-size", type=int, default=128 * 1024, help="(default: %(default)s)")
     parser.add_argument("--batch-size", type=int, default=64 * 1024, help="(default: %(default)s)")
     parser.add_argument("--dataset-files", type=int, default=8, help="files of the dataset (default: %(default)s)")
@@ -58,7 +59,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--repeat", type=int, default=5, help="timed runs per case (default: %(default)s)")
     parser.add_argument("--trials", type=int, default=1, help="independent worker processes per case")
     parser.add_argument(
-        "--max-seconds", type=float, default=30, help="stop repeating a case after this long, once it has 2 runs"
+        "--max-seconds", type=float, default=30, help="stop repeating a case after this long, once it has a run"
     )
     parser.add_argument("--timeout", type=float, default=900, help="give up on a case after this long")
     parser.add_argument(
@@ -75,7 +76,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def storages(args: argparse.Namespace) -> list[str]:
-    names = ["local", "memory", "bytesio", "pyfile"]
+    names = ["local", "memory", "bytesio", "file", "pipe", "pyfile"]
     names += [f"pyfile+{delay:g}ms" for delay in _floats(args.pyfile_delay_ms)]
     for remote, enabled in (("http", not args.no_http), ("s3", args.s3 != "none")):
         if enabled:
@@ -111,6 +112,7 @@ def environment(args: argparse.Namespace, root: Path) -> Iterator[tuple[Env, dic
         num_rows=args.rows,
         row_group_size=args.row_group_size,
         batch_size=args.batch_size,
+        busy=args.busy,
         dataset_files=args.dataset_files,
         small_file_count=args.small_files,
         small_file_rows=args.small_file_rows,
