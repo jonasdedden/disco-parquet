@@ -3,6 +3,7 @@
 import io
 import itertools
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -119,8 +120,7 @@ def test_file_like_is_read_in_few_large_reads() -> None:
 
     stream.reads = 0
     assert ParquetFile(stream).read().equals(table)
-    # One for each part decoded in parallel, of at least two row groups; fewer parts on fewer cores.
-    assert stream.reads <= 1 + 5
+    assert stream.reads == 1 + 1
 
     stream.reads = 0
     batches = list(ParquetFile(stream).read_row_batches(batch_size=300, column_names=["idx"]))
@@ -148,6 +148,34 @@ def test_file_like_is_streamed_by_the_calling_thread() -> None:
     # `read()` may read on the threads that decode.
     assert file.read().equals(table)
     assert file.read(row_group_ids=[3, 0]).equals(reversed_groups)
+
+
+def test_file_like_with_slow_calls_is_read_in_fewer() -> None:
+    class Slow(_CountingReader):
+        def readinto(self, buffer: Any) -> int:
+            time.sleep(0.02)
+            return super().readinto(buffer)
+
+    # Six row groups of 6 MiB, more than is read together if calls are fast.
+    table = pyarrow.table({f"column-{i}": pc.random(1_200_000, initializer=i) for i in range(4)})
+    sink = io.BytesIO()
+    pyarrow.parquet.write_table(table, sink, row_group_size=200_000, use_dictionary=False)
+
+    stream = Slow(sink.getvalue())
+    assert ParquetFile(stream).read().equals(table)
+    assert stream.reads == 1 + 1
+
+    # A stream starts with two row groups, not to wait long for the first batch.
+    stream.reads = 0
+    batches = ParquetFile(stream).read_row_batches()
+    first = next(batches)
+    assert stream.reads == 1 + 1
+    assert pyarrow.Table.from_batches([first, *batches]).equals(table)
+    assert stream.reads == 1 + 2
+
+    stream.reads = 0
+    assert ParquetFile(stream, read_ahead_bytes=0).read().equals(table)
+    assert stream.reads == 1 + 6
 
 
 def test_bytes_io_can_change_after_opening() -> None:

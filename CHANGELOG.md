@@ -242,7 +242,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `read()`.
 - Python file objects are read ahead: the calling thread reads the next row group while others decode
   the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
-  of up to 24 MiB. `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened,
+  of up to 24 MiB. If the calls of the file object prove slow, more is read at once, up to
+  `read_ahead_bytes` (64 MiB): with 20 ms per call, reading a 90 MiB file of 16 row groups went from
+  372 ms and 17 calls to 125 ms and 3 calls. `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened,
   without copying them, so the `BytesIO` may be changed or closed afterwards.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
