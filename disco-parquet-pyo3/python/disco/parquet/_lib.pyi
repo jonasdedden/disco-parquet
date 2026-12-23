@@ -644,10 +644,11 @@ class ParquetFile:
             store for the lifetime of the process); the file's contents as `bytes`,
             `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
             binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
-            are used in place; other buffers, which could change later, are copied once, here. A
-            seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
-            and the column chunks a read needs, so it must stay open while the `ParquetFile` is
-            used, and its position is moved by every read. A file-like object that cannot seek
+            are used in place, and so is what an `io.BytesIO` holds at this point; other buffers,
+            which could change later, are copied once, here. Any other seekable file-like object is
+            read on demand, as `pyarrow` reads one: only the footer and the column chunks a read
+            needs, so it must stay open while the `ParquetFile` is used, and its position is moved
+            by every read. A file-like object that cannot seek
             is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
@@ -663,7 +664,9 @@ class ParquetFile:
         read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
             Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
-            current one is decoded, in addition to that row group. Defaults to 64 MiB.
+            current one is decoded, in addition to that row group. Defaults to 64 MiB. It is also the
+            most that small row groups are joined to, to read them from a file-like object at once: the
+            slower its calls, the more, and 4 MiB if they are fast.
     """
     def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...

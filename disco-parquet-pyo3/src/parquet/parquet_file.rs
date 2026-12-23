@@ -16,9 +16,13 @@ use disco_parquet_core::storage::is_url;
 use disco_parquet_core::utils::read_at::{ReadAt, SharedReadAt};
 use pyo3::exceptions::PyTypeError;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::sync::MutexExt;
-use pyo3::types::{PyAnyMethods, PyBytes, PyMemoryView, PyString, PyStringMethods, PyTypeMethods};
-use pyo3::{Borrowed, FromPyObject, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods};
+use pyo3::sync::{MutexExt, PyOnceLock};
+use pyo3::types::{
+    PyAnyMethods, PyBytes, PyMemoryView, PyString, PyStringMethods, PyType, PyTypeMethods,
+};
+use pyo3::{
+    Borrowed, FromPyObject, Py, PyAny, PyErr, PyResult, Python, intern, pyclass, pymethods,
+};
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 use pyo3_io::{BoundPyBinaryReadSeek, PyBinaryRead, PyBinaryReadSeek};
@@ -64,6 +68,12 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyParquetFileSource {
         }
         if let Ok(data) = buffer_to_bytes(obj) {
             return Ok(Self::Reader(Arc::new(data), "<bytes>"));
+        }
+        // Python shares the contents of a `BytesIO`, and copies them if it is written to later.
+        static BYTES_IO: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        if obj.is_exact_instance(BYTES_IO.import(py, "io", "BytesIO")?) {
+            let data = buffer_to_bytes(obj.call_method0(intern!(py, "getvalue"))?.as_borrowed())?;
+            return Ok(Self::Reader(Arc::new(data), "<file-like>"));
         }
         if obj.hasattr(intern!(py, "read"))? {
             return match PyBinaryReadSeek::py_new(obj.to_owned()) {
@@ -199,10 +209,11 @@ impl ReadAt for PyFileLikeReadAt {
 ///         store for the lifetime of the process); the file's contents as `bytes`,
 ///         `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
 ///         binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
-///         are used in place; other buffers, which could change later, are copied once, here. A
-///         seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
-///         and the column chunks a read needs, so it must stay open while the `ParquetFile` is
-///         used, and its position is moved by every read. A file-like object that cannot seek
+///         are used in place, and so is what an `io.BytesIO` holds at this point; other buffers,
+///         which could change later, are copied once, here. Any other seekable file-like object is
+///         read on demand, as `pyarrow` reads one: only the footer and the column chunks a read
+///         needs, so it must stay open while the `ParquetFile` is used, and its position is moved
+///         by every read. A file-like object that cannot seek
 ///         is read completely, here, from its current position. A text-mode stream or one that cannot be
 ///         read raises `TypeError`, a closed file `ValueError`.
 ///     storage_options: Options for the object store of a URL `source`, passed to
@@ -218,7 +229,9 @@ impl ReadAt for PyFileLikeReadAt {
 ///     read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
 ///         Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.
 ///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
-///         current one is decoded, in addition to that row group. Defaults to 64 MiB.
+///         current one is decoded, in addition to that row group. Defaults to 64 MiB. It is also the
+///         most that small row groups are joined to, to read them from a file-like object at once: the
+///         slower its calls, the more, and 4 MiB if they are fast.
 #[pyclass(subclass, module = "disco.parquet")]
 #[pyo3(name = "ParquetFile")]
 pub struct PyParquetFile(ParquetFile);

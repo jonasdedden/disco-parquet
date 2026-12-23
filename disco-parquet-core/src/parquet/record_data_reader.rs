@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES};
 use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile, ReadLimits};
-use crate::parquet::push_reader::{RangeSource, ReadAhead};
+use crate::parquet::push_reader::{Blocks, FIRST_READ, ReadAhead};
 use crate::parquet::schemas::coerce_record_batch_to_explicit_schema;
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::FileReader;
@@ -10,7 +10,7 @@ use crate::utils::read_at::SharedReadAt;
 use crate::utils::runtime::{block_on, runtime_handle, spawn_blocking};
 use arrow::array::RecordBatch;
 use arrow::datatypes::{Schema, SchemaRef};
-use futures::{StreamExt, TryStreamExt, stream};
+use bytes::Bytes;
 use object_store::ObjectStore;
 use parquet::DecodeResult;
 use parquet::arrow::ProjectionMask;
@@ -21,8 +21,10 @@ use parquet::arrow::arrow_reader::{
 use parquet::arrow::push_decoder::{ParquetPushDecoder, ParquetPushDecoderBuilder};
 use parquet::file::metadata::RowGroupMetaData;
 use std::collections::VecDeque;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -215,8 +217,7 @@ impl LocalFileRecordBatchReader {
         options: Arc<ReadOptions>,
         threads: usize,
     ) -> Result<Self, DiscoParquetError> {
-        let schema = output_schema(metadata, &options)?;
-        let readers = column_groups(metadata, &options, threads, false)?
+        let readers = column_groups(metadata, &options, |total, _| lanes(threads, total))?
             .into_iter()
             .map(|columns| {
                 let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(
@@ -226,16 +227,22 @@ impl LocalFileRecordBatchReader {
                 Ok(apply_read_options(builder, &options, columns)?.build()?)
             })
             .collect::<Result<_, DiscoParquetError>>()?;
+        let schema = output_schema(metadata, &options)?;
         let mut lanes = Lanes::new(readers, metadata, &options, threads)?;
         let batches = std::iter::from_fn(move || {
             if !lanes.ready() {
-                let decoded = block_on(lanes.run(|reader, batches, count| {
-                    for batch in reader.take(count) {
-                        batches.push_back(batch?);
-                    }
-                    Ok(())
-                }));
-                if let Err(err) = decoded {
+                let decode = lanes.run(
+                    |reader, batches, rows| {
+                        while num_rows(batches) < rows
+                            && let Some(batch) = reader.next()
+                        {
+                            batches.push_back(batch?);
+                        }
+                        Ok(())
+                    },
+                    || Ok(()),
+                );
+                if let Err(err) = block_on(decode) {
                     return Some(Err(err));
                 }
             }
@@ -249,20 +256,56 @@ impl LocalFileRecordBatchReader {
     }
 
     /// Read a Parquet file from a random-access source, such as a buffer or a caller's stream, with
-    /// few large reads, see [`read_ranges`].
-    pub fn try_from_reader(
+    /// few large reads, see [`Blocks`]. The calling thread makes them all: `now`, or while others
+    /// decode, a row group ahead.
+    pub(crate) fn try_from_reader(
         reader: SharedReadAt,
         metadata: &ArrowReaderMetadata,
         options: Arc<ReadOptions>,
         threads: usize,
+        read_sizes: &RangeInclusive<u64>,
+        now: bool,
     ) -> Result<Self, DiscoParquetError> {
         let schema = output_schema(metadata, &options)?;
-        let mut decoder =
-            ColumnDecoder::new(metadata, &options, threads, |_| RangeSource::Reader(reader))?;
+        let all = push_decoder(metadata, &options, all_columns(metadata, &options)?)?;
+        let blocks = Arc::new(Blocks::new(reader, &all, read_sizes));
+        if now {
+            blocks.read_all()?;
+        }
+        let decoders = column_groups(metadata, &options, |total, _| lanes(threads, total))?
+            .into_iter()
+            .map(|columns| {
+                let decoder = push_decoder(metadata, &options, columns)?;
+                Ok((decoder, Arc::clone(&blocks)))
+            })
+            .collect::<Result<_, DiscoParquetError>>()?;
+        let mut lanes = Lanes::new(decoders, metadata, &options, threads)?;
+        // The first batches do not wait for data read ahead.
+        let mut started = false;
+        let mut next_batch = move || {
+            while !lanes.ready() {
+                let decode = lanes.run(
+                    |(decoder, blocks), batches, rows| {
+                        decode(decoder, batches, rows, |ranges| blocks.take(ranges))
+                    },
+                    || {
+                        if started {
+                            blocks.read_ahead()?;
+                        }
+                        Ok(())
+                    },
+                );
+                let needed = block_on(decode)?.concat();
+                if needed.is_empty() {
+                    break;
+                }
+                blocks.read(&needed)?;
+            }
+            started = true;
+            lanes.next_batch()
+        };
         Ok(Self {
-            batches: Box::new(std::iter::from_fn(move || {
-                block_on(decoder.next_batch()).transpose()
-            })),
+            batches: Box::new(std::iter::from_fn(move || next_batch().transpose())),
             schema,
             options,
         })
@@ -367,28 +410,40 @@ const ROWS_PER_RUN: usize = 32 * 1024;
 /// The least data, uncompressed, worth handing to another thread.
 const MIN_BYTES_PER_LANE: i64 = 256 * 1024;
 
-/// Split the columns to read into groups of about the same size, in order: up to four per thread, or
-/// one if there is only one thread or too little to read, at once: a push decoder stops at the end of
-/// each row group.
+/// How many column groups to decode `bytes`, uncompressed, with: up to four per thread, or one if
+/// there is only one thread or too little to read.
+fn lanes(threads: usize, bytes: i64) -> i64 {
+    match threads {
+        0 | 1 => 1,
+        _ => (4 * threads as i64).min(bytes / MIN_BYTES_PER_LANE),
+    }
+}
+
+/// All columns to read.
+fn all_columns(
+    metadata: &ArrowReaderMetadata,
+    options: &ReadOptions,
+) -> Result<ProjectionMask, DiscoParquetError> {
+    Ok(column_groups(metadata, options, |_, _| 1)?.remove(0))
+}
+
+/// Split the columns to read into groups of about the same size, in order. `lanes` tells how many,
+/// from the uncompressed size of the data and the number of row groups, at least 1.
 fn column_groups(
     metadata: &ArrowReaderMetadata,
     options: &ReadOptions,
-    threads: usize,
-    by_row_group: bool,
+    lanes: impl FnOnce(i64, i64) -> i64,
 ) -> Result<Vec<ProjectionMask>, DiscoParquetError> {
     let file = metadata.metadata();
     let schema = file.file_metadata().schema_descr();
     let columns = projected_columns(metadata, options)?;
-    if threads < 2 || columns.len() < 2 {
-        return Ok(vec![ProjectionMask::roots(schema, columns)]);
-    }
     let mut sizes = vec![0; metadata.schema().fields().len()];
-    let mut runs = i64::from(!by_row_group);
+    let mut count = 0;
     let mut add = |row_group: &RowGroupMetaData| {
         for (leaf, chunk) in row_group.columns().iter().enumerate() {
             sizes[schema.get_column_root_idx(leaf)] += chunk.uncompressed_size();
         }
-        runs += i64::from(by_row_group);
+        count += 1;
     };
     let row_groups = file.row_groups();
     match &options.row_group_ids {
@@ -396,10 +451,10 @@ fn column_groups(
         None => row_groups.iter().for_each(&mut add),
     }
     let total: i64 = columns.iter().map(|&column| sizes[column]).sum();
-    let lanes = (4 * threads as i64).min(total / runs.max(1) / MIN_BYTES_PER_LANE);
+    let lanes = lanes(total, count.max(1));
     let (mut groups, mut size) = (vec![Vec::new()], 0);
     for column in columns {
-        if size > 0 && size * lanes >= total {
+        if lanes > 1 && size > 0 && size * lanes >= total {
             groups.push(Vec::new());
             size = 0;
         }
@@ -415,7 +470,7 @@ struct Lanes<D> {
     lanes: Vec<(D, VecDeque<RecordBatch>)>,
     /// Of the columns of all lanes.
     schema: SchemaRef,
-    /// How many batches to decode in a run.
+    /// How many rows to decode in a run, at least.
     run: usize,
     /// How many lanes run at once. There are more, as some columns take much longer than others.
     threads: usize,
@@ -428,13 +483,12 @@ impl<D: Send + 'static> Lanes<D> {
         options: &ReadOptions,
         threads: usize,
     ) -> Result<Self, DiscoParquetError> {
-        let batch_size = options.batch_size.unwrap_or(DEFAULT_BATCH_SIZE).max(1);
         Ok(Self {
             schema: projected_schema(metadata, options)?,
             // Without threads there is nothing to gain from decoding ahead.
-            run: match decoders.len() {
-                1 => 1,
-                _ => ROWS_PER_RUN.div_ceil(batch_size),
+            run: match decoders.len().min(threads) {
+                0 | 1 => 1,
+                _ => ROWS_PER_RUN,
             },
             threads,
             lanes: decoders.into_iter().map(|d| (d, VecDeque::new())).collect(),
@@ -463,27 +517,40 @@ impl<D: Send + 'static> Lanes<D> {
         )?))
     }
 
-    /// Run `decode` on every lane, telling it how many batches to add. Several run on the runtime's
-    /// threads, as any other thread would keep freed memory of its own.
+    /// Run `decode` on every lane, telling it how many rows to have at least. Several threads are the
+    /// runtime's, as any other thread would keep freed memory of its own, and this one does what
+    /// there is to do `meanwhile`.
     async fn run<T: Send + 'static>(
         &mut self,
         decode: fn(&mut D, &mut VecDeque<RecordBatch>, usize) -> Result<T, DiscoParquetError>,
+        meanwhile: impl FnOnce() -> Result<(), DiscoParquetError>,
     ) -> Result<Vec<T>, DiscoParquetError> {
         let run = self.run;
-        if let [(decoder, batches)] = &mut self.lanes[..] {
-            return Ok(vec![decode(decoder, batches, run)?]);
+        if self.lanes.len().min(self.threads) < 2 {
+            let lanes = self.lanes.iter_mut();
+            return lanes.map(|(d, batches)| decode(d, batches, run)).collect();
         }
-        let jobs = self.lanes.drain(..).enumerate().map(|(index, lane)| {
-            let (mut decoder, mut batches) = lane;
+        let threads = self.threads.min(self.lanes.len());
+        let lanes: Vec<_> = self.lanes.drain(..).enumerate().collect();
+        let queue = Arc::new(Mutex::new(lanes.into_iter()));
+        let start = |_| {
+            let queue = Arc::clone(&queue);
+            let next = move || queue.lock().expect("nothing panics with the lock").next();
             runtime_handle().spawn(async move {
-                let result = decode(&mut decoder, &mut batches, run);
-                (index, (decoder, batches), result)
+                let mut done = Vec::new();
+                while let Some((index, (mut decoder, mut batches))) = next() {
+                    let result = decode(&mut decoder, &mut batches, run);
+                    done.push((index, (decoder, batches), result));
+                }
+                done
             })
-        });
-        let mut done: Vec<_> = stream::iter(jobs)
-            .buffer_unordered(self.threads)
-            .try_collect()
-            .await?;
+        };
+        let tasks: Vec<_> = (0..threads).map(start).collect();
+        meanwhile()?;
+        let mut done = Vec::new();
+        for task in tasks {
+            done.extend(task.await?);
+        }
         done.sort_unstable_by_key(|(index, ..)| *index);
         let mut results = Vec::with_capacity(done.len());
         for (_, lane, result) in done {
@@ -494,38 +561,49 @@ impl<D: Send + 'static> Lanes<D> {
     }
 }
 
-/// Decodes a file with push decoders, which ask for all column chunks of a row group at once.
+fn num_rows(batches: &VecDeque<RecordBatch>) -> usize {
+    batches.iter().map(RecordBatch::num_rows).sum()
+}
+
+fn push_decoder(
+    metadata: &ArrowReaderMetadata,
+    options: &ReadOptions,
+    columns: ProjectionMask,
+) -> Result<ParquetPushDecoder, DiscoParquetError> {
+    let builder = ParquetPushDecoderBuilder::new_with_metadata(metadata.clone());
+    Ok(apply_read_options(builder, options, columns)?.build()?)
+}
+
+/// Decode until `batches` hold `rows` rows, with the data that `take` has. Returns the ranges of
+/// what it does not have, if any.
+fn decode(
+    decoder: &mut ParquetPushDecoder,
+    batches: &mut VecDeque<RecordBatch>,
+    rows: usize,
+    take: impl Fn(&[Range<u64>]) -> Option<Vec<Bytes>>,
+) -> Result<Vec<Range<u64>>, DiscoParquetError> {
+    while num_rows(batches) < rows {
+        match decoder.try_decode()? {
+            DecodeResult::Data(batch) => batches.push_back(batch),
+            DecodeResult::NeedsData(ranges) => match take(&ranges) {
+                Some(data) => decoder.push_ranges(ranges, data)?,
+                None => return Ok(ranges),
+            },
+            DecodeResult::Finished => break,
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Decodes a remote file with push decoders, which ask for all column chunks of a row group at once.
 pub(crate) struct ColumnDecoder {
     lanes: Lanes<ParquetPushDecoder>,
-    source: RangeSource,
+    source: ReadAhead,
     options: Arc<ReadOptions>,
 }
 
 impl ColumnDecoder {
-    /// Set up decoders for up to `threads` threads. `source` is given one of all columns.
-    pub(crate) fn new(
-        metadata: &ArrowReaderMetadata,
-        options: &Arc<ReadOptions>,
-        threads: usize,
-        source: impl FnOnce(&ParquetPushDecoder) -> RangeSource,
-    ) -> Result<Self, DiscoParquetError> {
-        let decoder = |columns| {
-            let builder = ParquetPushDecoderBuilder::new_with_metadata(metadata.clone());
-            Ok::<_, DiscoParquetError>(apply_read_options(builder, options, columns)?.build()?)
-        };
-        let source = source(&decoder(
-            column_groups(metadata, options, 1, true)?.remove(0),
-        )?);
-        let groups = column_groups(metadata, options, threads, true)?;
-        let decoders = groups.into_iter().map(decoder).collect::<Result<_, _>>()?;
-        Ok(Self {
-            lanes: Lanes::new(decoders, metadata, options, threads)?,
-            source,
-            options: Arc::clone(options),
-        })
-    }
-
-    /// Decode a remote file, starting to fetch it.
+    /// Set up decoders for up to `threads` threads, starting to fetch the file.
     pub(crate) fn remote(
         file: RemoteFile,
         footer: &FileFooter,
@@ -533,8 +611,19 @@ impl ColumnDecoder {
         threads: usize,
         budget: u64,
     ) -> Result<Self, DiscoParquetError> {
-        Self::new(&footer.metadata, options, threads, |decoder| {
-            RangeSource::Remote(ReadAhead::new(file, decoder, footer.tail.clone(), budget))
+        let metadata = &footer.metadata;
+        let all = push_decoder(metadata, options, all_columns(metadata, options)?)?;
+        let source = ReadAhead::new(file, &all, footer.tail.clone(), budget);
+        // The lanes meet at the end of each row group, to ask for the next one.
+        let lanes = |total, row_groups| lanes(threads, total / row_groups);
+        let decoders = column_groups(metadata, options, lanes)?
+            .into_iter()
+            .map(|columns| push_decoder(metadata, options, columns))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            lanes: Lanes::new(decoders, metadata, options, threads)?,
+            source,
+            options: Arc::clone(options),
         })
     }
 
@@ -545,16 +634,10 @@ impl ColumnDecoder {
                 break;
             }
             // What each lane needs to go on: nothing if it decoded enough, or everything.
-            let needed = self.lanes.run(|decoder, batches, count| {
-                while batches.len() < count {
-                    match decoder.try_decode()? {
-                        DecodeResult::Data(batch) => batches.push_back(batch),
-                        DecodeResult::NeedsData(ranges) => return Ok(ranges),
-                        DecodeResult::Finished => break,
-                    }
-                }
-                Ok(Vec::new())
-            });
+            let needed = self.lanes.run(
+                |decoder, batches, rows| decode(decoder, batches, rows, |_| None),
+                || Ok(()),
+            );
             let needed = needed.await?;
             let ranges = needed.concat();
             if ranges.is_empty() {
@@ -644,8 +727,14 @@ impl ParquetFile {
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
                 let (reader, metadata) = (footer.source(reader), footer.metadata.clone());
+                let size = footer.read_size(self.limits.read_ahead_bytes);
                 FileRecordBatchIterator::Direct(LocalFileRecordBatchReader::try_from_reader(
-                    reader, &metadata, options, threads,
+                    reader,
+                    &metadata,
+                    options,
+                    threads,
+                    &(FIRST_READ..=size),
+                    false,
                 )?)
             }
             FileSource::Remote(remote) => {
@@ -766,6 +855,7 @@ pub(crate) fn open_local(
         None => file.keep_footer(FileFooter {
             metadata: ArrowReaderMetadata::load(&reader, ArrowReaderOptions::default())?,
             tail: None,
+            call: Duration::ZERO,
         }),
     };
     Ok((reader, footer.metadata.clone()))
