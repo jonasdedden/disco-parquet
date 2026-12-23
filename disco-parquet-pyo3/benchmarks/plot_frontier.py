@@ -16,8 +16,10 @@ from typing import Any
 from benchmarks.plot import Result, frontier, separated
 from benchmarks.svg import MUTED, Card
 
-DISCO = "disco-parquet"
+DISCO, LOW = "disco-parquet", "disco-parquet-lowmem"
 NAMES = {DISCO: "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3", "duckdb": "DuckDB"}
+# Configurations for less memory, which are not among the rivals of the defaults.
+LOW_NAMES = {LOW: "disco-parquet, low memory", "pyarrow-lowmem": "PyArrow, low memory"}
 # Tell apart with any colour vision on the cards' background; the shapes differ as well.
 COLORS = {DISCO: "#00a888", "pyarrow": "#e76624", "arro3": "#9887ef", "duckdb": "#0078d8"}
 GLOW = "#38ecd1"
@@ -31,6 +33,7 @@ OPERATIONS = {
     "stream_file": "Stream file",
     "read_dataset": "Read dataset",
     "read_small_files": "Small files",
+    "stream_dataset": "Stream dataset",
     "write_file": "Write file",
     "write_dataset": "Write dataset",
 }
@@ -38,8 +41,12 @@ STORAGES = {
     "local": "Local file",
     "memory": "Buffer",
     "bytesio": "BytesIO",
+    "file": "open()",
+    "pipe": "Pipe",
     "pyfile": "Python file",
     "pyfile+1ms": "Python file +1 ms",
+    "pyfile+5ms": "Python file +5 ms",
+    "pyfile+20ms": "Python file +20 ms",
     "http": "HTTP",
     "http+20ms": "HTTP +20 ms",
     "s3": "S3",
@@ -56,6 +63,11 @@ SCENARIOS = {
     "1-cpu": "1 CPU",
     "2-cpus": "2 CPUs",
     "far-away": "",
+    "slow-files": "",
+    "small-row-group-files": "16k-row groups",
+    "wide-files": "100 columns",
+    "8M-rows": "8M rows",
+    "busy": "busy thread",
 }
 
 
@@ -65,6 +77,9 @@ class Workload:
     operation: str
     storage: str
     results: dict[str, Result]
+    """Of the defaults."""
+    low: dict[str, Result]
+    """Of the configurations for less memory."""
 
     def ratio(self, library: str, metric: int) -> float:
         """How many times what disco-parquet takes `library` does."""
@@ -85,10 +100,11 @@ def load(data: dict[str, Any]) -> list[Workload]:
     for scenario, run in data["scenarios"].items():
         for case, trials in run["cases"].items():
             operation, storage, library = case.split("/")
-            samples = [(t["wall_s"], t["cpu_s"], t["peak_mib"]) for t in trials]
-            stats = dict(zip(("wall_s", "cpu_s", "peak_mib"), map(median, zip(*samples, strict=True)), strict=True))
+            samples: list[tuple[float, float, float]] = [(t["wall_s"], t["cpu_s"], t["peak_mib"]) for t in trials]
+            stats: dict[str, Any] = {key: median(t[key] for t in trials) for key in trials[0]}
             key = scenario, operation, storage
-            workloads.setdefault(key, Workload(*key, {})).results[library] = Result(library, stats, samples)
+            workload = workloads.setdefault(key, Workload(*key, {}, {}))
+            (workload.low if library in LOW_NAMES else workload.results)[library] = Result(library, stats, samples)
     return [w for w in workloads.values() if len(w.results) > 1]
 
 
@@ -173,7 +189,7 @@ def constellation(workloads: list[Workload]) -> str:
         card.raw(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="70" fill="url(#glow)"/>')
         for index, (wall, other, rival) in enumerate(points):
             x, y = left + at(wall), top + size - at(other)
-            move = f' opacity=".85" class="p" style="--x:{cx - x:.0f}px;--y:{cy - y:.0f}px;--d:{index * 4}ms"'
+            move = f' opacity=".85" class="p" style="--x:{cx - x:.0f}px;--y:{cy - y:.0f}px;--d:{index * 900 // len(points)}ms"'
             card.raw(mark(rival, x, y, 4.6, move))
         card.raw(
             f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="9" fill="{COLORS[DISCO]}" stroke="white" stroke-width="2.5"/>'
@@ -197,15 +213,15 @@ def footer(card: Card, y: float, scales: str = "Log scales  ·  ") -> None:
     card.text(
         42,
         y,
-        f"Medians of 3 fresh processes per library and workload  ·  Defaults only  ·  {scales}4 CPUs unless noted",
+        f"Medians of 3 fresh processes per library and workload  ·  {scales}4 CPUs unless noted",
         14,
         MUTED,
     )
     card.text(
         42,
         y + 22,
-        "Peak memory is growth above the prepared process  ·  PyArrow reads HTTP through fsspec, arro3 streams remote "
-        "files through obstore  ·  DuckDB: local files",
+        "Peak memory is growth above the prepared process  ·  PyArrow reads HTTP through fsspec, arro3 streams and "
+        "writes remote files through obstore, DuckDB uses httpfs",
         14,
         MUTED,
     )
@@ -217,21 +233,31 @@ def wall(workloads: list[Workload]) -> str:
     storages = [s for s in STORAGES if any(storage == s for _, storage in core)]
     count = sum(w.on_frontier for w in core.values())
     title = f"{len(core)} tasks, one point to beat"
-    tile, gap, left, top = 107, 7, 150, 200
+    gap, left, top = 6, 150, 200
+    tile = (1168 - left) // len(storages) - gap
     height = top + len(OPERATIONS) * (tile + gap) + 96
     card = Card(1200, height, title, "Wall time against memory per task and storage, relative to disco-parquet", FONT)
     header(
         card,
         title,
         "Right is slower, up needs more memory, bigger marks burn more CPU. disco-parquet sits at the same spot in every tile;",
-        f"the tinted area is where it wins in both. Tiles outlined in teal ({count} of {len(core)}): on the time/CPU/memory frontier.",
+        f"the tinted area is where it wins in both. Tiles outlined in teal ({count} of {len(core)}): on the time/CPU/memory frontier. "
+        "Rings: its low-memory settings.",
     )
     legend(card, 778, 72)
     low, high = -2.0, 5.0
     at = axis(low, high, tile, 10)
 
     for column, storage in enumerate(storages):
-        card.text(left + column * (tile + gap) + tile / 2, top - 14, STORAGES[storage], 13, MUTED, 600, "middle")
+        card.text(
+            left + column * (tile + gap) + tile / 2,
+            top - 14,
+            STORAGES[storage].replace("Python file", "Py file"),
+            12,
+            MUTED,
+            600,
+            "middle",
+        )
     for row, (operation, name) in enumerate(OPERATIONS.items()):
         y = top + row * (tile + gap)
         card.text(left - 14, y + tile / 2 + 5, name, 15, weight=600, anchor="end")
@@ -249,8 +275,12 @@ def wall(workloads: list[Workload]) -> str:
                 f'<path d="M{cx:.1f} {y + 1}V{y + tile - 1}M{x + 1} {cy:.1f}H{x + tile - 1}" stroke="#2a3a5a"/>'
             )
             most = max(r.values[1] for r in workload.results.values()) or 1
+            if LOW in workload.low:
+                ours, low_memory = workload.results[DISCO].values, workload.low[LOW].values
+                px, py = x + at(low_memory[0] / ours[0]), y + tile - at(low_memory[2] / ours[2])
+                card.raw(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4" fill="none" stroke="{GLOW}" stroke-width="1.6"/>')
             for library in sorted(workload.results, key=lambda name: name == DISCO):
-                radius = 3.6 + 6 * sqrt(workload.results[library].values[1] / most)
+                radius = 3 + 5 * sqrt(workload.results[library].values[1] / most)
                 px, py = x + at(workload.ratio(library, 0)), y + tile - at(workload.ratio(library, 2))
                 card.raw(mark(library, px, py, radius))
     y = top + len(OPERATIONS) * (tile + gap) + 34
@@ -275,15 +305,16 @@ def blend(ratio: float) -> str:
 
 def atlas(workloads: list[Workload]) -> str:
     """PyArrow against disco-parquet in every task, input and environment."""
+    settings = list(dict.fromkeys(SCENARIOS.values()))
     rows = sorted(
         {(w.scenario, w.storage) for w in workloads},
-        key=lambda key: (list(SCENARIOS).index(key[0]) if key[0] != "far-away" else 0.5, list(STORAGES).index(key[1])),
+        key=lambda key: (settings.index(SCENARIOS[key[0]]), list(STORAGES).index(key[1])),
     )
     cells = {(w.scenario, w.storage, w.operation): w for w in workloads if "pyarrow" in w.results}
-    left, top, cell, height = 214, 262, 33, 22
+    left, top, cell, height = 250, 262, 30, 22
     wins = [sum(w.ratio("pyarrow", m) > 1 for w in cells.values()) for m in range(3)]
     title = "PyArrow, in units of disco-parquet"
-    groups = len({scenario for scenario, _ in rows} - {"core", "far-away"})
+    groups = len({SCENARIOS[scenario] for scenario, _ in rows}) - 1
     total_height = top + len(rows) * height + groups * 10 + 118
     card = Card(1200, total_height, title, "Ratio of PyArrow to disco-parquet per task, input and environment", FONT)
     header(
@@ -293,24 +324,26 @@ def atlas(workloads: list[Workload]) -> str:
         "Teal: disco-parquet needs less. Orange: PyArrow does. Full colour from 4× on. Empty: not a case of this benchmark.",
     )
     for m, metric in enumerate(METRICS):
-        x = left + m * (9 * cell + 13)
+        x = left + m * (len(OPERATIONS) * cell + 13)
         card.text(x, top - 88, metric, 20, weight=700)
-        card.text(x + 9 * cell, top - 88, f"disco wins {wins[m]} of {len(cells)}", 14, MUTED, anchor="end")
+        card.text(
+            x + len(OPERATIONS) * cell, top - 88, f"disco wins {wins[m]} of {len(cells)}", 14, MUTED, anchor="end"
+        )
         for column, name in enumerate(OPERATIONS.values()):
             px = x + column * cell + cell / 2 + 4
             card.raw(
                 f'<text transform="translate({px:.0f} {top - 8}) rotate(-45)" font-size="12.5" fill="{MUTED}">{name}</text>'
             )
-    y, previous = top, "core"
+    y, previous = top, ""
     for scenario, storage in rows:
-        if scenario not in (previous, "far-away"):
-            y += 10
-            previous = scenario
         setting = SCENARIOS[scenario]
+        if setting != previous:
+            y += 10
+            previous = setting
         card.text(left - 12, y + 15, STORAGES[storage] + (f"  ·  {setting}" if setting else ""), 13, anchor="end")
         for m in range(3):
             for column, operation in enumerate(OPERATIONS):
-                x = left + m * (9 * cell + 13) + column * cell
+                x = left + m * (len(OPERATIONS) * cell + 13) + column * cell
                 workload = cells.get((scenario, storage, operation))
                 if workload is None:
                     card.raw(
@@ -322,15 +355,69 @@ def atlas(workloads: list[Workload]) -> str:
                     f'<rect x="{x}" y="{y}" width="{cell - 2}" height="{height - 2}" rx="3" fill="{blend(ratio)}"/>'
                 )
                 label = f"{ratio:.0f}" if ratio >= 9.95 else f"{ratio:.1f}"
-                card.text(x + cell / 2 - 1, y + 14.5, label, 11.5, anchor="middle", weight=600)
+                card.text(x + cell / 2 - 1, y + 14.5, label, 11, anchor="middle", weight=600)
         y += height
     footer(card, y + 36)
     return card.svg()
 
 
+def memory(workloads: list[Workload]) -> str:
+    """What the low-memory settings save, and what that costs."""
+    workloads = [w for w in workloads if LOW in w.low]
+
+    def rivals(w: Workload, metric: int) -> float:
+        others = [r for r in (*w.results.values(), *w.low.values()) if r.config not in (DISCO, LOW)]
+        return min(r.values[metric] for r in others)
+
+    panels: list[tuple[str, str, Callable[[Workload], float]]] = [
+        ("Memory, against the leanest rival", "leaner", lambda w: w.low[LOW].values[2] / rivals(w, 2)),
+        ("Memory, against the defaults", "leaner", lambda w: w.low[LOW].values[2] / w.results[DISCO].values[2]),
+        ("Time, against the defaults", "faster", lambda w: w.low[LOW].values[0] / w.results[DISCO].values[0]),
+        ("Time, against the fastest rival", "faster", lambda w: w.low[LOW].values[0] / rivals(w, 0)),
+    ]
+    least = sum(panels[0][2](w) <= 1 for w in workloads)
+    title = f"Low memory: the leanest in {least} of {len(workloads)}"
+    row, left, top, width, pitch = 48, 150, 218, 236, 262
+    bottom = top + len(OPERATIONS) * row
+    card = Card(1200, bottom + 110, title, "Memory and time of disco-parquet's low-memory settings per task", FONT)
+    header(
+        card,
+        title,
+        "disco-parquet with its low-memory settings. Each dot is one workload, the bar is the median of the task. Left is better.",
+        "Rivals include PyArrow with a single CPU and the system's allocator, where it was measured.",
+    )
+    at = axis(-4, 4, width, 6)
+    for row_index, name in enumerate(OPERATIONS.values()):
+        card.text(left - 16, top + row_index * row + row / 2 + 5, name, 15, weight=600, anchor="end")
+    for panel, (name, better, ratio) in enumerate(panels):
+        x0 = left + panel * pitch
+        card.text(x0, top - 58, name, 15, weight=700)
+        wins = sum(ratio(w) <= 1 for w in workloads)
+        card.text(x0, top - 38, f"{better} in {wins} of {len(workloads)}", 13, MUTED)
+        for tick in range(-4, 5, 2):
+            x = x0 + at(2.0**tick)
+            card.raw(f'<path d="M{x:.1f} {top - 6}V{bottom}" stroke="{"#5d7396" if tick == 0 else "#22304d"}"/>')
+            card.text(x, top - 13, times(2.0**tick), 12, MUTED, anchor="middle")
+        for row_index, operation in enumerate(OPERATIONS):
+            values = sorted(ratio(w) for w in workloads if w.operation == operation)
+            if not values:
+                continue
+            y = top + row_index * row + row / 2
+            for index, value in enumerate(values):
+                color = COLORS[DISCO] if value <= 1 else COLORS["pyarrow"]
+                offset = (index % 5 - 2) * 6
+                card.raw(
+                    f'<circle cx="{x0 + at(value):.1f}" cy="{y + offset:.1f}" r="3.6" fill="{color}" opacity=".8"/>'
+                )
+            x = x0 + at(median(values))
+            card.raw(f'<path d="M{x:.1f} {y - 19}V{y + 19}" stroke="white" stroke-width="2.5" stroke-linecap="round"/>')
+    footer(card, bottom + 50)
+    return card.svg()
+
+
 def sweeps(workloads: list[Workload]) -> str:
     """How the libraries respond to distance, cores and the layout of the file."""
-    by = {(w.scenario, w.operation, w.storage): w.results for w in workloads}
+    by = {(w.scenario, w.operation, w.storage): w.results | w.low for w in workloads}
     far, near = "s3+20ms", "s3"
     panels: list[tuple[str, str, list[tuple[str, dict[str, Result]]]]] = [
         (
@@ -340,6 +427,15 @@ def sweeps(workloads: list[Workload]) -> str:
                 ("0 ms", by["core", "read_file", near]),
                 ("20 ms", by["core", "read_file", far]),
                 ("100 ms", by["far-away", "read_file", "s3+100ms"]),
+            ],
+        ),
+        (
+            "Read a Python file object",
+            "Time per call",
+            [
+                ("0 ms", by["core", "read_file", "pyfile"]),
+                ("5 ms", by["slow-files", "read_file", "pyfile+5ms"]),
+                ("20 ms", by["slow-files", "read_file", "pyfile+20ms"]),
             ],
         ),
         (
@@ -361,18 +457,23 @@ def sweeps(workloads: list[Workload]) -> str:
             ],
         ),
     ]
-    title = "Latency, cores and row groups"
+    title = "Latency, slow files, cores and row groups"
     card = Card(1200, 960, title, "Time, CPU and memory over latency, CPUs and row group size", FONT)
-    header(card, title, "Three sweeps over the environment and the input. Lower is better everywhere.")
+    header(
+        card,
+        title,
+        "Four sweeps over the environment and the input. Lower is better everywhere. Dashed: disco-parquet, low memory.",
+    )
     legend(card, 778, 72)
-    width, height, left, top = 290, 180, 90, 190
+    width, height, left, top = 212, 180, 90, 190
     units = (1000, 1000, 1)
     for column, (name, axis, steps) in enumerate(panels):
-        x0 = left + column * 372
+        x0 = left + column * 280
         card.text(x0, top - 38, name, 19, weight=700)
         for m, metric in enumerate(METRICS):
             y0 = top + m * (height + 42)
-            most = max(r.values[m] * units[m] for _, results in steps for r in results.values())
+            shown = [*NAMES, LOW]
+            most = max(r[library].values[m] * units[m] for _, r in steps for library in shown if library in r)
             step = next(s * 10**e for e in range(6) for s in (1, 2, 5) if s * 10**e * 4 >= most)
             for tick in range(5):
                 y = y0 + height - tick * height / 4 * 1.0
@@ -380,7 +481,7 @@ def sweeps(workloads: list[Workload]) -> str:
                 card.text(x0 - 8, y + 4, f"{tick * step:,}", 12, MUTED, anchor="end")
             card.text(x0, y0 - 8, f"{metric}, {'MiB' if m == 2 else 'ms'}", 13, MUTED, 600)
             xs = [x0 + 30 + index * (width - 60) / (len(steps) - 1) for index in range(len(steps))]
-            for library in reversed(NAMES):
+            for library in reversed(shown):
                 values = [
                     (x, r[library].values[m] * units[m]) for x, (_, r) in zip(xs, steps, strict=True) if library in r
                 ]
@@ -388,6 +489,10 @@ def sweeps(workloads: list[Workload]) -> str:
                 if not points:
                     continue
                 path = "L".join(f"{x:.1f} {y:.1f}" for x, y in points)
+                if library == LOW:
+                    dashed = 'stroke-width="2" stroke-dasharray="5 4"'
+                    card.raw(f'<path d="M{path}" fill="none" stroke="{GLOW}" {dashed}/>')
+                    continue
                 card.raw(
                     f'<path d="M{path}" fill="none" stroke="{COLORS[library]}" stroke-width="{3 if library == DISCO else 2}" stroke-linejoin="round"/>'
                 )
@@ -411,7 +516,7 @@ def progress(data: dict[str, Any]) -> str:
         return float(median(trial[metric] for trial in versions[label][case]))
 
     title = f"{len(labels) - 1} pull requests later"
-    row, left, top, width = 30, 280, 190, 275
+    row, left, top, width = 22, 290, 190, 272
     height = top + len(cases) * row + 100
     card = Card(1200, height, title, "Time, CPU and memory of disco-parquet versions relative to the first", FONT)
     header(
@@ -420,7 +525,9 @@ def progress(data: dict[str, Any]) -> str:
         f"Each line runs from {labels[0]} (hollow) to {labels[-1]} (filled), relative to where it started. Left is better.",
     )
     at = axis(-3.5, 1.5, width)
-    places = {f"{n}/{o}/{s}/{DISCO}": Workload(n, o, s, {}) for n in SCENARIOS for s in STORAGES for o in OPERATIONS}
+    places = {
+        f"{n}/{o}/{s}/{DISCO}": Workload(n, o, s, {}, {}) for n in SCENARIOS for s in STORAGES for o in OPERATIONS
+    }
     for panel, (metric, name) in enumerate(
         (("wall_s", "Wall time"), ("cpu_s", "CPU time"), ("peak_mib", "Peak memory"))
     ):
@@ -503,16 +610,22 @@ def summary(workloads: list[Workload]) -> str:
         "",
         "## All workloads",
         "",
-        "| Workload | Library | Wall ms | CPU ms | Peak MiB | Frontier |",
-        "|---|---|---:|---:|---:|---|",
+        "The frontier is that of the defaults, without the configurations for less memory.",
+        "",
+        "| Workload | Library | Wall ms | First batch ms | CPU ms | Peak MiB | Frontier |",
+        "|---|---|---:|---:|---:|---:|---|",
     ]
+    names = NAMES | LOW_NAMES
     for w in workloads:
-        for library in (name for name in NAMES if name in w.results):
-            result = w.results[library]
+        results = w.results | w.low
+        for library in (name for name in names if name in results):
+            result = results[library]
             wall_s, cpu_s, peak = result.values
-            on = "yes" if frontier(result, list(w.results.values())) else ""
+            first = f"{result.stats['first_batch_s'] * 1000:,.1f}" if "first_batch_s" in result.stats else ""
+            on = "yes" if library in NAMES and frontier(result, list(w.results.values())) else ""
             lines.append(
-                f"| {place(w)} | {NAMES[library]} | {wall_s * 1000:,.1f} | {cpu_s * 1000:,.1f} | {peak:,.1f} | {on} |"
+                f"| {place(w)} | {names[library]} | {wall_s * 1000:,.1f} | {first} | {cpu_s * 1000:,.1f} "
+                f"| {peak:,.1f} | {on} |"
             )
     return "\n".join([*lines, ""])
 
@@ -525,8 +638,8 @@ def place(w: Workload) -> str:
 def main(root: Path) -> None:
     data = json.loads((root / "results.json").read_text())
     workloads = load(data)
-    for name, draw in (("constellation", constellation), ("wall", wall), ("atlas", atlas), ("sweeps", sweeps)):
-        (root / f"{name}.svg").write_text(draw(workloads))
+    for draw in (constellation, wall, atlas, memory, sweeps):
+        (root / f"{draw.__name__}.svg").write_text(draw(workloads))
     if "versions_measured" in data:
         (root / "progress.svg").write_text(progress(data))
     (root / "tables.md").write_text(summary(workloads))

@@ -1,4 +1,4 @@
-# Benchmarks: disco-parquet vs. pyarrow vs. arro3
+# Benchmarks: disco-parquet vs. PyArrow vs. arro3 vs. DuckDB
 
 [![disco-parquet is on the time/CPU/memory frontier in every workload measured](runs/2026-12-22/constellation.svg)](runs/2026-12-22/README.md)
 
@@ -6,8 +6,8 @@
 · [Earlier report, with the controls behind the harness](runs/2026-12-21/README.md)
 
 `python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
-writing Parquet with disco-parquet, [pyarrow](https://arrow.apache.org/docs/python/parquet.html) and
-[arro3](https://kylebarron.dev/arro3/) on several kinds of storage, and writes a Markdown report and
+writing Parquet with disco-parquet, [pyarrow](https://arrow.apache.org/docs/python/parquet.html),
+[arro3](https://kylebarron.dev/arro3/) and [DuckDB](https://duckdb.org/docs/stable/clients/python/overview) on several kinds of storage, and writes a Markdown report and
 the raw measurements to `benchmarks/results/`.
 
 ```sh
@@ -55,6 +55,7 @@ columns and a float column with nulls. pyarrow writes it, snappy-compressed, as:
 | `read_row_group` | read the last row group |
 | `read_dataset` | read the dataset of large files into one table |
 | `read_small_files` | read the dataset of small files into one table |
+| `stream_dataset` | iterate over the record batches of the dataset of large files |
 | `write_file` | write the table to one file |
 | `write_dataset` | write the table as `--dataset-files` files |
 
@@ -65,6 +66,8 @@ columns and a float column with nulls. pyarrow writes it, snappy-compressed, as:
 | `local` | a file path |
 | `memory` | the file's bytes, already in memory (`bytes` / `pyarrow.BufferReader`) |
 | `bytesio` | an `io.BytesIO` |
+| `file` | a file from `open()` |
+| `pipe` | a pipe, which cannot seek: libraries that have to are given its contents in a `BytesIO` |
 | `pyfile` | a file object implemented in Python, so every read or write runs Python code |
 | `pyfile+Nms` | the same, sleeping N ms per call, like a file-like over a network (`--pyfile-delay-ms`) |
 | `http` | a local HTTP server with range requests and keep-alive |
@@ -81,24 +84,34 @@ Compression is Snappy. The requested row group is `--row-group-size` rows (cappe
 per output file for dataset writes); streaming batches are `--batch-size` rows. The benchmark
 times opening a new remote client as well as opening the file. The servers and proxies persist.
 
+Every library does every task it can do with a few plain calls, as its users would write them, all in
+[cases.py](cases.py).
+
 - **pyarrow:**
-  - `pyarrow.parquet.read_table` / `ParquetFile` / `write_table`, and `pyarrow.dataset.write_dataset`.
+  - `pyarrow.parquet.read_table` / `ParquetFile` / `write_table`, and `pyarrow.dataset`.
   - S3 goes through `pyarrow.fs.S3FileSystem`.
   - HTTP goes through fsspec's `HTTPFileSystem`, which is what pyarrow's documentation points to,
     since pyarrow has no HTTP filesystem of its own.
 - **arro3:**
   - `arro3.io.read_parquet` / `write_parquet`, and `read_parquet_async` with an `arro3.io.store`
     store for whole files from HTTP and S3.
-  - Local, memory and Python file-like cases use the public APIs directly. `pyfile` is the same
-    instrumented binary object for all competitors, not a wrapper around a remote store.
-  - Streaming from HTTP/S3 goes through `obstore.open_reader`, since arro3 reads remote files
-    only whole: a third-party adapter, as fsspec is for pyarrow's HTTP.
-  - Nothing written in the harness stands in for a missing API: no dataset loop,
-    schema-as-metadata, seekable S3 writer, projection or row-group benchmark for arro3.
+  - Streams from HTTP and S3 go through `obstore.open_reader`, since arro3 reads remote files only
+    whole. Files for S3 are encoded in memory and uploaded with `obstore.put`.
+  - It cannot select columns, so reading 2 of them reads all and drops the others. Metadata is the
+    schema only.
+  - It has no datasets: files are read from a thread pool, or at once with `asyncio.gather` from S3,
+    and streamed and written one after another.
+  - Not included: row groups, which it cannot select.
 - **DuckDB:**
   - `read_parquet` to an Arrow table or a `RecordBatchReader`, and `COPY ... TO` for writing.
-  - Local files only: S3 needs an extension that DuckDB downloads at run time. Its cache of file
-    contents is off, as every run stands for a first read.
+  - HTTP and S3 go through its `httpfs` extension, with the connection made inside the timed code.
+    DuckDB downloads the extension once; without it, those cases fail.
+  - Its cache of file contents is off, as every run stands for a first read.
+  - Metadata is a `count(*)`, which only reads the footer. A row group is selected by the range of
+    its `file_row_number`.
+  - File objects are registered with fsspec by DuckDB, which also writes to a `BytesIO` through
+    fsspec's memory filesystem.
+  - Not included: writing to other file objects, and row groups of file objects.
 - **disco-parquet:**
   - `ParquetFile`, `ParquetDataset`, `ParquetFileWriter` and `ParquetDatasetWriter`, with
     `storage_options` for HTTP and S3.
@@ -110,14 +123,32 @@ Besides each library's defaults, some other configurations are libraries of thei
 | `pyarrow-system` | `pyarrow.set_memory_pool(pyarrow.system_memory_pool())` (the default pool is mimalloc) |
 | `pyarrow-jemalloc` | the jemalloc pool |
 | `pyarrow-lowmem` | the system pool and `pyarrow.set_cpu_count(1)` |
-| `disco-parquet-lowmem` | every argument that trades speed for memory at its lowest: one I/O operation and no read-ahead, one file encoded and one part uploaded at once |
+| `disco-parquet-lowmem` | the settings below |
+
+### disco-parquet for less memory
+
+`disco-parquet-lowmem` uses the arguments that save most of the memory without giving up an order of
+magnitude of speed:
+
+| class | source | arguments | why |
+|---|---|---|---|
+| `ParquetFile` | local, file objects | `max_concurrent_io_ops=1`, `read_ahead_batches=0`, `read_ahead_bytes=0` | one column is decoded at a time, and nothing before it is asked for |
+| `ParquetFile` | HTTP, S3 | `read_ahead_bytes=8 MiB` | with 0, small row groups are fetched one by one: 1.5 s instead of 0.5 s at 20 ms, for 6 MiB less |
+| `ParquetDataset` | local | `prefetch_files=0`, `read_ahead_batches=0` | no file is opened before it is needed |
+| `ParquetDataset` | S3 | `prefetch_files=0`, `read_ahead_bytes=8 MiB`, `max_concurrent_io_ops=32` | with 1, 100 small files took 2.1 s instead of 0.1 s at 20 ms, for 5 MiB less |
+| `ParquetFileWriter` | all | `max_concurrent_io_ops=1` | one part is uploaded at a time |
+| `ParquetDatasetWriter` | all | `max_concurrent_io_ops=1`, `max_concurrent_files=1` | one file is encoded at a time |
+
+Setting everything to its lowest is no good alternative: reading a whole file from S3 with a single
+request at a time takes 2.3 times as long and more memory, not less.
 
 ## Plots
 
 `python -m benchmarks.frontier RUN_DIRECTORY` measures every scenario of the
-[216-workload report](runs/2026-12-22/README.md) (about an hour), and
+[report](runs/2026-12-23/README.md) (about two and a half hours), or only those named after it, and
 `python -m benchmarks.plot_frontier RUN_DIRECTORY` draws its charts and tables. The scenarios vary
-what `--table` (mixed, wide, text, nested), `--row-group-size`, `--cpus` and `--rtt-ms` set.
+what `--table` (mixed, wide, text, nested), `--rows`, `--row-group-size`, `--cpus`, `--rtt-ms`,
+`--pyfile-delay-ms` and `--busy` (another Python thread that never pauses) set.
 
 `python -m benchmarks.plot runs/2026-12-21` regenerates the five annotated SVGs and the full
 table from the audit's `results.json` and `controls.json`. No plotting dependency is needed.
