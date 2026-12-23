@@ -1,7 +1,7 @@
 //! A local stand-in for [`arrow::pyarrow::PyArrowType`] that states its Python types precisely.
 //!
 //! arrow-rs puts `INPUT_TYPE`/`OUTPUT_TYPE` on its pyarrow conversions, and this forwards them, with
-//! two corrections:
+//! three corrections:
 //!
 //! - **Input also accepts the PyCapsule protocols.** `from_pyarrow_bound` prefers
 //!   `__arrow_c_schema__` / `__arrow_c_array__` / `__arrow_c_stream__` over the pyarrow-specific
@@ -13,18 +13,36 @@
 //!   (`disallow_any_generics`). This writes `Array[Scalar[DataType]]`, the widest type that is
 //!   still checked, and exactly what a bare `Array` would mean if `pyarrow-stubs` gave the type
 //!   variable a default the way it already does for `Field`. Once it does, this override goes.
+//! - **Batches and tables cross in as few calls as possible.** Each call into pyarrow that releases
+//!   the GIL waits for it afterwards, up to 5 ms if another Python thread is busy. arrow-rs wraps
+//!   every batch, also those of a table, in a stream of its own, which takes two such calls.
 
-use arrow::array::{ArrayData, RecordBatch};
+use crate::errors::IntoPyResult;
+use arrow::array::{
+    Array, ArrayData, RecordBatch, RecordBatchIterator, RecordBatchReader, StructArray,
+};
 use arrow::datatypes::{Field, Schema};
+use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use arrow::pyarrow::{FromPyArrow, IntoPyArrow, Table};
+use disco_parquet_core::errors::DiscoParquetError;
 #[cfg(feature = "experimental-inspect")]
 use pyo3::inspect::PyStaticExpr;
-use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyResult, Python};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyAnyMethods, PyType};
+use pyo3::{
+    Borrowed, Bound, FromPyObject, IntoPyObject, Py, PyAny, PyErr, PyResult, Python, intern,
+};
+
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 
 /// The Python types an arrow-rs type converts from and to.
 pub trait ArrowPyType: FromPyArrow + IntoPyArrow {
+    /// Convert to the pyarrow object.
+    fn export(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        self.into_pyarrow(py)
+    }
+
     /// The pyarrow type accepted on input. Defaults to what arrow-rs says.
     #[cfg(feature = "experimental-inspect")]
     const PYARROW_INPUT: PyStaticExpr = <Self as FromPyArrow>::INPUT_TYPE;
@@ -55,11 +73,35 @@ impl ArrowPyType for Field {
 }
 
 impl ArrowPyType for RecordBatch {
+    fn export(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        let mut schema = FFI_ArrowSchema::try_from(self.schema_ref().as_ref())
+            .map_err(DiscoParquetError::from)
+            .into_py()?;
+        let mut array = FFI_ArrowArray::new(&StructArray::from(self).into_data());
+        // pyarrow moves both out of these structs, which then have nothing left to release.
+        CLASS.import(py, "pyarrow", "RecordBatch")?.call_method1(
+            intern!(py, "_import_from_c"),
+            (&raw mut array as usize, &raw mut schema as usize),
+        )
+    }
+
     #[cfg(feature = "experimental-inspect")]
     const PROTOCOL: PyStaticExpr = protocol!("ArrowArrayExportable");
 }
 
 impl ArrowPyType for Table {
+    fn export(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        let (batches, schema) = self.into_inner();
+        let reader: Box<dyn RecordBatchReader + Send> = Box::new(RecordBatchIterator::new(
+            batches.into_iter().map(Ok),
+            schema,
+        ));
+        reader
+            .into_pyarrow(py)?
+            .call_method0(intern!(py, "read_all"))
+    }
+
     #[cfg(feature = "experimental-inspect")]
     const PROTOCOL: PyStaticExpr = protocol!("ArrowStreamExportable");
 }
@@ -117,6 +159,6 @@ impl<'py, T: ArrowPyType> IntoPyObject<'py> for PyArrow<T> {
     const OUTPUT_TYPE: PyStaticExpr = <T as ArrowPyType>::PYARROW_OUTPUT;
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-        self.0.into_pyarrow(py)
+        self.0.export(py)
     }
 }
