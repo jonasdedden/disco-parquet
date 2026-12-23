@@ -118,23 +118,27 @@ struct FilePlan {
 }
 
 impl FilePlan {
-    /// Read part `index` of a local file or a reader on the current thread.
-    fn read_part_blocking(&self, index: usize) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        let part = Arc::clone(&self.parts[index]);
-        let metadata = &self.metadata;
+    /// Set up reading part `index` of a local file or a reader. The data of a reader is read `now`,
+    /// or by whoever takes the batches.
+    fn open_part(
+        &self,
+        index: usize,
+        now: bool,
+    ) -> Result<LocalFileRecordBatchReader, DiscoParquetError> {
+        let (part, metadata) = (Arc::clone(&self.parts[index]), &self.metadata);
         match &self.source {
             PartSource::Local(file) => {
-                LocalFileRecordBatchReader::new(file, metadata, part, self.threads)?
+                LocalFileRecordBatchReader::new(file, metadata, part, self.threads)
             }
             PartSource::Reader(reader) => LocalFileRecordBatchReader::try_from_reader(
                 Arc::clone(reader),
                 metadata,
                 part,
                 self.threads,
-            )?,
+                now,
+            ),
             PartSource::Remote(..) => unreachable!("remote parts are read asynchronously"),
         }
-        .collect()
     }
 
     /// Read part `index` on a thread of the runtime, so that parts decode in parallel.
@@ -143,19 +147,25 @@ impl FilePlan {
         index: usize,
         budget: u64,
     ) -> Result<Vec<RecordBatch>, DiscoParquetError> {
-        let task = if let PartSource::Remote(file, footer) = &self.source {
-            let part = Arc::clone(&self.parts[index]);
-            let mut decoder =
-                ColumnDecoder::remote(file.clone(), footer, &part, self.threads, budget)?;
-            runtime_handle().spawn(async move {
-                let mut batches = Vec::new();
-                while let Some(batch) = decoder.next_batch().await? {
-                    batches.push(batch);
-                }
-                Ok(batches)
-            })
-        } else {
-            spawn_blocking(move || self.read_part_blocking(index))
+        let task = match &self.source {
+            PartSource::Remote(file, footer) => {
+                let part = Arc::clone(&self.parts[index]);
+                let mut decoder =
+                    ColumnDecoder::remote(file.clone(), footer, &part, self.threads, budget)?;
+                runtime_handle().spawn(async move {
+                    let mut batches = Vec::new();
+                    while let Some(batch) = decoder.next_batch().await? {
+                        batches.push(batch);
+                    }
+                    Ok(batches)
+                })
+            }
+            // On this thread, for all others to decode what is there already.
+            PartSource::Reader(_) if self.threads > 1 => {
+                let part = self.open_part(index, true)?;
+                spawn_blocking(move || part.collect())
+            }
+            _ => spawn_blocking(move || self.open_part(index, false)?.collect()),
         };
         AbortOnDropHandle::new(task).await?
     }
@@ -231,12 +241,18 @@ impl ParquetFile {
             }
         };
         let parts = split_row_groups(&metadata, &options, max_parts);
+        let decoders = self.limits.decoders();
+        // Few parts of a caller's source arrive one after another, so each may use all threads.
+        let threads = match source {
+            PartSource::Reader(_) if parts.len() <= decoders => decoders,
+            _ => (decoders / parts.len()).max(1),
+        };
         Ok(FilePlan {
             name: self.path(),
             source,
             metadata,
             options,
-            threads: (self.limits.decoders() / parts.len()).max(1),
+            threads,
             parts: parts.into_iter().map(Arc::new).collect(),
         })
     }
@@ -259,7 +275,7 @@ impl ParquetFile {
         let plan = self.plan(Arc::new(options), 2 * limit)?;
         if plan.parts.len() == 1 && !remote {
             // Nothing to parallelise: skip the runtime.
-            return plan.finish(plan.read_part_blocking(0)?);
+            return plan.finish(plan.open_part(0, false)?.collect::<Result<_, _>>()?);
         }
         let mut result = None;
         let plans = stream::iter([Ok(Arc::new(plan))]);

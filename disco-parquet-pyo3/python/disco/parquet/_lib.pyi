@@ -644,10 +644,11 @@ class ParquetFile:
             store for the lifetime of the process); the file's contents as `bytes`,
             `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
             binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
-            are used in place; other buffers, which could change later, are copied once, here. A
-            seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
-            and the column chunks a read needs, so it must stay open while the `ParquetFile` is
-            used, and its position is moved by every read. A file-like object that cannot seek
+            are used in place, and so is what an `io.BytesIO` holds at this point; other buffers,
+            which could change later, are copied once, here. Any other seekable file-like object is
+            read on demand, as `pyarrow` reads one: only the footer and the column chunks a read
+            needs, so it must stay open while the `ParquetFile` is used, and its position is moved
+            by every read. A file-like object that cannot seek
             is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to

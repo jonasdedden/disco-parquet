@@ -1580,9 +1580,9 @@ dependencies = [
 
 [[package]]
 name = "pyo3-io"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd6c8370e70ffff828f69a5decfa196a45dedb56463a30a0ff961efad8c41b96"
+checksum = "0c4785d1dc28d1ce23210d5d5f1b05748d697f51a0b7a958fa32351a9acaa803"
 dependencies = [
  "libc",
  "pyo3",
