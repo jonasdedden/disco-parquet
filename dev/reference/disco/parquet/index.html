@@ -2198,10 +2198,11 @@ implementing the Arrow PyCapsule interface (see <code>disco.parquet.protocols</c
 store for the lifetime of the process); the file's contents as <code>bytes</code>,
 <code>bytearray</code>, <code>memoryview</code> or any other object supporting the buffer protocol; or a
 binary file-like object such as <code>io.BytesIO</code> or a file opened in <code>"rb"</code> mode. <code>bytes</code>
-are used in place; other buffers, which could change later, are copied once, here. A
-seekable file-like object is read on demand, as <code>pyarrow</code> reads one: only the footer
-and the column chunks a read needs, so it must stay open while the <code>ParquetFile</code> is
-used, and its position is moved by every read. A file-like object that cannot seek
+are used in place, and so is what an <code>io.BytesIO</code> holds at this point; other buffers,
+which could change later, are copied once, here. Any other seekable file-like object is
+read on demand, as <code>pyarrow</code> reads one: only the footer and the column chunks a read
+needs, so it must stay open while the <code>ParquetFile</code> is used, and its position is moved
+by every read. A file-like object that cannot seek
 is read completely, here, from its current position. A text-mode stream or one that cannot be
 read raises <code>TypeError</code>, a closed file <code>ValueError</code>.</p>
               </div>
