@@ -18,10 +18,20 @@ pub trait ReadAt: Send + Sync {
     /// # Errors
     /// When the source cannot be read, or ends before `offset + length`.
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes>;
+
+    /// Whether the file is held in memory. Anything else is only read when its caller asks for
+    /// data, as they may use it for something else, or close it, in between.
+    fn in_memory(&self) -> bool {
+        false
+    }
 }
 
 /// A file held completely in memory. Reads slice the buffer instead of copying it.
 impl ReadAt for Bytes {
+    fn in_memory(&self) -> bool {
+        true
+    }
+
     fn size(&self) -> u64 {
         self.len() as u64
     }

@@ -61,17 +61,34 @@ impl<'py> IntoPyObject<'py> for ArrowCapsule<'py> {
 trait BatchSource: Iterator<Item = Result<RecordBatch, DiscoParquetError>> + Send + 'static {
     /// The schema of the batches the iterator yields, known before the first one is pulled.
     fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError>;
+    /// The next batch if there is no need to wait for it.
+    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>>;
+
+    /// The next batch, for a thread that holds the GIL. Unless the batch is there already, the GIL
+    /// is released to wait for it: tokio workers may need it to log through pyo3-log. Getting it
+    /// back can take 5 ms if another Python thread is busy.
+    fn pull(&mut self, py: Python<'_>) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        self.next_decoded().or_else(|| py.detach(|| self.next()))
+    }
 }
 
 impl BatchSource for FileRecordBatchIterator {
     fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
         self.schema()
     }
+
+    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        self.next_decoded()
+    }
 }
 
 impl BatchSource for DatasetRecordBatchIterator {
     fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
         self.schema()
+    }
+
+    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        self.next_decoded()
     }
 }
 
@@ -82,15 +99,11 @@ enum State<T> {
 }
 
 impl<T: BatchSource> State<T> {
-    /// Pull the next batch with the GIL released, so that tokio workers logging via pyo3-log run.
     fn next(&mut self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
         let Self::Active(iter) = self else {
             return Err(consumed_error());
         };
-        py.detach(|| iter.next())
-            .transpose()
-            .into_py()
-            .map(|b| b.map(PyArrow))
+        iter.pull(py).transpose().into_py().map(|b| b.map(PyArrow))
     }
 
     fn schema(&mut self, py: Python<'_>) -> PyResult<SchemaRef> {
@@ -152,9 +165,7 @@ fn attached_to_python() -> bool {
 
 /// The `RecordBatchReader` behind an exported Arrow stream.
 ///
-/// A consumer may pull from the stream on any thread, with or without the GIL. Pulling can block on
-/// the tokio runtime, whose worker threads may need the GIL to log through pyo3-log, so a pull from
-/// a thread holding the GIL releases it for the duration, like `__next__` does.
+/// A consumer may pull from the stream on any thread, with or without the GIL.
 struct BatchStream<T> {
     iter: T,
     /// The schema of the batches the core iterator yields.
@@ -168,8 +179,7 @@ impl<T: BatchSource> BatchStream<T> {
         if attached_to_python() {
             // SAFETY: the current thread is attached, which is what `assume_attached` requires.
             let py = unsafe { Python::assume_attached() };
-            let iter = &mut self.iter;
-            py.detach(|| iter.next())
+            self.iter.pull(py)
         } else {
             self.iter.next()
         }
