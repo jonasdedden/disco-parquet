@@ -242,8 +242,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `read()`.
 - Reading takes far fewer turns at the GIL, for each of which a busy Python thread makes it wait up
   to 5 ms. A table is handed to pyarrow at once rather than batch by batch, a batch in one call
-  rather than two, and `read_row_batches()` only releases the GIL if the next batch is not decoded
-  yet. Next to a thread that never pauses, reading 16 row groups takes 65 ms instead of 233 ms,
+  rather than two, and `read_row_batches()`, also as an Arrow stream, only releases the GIL if the
+  next batch is not decoded yet. Next to a thread that never pauses, reading 16 row groups takes 65 ms instead of 233 ms,
   streaming them 176 ms instead of 518 ms, and reading 100 small files 27 ms instead of 1158 ms.
 - `read_row_batches()` decodes `bytes` and `io.BytesIO` ahead in the background, as it does local files.
 - Python file objects are read ahead: the calling thread reads the next row group while others decode

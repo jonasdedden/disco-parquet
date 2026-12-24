@@ -32,7 +32,6 @@ use pyo3::types::{PyAnyMethods, PyType};
 use pyo3::{
     Borrowed, Bound, FromPyObject, IntoPyObject, Py, PyAny, PyErr, PyResult, Python, intern,
 };
-
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
 
