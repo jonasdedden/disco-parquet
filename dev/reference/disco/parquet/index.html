@@ -2261,7 +2261,8 @@ different columns of a row group instead, which 1 turns off as well.</p>
             <td>
               <div class="doc-md-description">
                 <p>How many decoded batches <code>read_row_batches()</code> buffers ahead of you.
-Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread alone.</p>
+Defaults to 1, and to 2 for a URL. 0 decodes on your thread alone, unless <code>source</code> is a
+URL. Other file-like objects than <code>io.BytesIO</code> are only read when you ask for a batch.</p>
               </div>
             </td>
             <td>
