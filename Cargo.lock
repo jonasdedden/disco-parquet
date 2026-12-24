@@ -552,6 +552,7 @@ dependencies = [
  "fs-err",
  "futures",
  "log",
+ "mimalloc",
  "object_store",
  "parquet",
  "thiserror",
@@ -569,7 +570,6 @@ dependencies = [
  "bytes",
  "disco-parquet-core",
  "log",
- "mimalloc",
  "object_store",
  "parquet",
  "pyo3",
@@ -1580,12 +1580,11 @@ dependencies = [
 
 [[package]]
 name = "pyo3-io"
-version = "0.1.0"
-source = "git+https://github.com/jonasdedden/pyo3-io?rev=1cc7178dabf8392da4cafff9250d517fd3fb08ba#1cc7178dabf8392da4cafff9250d517fd3fb08ba"
+version = "0.0.0"
+source = "git+https://github.com/jonasdedden/pyo3-io?rev=163f69a5a673571bbf6489739ac1b1fc77ec8cb2#163f69a5a673571bbf6489739ac1b1fc77ec8cb2"
 dependencies = [
  "libc",
  "pyo3",
- "pyo3-build-config",
  "thiserror",
 ]
 

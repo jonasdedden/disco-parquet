@@ -1,21 +1,21 @@
 use crate::errors::DiscoParquetError;
-use crate::parquet::push_reader::{READ_AHEAD_BYTES, Tail, read_remote_footer};
-use crate::parquet::record_data_reader::{FileRecordBatchIterator, ReadOptions};
+use crate::parquet::push_reader::{
+    COPIED_PER_NANOSECOND, MIN_READ, READ_AHEAD_BYTES, Tail, read_remote_footer,
+};
+use crate::parquet::table_reader::{MAX_LOCAL_DECODES, local_decodes};
 use crate::storage::{RemoteFile, store_from_url};
 use crate::utils::fileutils::FileReader;
 use crate::utils::metadata::{FOOTER_PREFETCH, read_footer};
 use crate::utils::read_at::SharedReadAt;
-use crate::utils::retry::{retry_builder, retry_store_error};
+use crate::utils::retry::retry;
 use crate::utils::runtime::block_on;
-use backon::Retryable;
 use bytes::Bytes;
-use fs_err;
-use object_store::ObjectStore;
-use object_store::path::Path as ObjectStorePath;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::file::metadata::PageIndexPolicy;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::OnceCell;
 
 /// Where a `ParquetFile` reads from.
 ///
@@ -23,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 /// - `Remote`: object-store-backed storage (S3, GCS, Azure, HTTP, ...), with row-group read-ahead.
 /// - `Reader`: any other random-access source, such as a buffer in memory or a seekable stream
 ///   supplied by the caller, read on demand with the push decoder.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum FileSource {
     Local(PathBuf),
     Reader {
@@ -31,13 +31,7 @@ pub enum FileSource {
         /// What to show in place of a path, e.g. `"<bytes>"`.
         name: String,
     },
-    Remote {
-        store: Arc<dyn ObjectStore>,
-        /// Path within the store's namespace, e.g. `"part-0.parquet"`.
-        path: String,
-        /// Known file size, for stores that do not support suffix requests.
-        content_length: Option<u64>,
-    },
+    Remote(RemoteFile),
 }
 
 /// Keep the parsed metadata and any useful bytes that arrived with it together. In particular
@@ -46,6 +40,8 @@ pub enum FileSource {
 pub(crate) struct FileFooter {
     pub metadata: ArrowReaderMetadata,
     pub tail: Option<Tail>,
+    /// How long a call to a caller's source took, zero for any other.
+    pub call: Duration,
 }
 
 impl FileFooter {
@@ -56,37 +52,49 @@ impl FileFooter {
             .map_or_else(|| Arc::clone(reader), |tail| Arc::new(tail.data.clone()))
     }
 
-    pub(crate) async fn remote(
-        store: &Arc<dyn ObjectStore>,
-        path: &ObjectStorePath,
-        content_length: Option<u64>,
+    /// How much to read from a caller's source at once: more if its calls are slow, up to `budget`.
+    pub(crate) fn read_size(&self, budget: u64) -> u64 {
+        let copied = self.call.as_nanos() as u64 * COPIED_PER_NANOSECOND;
+        copied.min(budget).max(MIN_READ)
+    }
+
+    async fn remote(
+        RemoteFile { store, path }: &RemoteFile,
         options: ArrowReaderOptions,
     ) -> Result<Self, DiscoParquetError> {
-        let (raw, tail) = (|| read_remote_footer(store, path, content_length, &options))
-            .retry(retry_builder())
-            .when(retry_store_error)
-            .await?;
+        let (raw, tail) = retry(|| read_remote_footer(store, path, &options)).await?;
         Ok(Self {
             metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
             // A second fetch means the whole buffer is metadata, not column data.
             tail: (tail.data.len() as u64 <= FOOTER_PREFETCH).then_some(tail),
+            call: Duration::ZERO,
         })
     }
 }
 
-/// How much a read of a [`ParquetFile`] does and holds at once. The defaults favour speed.
+/// How much a read does and holds at once. The defaults favour speed.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadLimits {
-    /// Row groups [`ParquetFile::read_all`] reads and decodes at once. `None`: up to
+    /// Row groups `read_all` reads and decodes at once, and footers read at once. `None`: up to
     /// [`crate::parquet::table_reader::MAX_LOCAL_DECODES`] for local data,
-    /// [`crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS`] for a remote file.
+    /// [`crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS`] for a remote file and
+    /// [`crate::parquet::constants::DEFAULT_MAX_CONCURRENT_IO_OPS`] for a remote dataset.
     pub max_concurrent_io_ops: Option<usize>,
-    /// Decoded batches iteration buffers ahead of the caller. `None`: 1, and 2 for a remote file.
+    /// Decoded batches iteration buffers ahead of the caller, for every file open. `None`: 1, and
+    /// 2 for a single remote file.
     /// 0 decodes a local file on the caller's thread.
     pub read_ahead_batches: Option<usize>,
-    /// Bytes of upcoming row groups fetched ahead of decoding from a remote file, in addition to
-    /// the row group being decoded.
+    /// Bytes of upcoming row groups fetched ahead of decoding from remote files, shared by the
+    /// files open at once, in addition to the row group each is decoding. Also the most to read at
+    /// once from a caller's source with slow calls, unless a row group is larger.
     pub read_ahead_bytes: u64,
+}
+
+impl ReadLimits {
+    /// How many threads decode a file at once.
+    pub(crate) fn decoders(&self) -> usize {
+        local_decodes(self.max_concurrent_io_ops.unwrap_or(MAX_LOCAL_DECODES))
+    }
 }
 
 impl Default for ReadLimits {
@@ -99,12 +107,12 @@ impl Default for ReadLimits {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ParquetFile {
     pub source: FileSource,
     pub limits: ReadLimits,
-    /// Also shared by remote iterators, which read the footer lazily on a worker.
-    pub(crate) footer: Arc<OnceLock<FileFooter>>,
+    /// Shared with clones, such as the ones iterators read the footer through on a worker.
+    pub(crate) footer: Arc<OnceCell<FileFooter>>,
     /// The URL the file was opened from, if it was, to show as its source.
     url: Option<String>,
 }
@@ -116,26 +124,22 @@ impl ParquetFile {
         if !meta.is_file() {
             return Err(DiscoParquetError::InvalidParquetFileSource(source));
         }
-        Ok(Self {
-            source: FileSource::Local(source),
-            limits: ReadLimits::default(),
-            footer: Arc::default(),
-            url: None,
-        })
+        Ok(Self::from_source(FileSource::Local(source)))
     }
 
-    /// Open a remote Parquet file via an object store.
-    pub fn from_remote(remote: RemoteFile) -> Self {
+    /// The file at `source`, without looking whether there is one.
+    pub(crate) fn from_source(source: FileSource) -> Self {
         Self {
-            source: FileSource::Remote {
-                store: remote.store,
-                path: remote.path,
-                content_length: remote.content_length,
-            },
+            source,
             limits: ReadLimits::default(),
             footer: Arc::default(),
             url: None,
         }
+    }
+
+    /// Open a remote Parquet file via an object store.
+    pub fn from_remote(remote: RemoteFile) -> Self {
+        Self::from_source(FileSource::Remote(remote))
     }
 
     /// Open a Parquet file at a URL: `s3://`, `gs://`, `az://`, `http(s)://`, `file://` or
@@ -147,11 +151,7 @@ impl ParquetFile {
         V: Into<String>,
     {
         let (store, path) = store_from_url(url, storage_options)?;
-        let mut file = Self::from_remote(RemoteFile {
-            store,
-            path: path.to_string(),
-            content_length: None,
-        });
+        let mut file = Self::from_remote(RemoteFile { store, path });
         file.url = Some(url.to_owned());
         Ok(file)
     }
@@ -165,15 +165,10 @@ impl ParquetFile {
     /// Open a Parquet file from any random-access source, read on demand. `name` stands in for
     /// the path wherever one is shown, e.g. `"<file-like>"`.
     pub fn from_reader(reader: SharedReadAt, name: impl Into<String>) -> Self {
-        Self {
-            source: FileSource::Reader {
-                reader,
-                name: name.into(),
-            },
-            limits: ReadLimits::default(),
-            footer: Arc::default(),
-            url: None,
-        }
+        Self::from_source(FileSource::Reader {
+            reader,
+            name: name.into(),
+        })
     }
 
     /// Return the file location as a string.
@@ -184,7 +179,9 @@ impl ParquetFile {
         match &self.source {
             FileSource::Local(path) => path.to_string_lossy().into_owned(),
             FileSource::Reader { name, .. } => name.clone(),
-            FileSource::Remote { path, .. } => self.url.clone().unwrap_or_else(|| path.clone()),
+            FileSource::Remote(remote) => {
+                (self.url.clone()).unwrap_or_else(|| remote.path.to_string())
+            }
         }
     }
 
@@ -201,7 +198,7 @@ impl ParquetFile {
             reader_options = reader_options.with_offset_index_policy(policy);
         }
 
-        self.footer = Arc::new(OnceLock::from(self.load_footer(reader_options)?));
+        self.footer = Arc::new(OnceCell::new_with(Some(self.load_footer(reader_options)?)));
         Ok(())
     }
 
@@ -219,11 +216,27 @@ impl ParquetFile {
     }
 
     pub(crate) fn file_footer(&self) -> Result<&FileFooter, DiscoParquetError> {
-        if let Some(footer) = self.footer.get() {
-            return Ok(footer);
+        match (self.footer.get(), &self.source) {
+            (Some(footer), _) => Ok(footer),
+            (None, FileSource::Remote(_)) => block_on(self.fetch_footer()),
+            (None, _) => Ok(self.keep_footer(self.load_footer(ArrowReaderOptions::default())?)),
         }
-        let footer = self.load_footer(ArrowReaderOptions::default())?;
-        Ok(self.footer.get_or_init(|| footer))
+    }
+
+    /// [`Self::file_footer`] without blocking a remote file's caller: whoever asks first reads it.
+    pub(crate) async fn fetch_footer(&self) -> Result<&FileFooter, DiscoParquetError> {
+        let FileSource::Remote(remote) = &self.source else {
+            return self.file_footer();
+        };
+        self.footer
+            .get_or_try_init(|| FileFooter::remote(remote, ArrowReaderOptions::default()))
+            .await
+    }
+
+    /// Cache `footer`, unless another thread was faster.
+    pub(crate) fn keep_footer(&self, footer: FileFooter) -> &FileFooter {
+        let _ = self.footer.set(footer);
+        self.footer.get().expect("just set, or set before")
     }
 
     fn load_footer(&self, options: ArrowReaderOptions) -> Result<FileFooter, DiscoParquetError> {
@@ -231,39 +244,24 @@ impl ParquetFile {
             FileSource::Local(path) => Ok(FileFooter {
                 metadata: ArrowReaderMetadata::load(&FileReader::new(path.clone())?, options)?,
                 tail: None,
+                call: Duration::ZERO,
             }),
             FileSource::Reader { reader, .. } => {
-                let (raw, data) = read_footer(reader, &options)?;
+                let (raw, data, call) = read_footer(reader, &options)?;
                 Ok(FileFooter {
                     metadata: ArrowReaderMetadata::try_new(Arc::new(raw), options)?,
                     tail: data.map(|data| Tail { start: 0, data }),
+                    call,
                 })
             }
-            FileSource::Remote {
-                store,
-                path,
-                content_length,
-            } => block_on(FileFooter::remote(
-                store,
-                &ObjectStorePath::from(path.as_str()),
-                *content_length,
-                options,
-            )),
+            FileSource::Remote(remote) => block_on(FileFooter::remote(remote, options)),
         }
-    }
-
-    pub fn iter_row_batches(
-        &self,
-        options: ReadOptions,
-    ) -> Result<FileRecordBatchIterator, DiscoParquetError> {
-        self.init_row_batch_iterator(Arc::new(options))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::ParquetFile;
-    use crate::parquet::constants::{DEFAULT_PREFETCH_FILES, DEFAULT_READ_AHEAD_BATCHES};
     use crate::parquet::parquet_dataset::ParquetDataset;
     use crate::parquet::record_data_reader::ReadOptions;
     use crate::storage::store_from_url;
@@ -311,16 +309,8 @@ mod tests {
         assert_eq!(file.path(), "memory:///core-test-ds/a.parquet");
         assert_eq!(num_rows(&file), 2);
 
-        let dataset = ParquetDataset::from_url(
-            "memory:///core-test-ds",
-            NO_OPTIONS,
-            4,
-            None,
-            None,
-            DEFAULT_PREFETCH_FILES,
-            DEFAULT_READ_AHEAD_BATCHES,
-        )
-        .unwrap();
+        let dataset =
+            ParquetDataset::from_url("memory:///core-test-ds", NO_OPTIONS, None, None).unwrap();
         assert_eq!(dataset.num_files().unwrap(), 2);
         assert_eq!(dataset.path(), "memory:///core-test-ds");
         assert_eq!(
@@ -331,11 +321,8 @@ mod tests {
         let excluded = ParquetDataset::from_url(
             "memory:///core-test-ds",
             NO_OPTIONS,
-            4,
             Some(vec!["a.parquet".to_owned()]),
             None,
-            DEFAULT_PREFETCH_FILES,
-            DEFAULT_READ_AHEAD_BATCHES,
         )
         .unwrap();
         assert_eq!(excluded.relative_files().unwrap(), ["b.parquet"]);
@@ -344,15 +331,8 @@ mod tests {
 
     #[test]
     fn dataset_over_http_is_rejected() {
-        let result = ParquetDataset::from_url(
-            "https://example.com/dataset/",
-            NO_OPTIONS,
-            4,
-            None,
-            None,
-            DEFAULT_PREFETCH_FILES,
-            DEFAULT_READ_AHEAD_BATCHES,
-        );
+        let result =
+            ParquetDataset::from_url("https://example.com/dataset/", NO_OPTIONS, None, None);
         assert!(result.is_err());
     }
 
@@ -381,16 +361,9 @@ mod tests {
                 ..ThrottleConfig::default()
             },
         );
-        let dataset = ParquetDataset::from_remote(
-            Arc::new(store),
-            String::from("slow/"),
-            max_concurrent_io_ops,
-            None,
-            None,
-            DEFAULT_PREFETCH_FILES,
-            DEFAULT_READ_AHEAD_BATCHES,
-        )
-        .unwrap();
+        let mut dataset =
+            ParquetDataset::from_remote(Arc::new(store), String::from("slow/"), None, None);
+        dataset.limits.max_concurrent_io_ops = Some(max_concurrent_io_ops);
         let start = Instant::now();
         let read = dataset.read_all(&ReadOptions::default()).unwrap();
         let elapsed = start.elapsed();

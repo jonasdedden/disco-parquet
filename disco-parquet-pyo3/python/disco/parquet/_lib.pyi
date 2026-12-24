@@ -3,8 +3,8 @@
 as well as Parquet datasets (directories of parquet files).
 
 This package is written in pure Rust, and its main intention is to be as small as possible in
-terms of resource footprint, specifically RAM consumption. Performance is only of
-second-highest importance as we're mostly single-threaded right now.
+terms of resource footprint, specifically RAM consumption. Performance comes
+second.
 
 While we right now are hardcoded to `pyarrow.RecordBatch` as our main means for input
 and output interactions with Python, in the long term we aim to support the general PyCapsule
@@ -448,8 +448,8 @@ class ParquetDatasetWriter:
     the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
     multiple `.write_batch` calls.
 
-    Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
-    produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+    Part files are encoded and uploaded in the background while you produce the next batches, up to
+    `max_concurrent_files` at once. A failure while encoding or writing a file, such as a full disk, is
     therefore raised by a later `.write_batch` or by `.close()`.
 
     Finalizing the writer can lead to the last row group and/or file having less than expected rows,
@@ -516,6 +516,8 @@ class ParquetDatasetWriter:
         dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
             defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
             deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+            A column whose values hardly repeat in the first rows of a row group gets no dictionary
+            there, as that would only add to the file.
         coerce_types: Should the writer coerce types to parquet native types.
             - Leaving this option the default `false` will ensure the exact same data
               written to parquet using this library will be read.
@@ -547,9 +549,9 @@ class ParquetDatasetWriter:
             `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
             sidecar is only written once every part file has been finalised successfully, so a
             failed write leaves none behind.
-        max_concurrent_files: How many part files to encode at once, each on a thread of its own and
-            each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
-            write faster on enough cores.
+        max_concurrent_files: How many part files may be open at once. At most two of them are encoded,
+            each holding a row group in progress, and the others complete their uploads. Defaults to
+            4; 1 takes the least memory, and more help over slow connections.
         max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
             an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
             save memory on fast networks; higher values help over slow, long-distance links.
@@ -642,10 +644,11 @@ class ParquetFile:
             store for the lifetime of the process); the file's contents as `bytes`,
             `bytearray`, `memoryview` or any other object supporting the buffer protocol; or a
             binary file-like object such as `io.BytesIO` or a file opened in `"rb"` mode. `bytes`
-            are used in place; other buffers, which could change later, are copied once, here. A
-            seekable file-like object is read on demand, as `pyarrow` reads one: only the footer
-            and the column chunks a read needs, so it must stay open while the `ParquetFile` is
-            used, and its position is moved by every read. A file-like object that cannot seek
+            are used in place, and so is what an `io.BytesIO` holds at this point; other buffers,
+            which could change later, are copied once, here. Any other seekable file-like object is
+            read on demand, as `pyarrow` reads one: only the footer and the column chunks a read
+            needs, so it must stay open while the `ParquetFile` is used, and its position is moved
+            by every read. A file-like object that cannot seek
             is read completely, here, from its current position. A text-mode stream or one that cannot be
             read raises `TypeError`, a closed file `ValueError`.
         storage_options: Options for the object store of a URL `source`, passed to
@@ -656,10 +659,15 @@ class ParquetFile:
         max_concurrent_io_ops: How many row groups `read()` reads and decodes at once, each holding
             its share of memory while it is decoded. Defaults to 4 for a local file (also the most
             it uses) and to 8 for a URL; 1 reads one row group after another.
+            With fewer row groups than that, and in `read_row_batches()`, up to 4 threads decode
+            different columns of a row group instead, which 1 turns off as well.
         read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
-            Defaults to 1, and to 2 for a URL. 0 decodes a local file on your thread.
+            Defaults to 1, and to 2 for a URL. 0 decodes on your thread alone, unless `source` is a
+            URL. Other file-like objects than `io.BytesIO` are only read when you ask for a batch.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
-            current one is decoded, in addition to that row group. Defaults to 64 MiB.
+            current one is decoded, in addition to that row group. Defaults to 64 MiB. It is also the
+            most that small row groups are joined to, to read them from a file-like object at once: the
+            slower its calls, the more, and 4 MiB if they are fast.
     """
     def __new__(cls, /, source: str | PathLike[str] | Buffer | SupportsRead[bytes], *, storage_options: dict[str, str] | None = None, max_concurrent_io_ops: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetFile: ...
     def __repr__(self, /) -> str: ...
@@ -878,6 +886,8 @@ class ParquetFileWriter:
         dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
             defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
             deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+            A column whose values hardly repeat in the first rows of a row group gets no dictionary
+            there, as that would only add to the file.
         coerce_types: Should the writer coerce types to parquet native types.
             - Leaving this option the default `false` will ensure the exact same data
               written to parquet using this library will be read.

@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreScheme};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use url::Url;
 
 /// The one store every `memory://` URL resolves to.
@@ -12,14 +12,21 @@ use url::Url;
 /// one store for the whole process makes it behave like a scratch filesystem instead.
 static SHARED_MEMORY_STORE: LazyLock<Arc<InMemory>> = LazyLock::new(|| Arc::new(InMemory::new()));
 
-/// A reference to a single file on a remote (object-storage) backend.
-///
-/// `content_length` is optional at construction time; when `None` the reader will
-/// issue an extra `HEAD` call to determine the file size before opening it.
+/// The process (a forked child can't share its parent's connections), the URL up to the path (for
+/// `https://` up to the first directory, which can be the bucket) and the options a store is built
+/// from.
+type StoreKey = (u32, String, Vec<(String, String)>);
+
+/// The [`MAX_STORES`] stores built last. Building one reads every system certificate, and a new one
+/// has no connections yet, so the next file of a bucket reuses the store of the previous one.
+static STORES: Mutex<Vec<(StoreKey, Arc<dyn ObjectStore>)>> = Mutex::new(Vec::new());
+const MAX_STORES: usize = 16;
+
+/// A single file on a remote (object-storage) backend.
+#[derive(Clone, Debug)]
 pub struct RemoteFile {
     pub store: Arc<dyn ObjectStore>,
-    pub path: String,
-    pub content_length: Option<u64>,
+    pub path: Path,
 }
 
 /// Whether `source` is a URL (`scheme://...`) rather than a local path.
@@ -68,7 +75,9 @@ pub fn relative_key(prefix: &str, key: &str) -> String {
 /// Supports every scheme `object_store` was built with: `s3://`, `gs://`, `az://`/`abfs[s]://`,
 /// `http[s]://`, `file://` and `memory://`. `storage_options` are passed straight to the store's
 /// builder (e.g. `aws_region`, `aws_endpoint`, `google_service_account`); credentials not given
-/// there are read from the environment, as `object_store`'s builders do.
+/// there are read from the environment variables starting with `AWS_`, `AZURE_` and `GOOGLE_`.
+///
+/// The same host, options and environment give the same store, and with it its open connections.
 ///
 /// All `memory://` URLs share one process-wide in-memory store, so data written to a `memory://`
 /// URL can be read back through another one.
@@ -91,13 +100,51 @@ where
         let store: Arc<dyn ObjectStore> = Arc::<InMemory>::clone(&SHARED_MEMORY_STORE);
         return Ok((store, path));
     }
-    let (store, path) = object_store::parse_url_opts(&parsed, storage_options)?;
-    Ok((Arc::from(store), path))
+    let mut explicit: Vec<(String, String)> = storage_options
+        .into_iter()
+        .map(|(key, value)| (key.as_ref().to_ascii_lowercase(), value.into()))
+        .collect();
+    explicit.sort_unstable();
+    let own_key = explicit
+        .iter()
+        .any(|(key, _)| key.ends_with("access_key_id"));
+    // `parse_url_opts` does not look at the environment itself. The last value of an option wins.
+    let options: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(key, _)| {
+            let prefixes = ["AWS_", "AZURE_", "GOOGLE_"];
+            prefixes.iter().any(|prefix| key.starts_with(prefix))
+                // The token belongs to the environment's key, not to one passed explicitly.
+                && !(own_key && key == "AWS_SESSION_TOKEN")
+        })
+        .chain(explicit)
+        .collect();
+
+    let mut root = parsed[..url::Position::BeforePath].to_owned();
+    if parsed.scheme() == "https" {
+        root.extend(parsed.path_segments().and_then(|mut path| path.next()));
+    }
+    let key = (std::process::id(), root, options);
+    if let Some((_, store)) = STORES.lock()?.iter().find(|(cached, _)| *cached == key) {
+        let (_, path) = ObjectStoreScheme::parse(&parsed).map_err(object_store::Error::from)?;
+        return Ok((Arc::clone(store), path));
+    }
+    // Built without holding the lock: building logs, which can wait for Python's GIL, whose holder
+    // may be waiting for the lock.
+    let (store, path) = object_store::parse_url_opts(&parsed, key.2.iter().cloned())?;
+    let store: Arc<dyn ObjectStore> = Arc::from(store);
+    let mut stores = STORES.lock()?;
+    if stores.len() == MAX_STORES {
+        stores.remove(0);
+    }
+    stores.push((key, Arc::clone(&store)));
+    Ok((store, path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{is_url, relative_key, resolve_key, store_from_url};
+    use std::sync::Arc;
 
     #[test]
     fn urls_and_paths() {
@@ -185,6 +232,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(path.as_ref(), "prefix");
+    }
+
+    #[test]
+    fn stores_are_shared_per_bucket_and_options() {
+        let open = |url: &str, region: &str| store_from_url(url, [("aws_region", region)]).unwrap();
+        let (first, _) = open("s3://shared-a/x", "eu-west-1");
+        let (second, path) = open("s3://shared-a/y%20z", "eu-west-1");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(path.as_ref(), "y z");
+        for (url, region) in [
+            ("s3://shared-b/x", "eu-west-1"),
+            ("s3://shared-a/x", "eu-west-2"),
+        ] {
+            assert!(!Arc::ptr_eq(&first, &open(url, region).0));
+        }
+        // The bucket is part of the path here.
+        let (a, _) = open("https://s3.eu-west-1.amazonaws.com/a/x", "eu-west-1");
+        let (b, _) = open("https://s3.eu-west-1.amazonaws.com/b/x", "eu-west-1");
+        assert!(!Arc::ptr_eq(&a, &b));
     }
 
     #[test]

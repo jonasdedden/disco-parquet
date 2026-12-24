@@ -8,9 +8,12 @@ library has no API for is left out rather than emulated.
 import asyncio
 import io
 import shutil
+import subprocess
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import IO, Any, cast
 
@@ -34,21 +37,22 @@ class Operation:
     writes: bool = False
 
 
+_SOURCES = ("local", "memory", "bytesio", "file", "pyfile", "http", "s3")
+
 OPERATIONS = [
-    Operation("read_file", "Read a whole file into a table", ("local", "memory", "bytesio", "pyfile", "http", "s3")),
+    Operation("read_file", "Read a whole file into a table", (*_SOURCES, "pipe")),
     Operation(
         "stream_file",
         "Iterate over the record batches of a file; also measures the time to the first batch",
-        ("local", "memory", "bytesio", "pyfile", "http", "s3"),
+        (*_SOURCES, "pipe"),
     ),
-    Operation("read_metadata", "Open a file and read its footer", ("local", "pyfile", "http", "s3")),
-    Operation(
-        "read_columns", f"Read {len(PROJECTED_COLUMNS)} of the 8 columns of a file", ("local", "pyfile", "http", "s3")
-    ),
-    Operation("read_row_group", "Read the last row group of a file", ("local", "pyfile", "http", "s3")),
+    Operation("read_metadata", "Open a file and read its footer", _SOURCES),
+    Operation("read_columns", f"Read {len(PROJECTED_COLUMNS)} of the 8 columns of a file", _SOURCES),
+    Operation("read_row_group", "Read the last row group of a file", _SOURCES),
     Operation("read_dataset", "Read a dataset of several large files into one table", ("local", "s3")),
     Operation("read_small_files", "Read a dataset of many small files into one table", ("local", "s3")),
-    Operation("write_file", "Write a table to one file", ("local", "bytesio", "pyfile", "s3"), writes=True),
+    Operation("stream_dataset", "Iterate over the record batches of the dataset of large files", ("local", "s3")),
+    Operation("write_file", "Write a table to one file", ("local", "bytesio", "file", "pyfile", "s3"), writes=True),
     Operation("write_dataset", "Write a table as a dataset of several files", ("local", "s3"), writes=True),
 ]
 OPERATIONS_BY_NAME = {operation.name: operation for operation in OPERATIONS}
@@ -102,6 +106,22 @@ def _out_key(library: str, operation: str, storage: str) -> str:
 
 def _pyfile_delay(env: Env, storage: str) -> float:
     return env.pyfile_delays_ms.get(storage, 0.0) / 1000
+
+
+def _open_pipe(path: str) -> Any:
+    """A file object that cannot seek."""
+    return subprocess.Popen(["cat", path], stdout=subprocess.PIPE).stdout
+
+
+def _read_pipe(path: str) -> io.BytesIO:
+    """For libraries that have to seek."""
+    with _open_pipe(path) as pipe:
+        return io.BytesIO(pipe.read())
+
+
+def _open_sink(path: Path, env: Env, storage: str) -> Any:
+    """A file object to write to: the standard library's, or one implemented in Python."""
+    return open(path, "wb") if storage == "file" else PyWriter(path, _pyfile_delay(env, storage))
 
 
 def _stream(batches: Iterable[Any], start: float, verify: bool) -> Outcome:
@@ -183,6 +203,10 @@ class PyArrow(Library):
         if kind == "bytesio":
             data = Path(path).read_bytes()
             return lambda: (io.BytesIO(data), None)
+        if kind == "file":
+            return lambda: (open(path, "rb"), None)
+        if kind == "pipe":
+            return lambda: (_read_pipe(path), None)
         if kind == "pyfile":
             delay = _pyfile_delay(env, storage)
             return lambda: (PyReader(path, delay), None)
@@ -270,6 +294,17 @@ class PyArrow(Library):
     def read_small_files(self, storage: str, env: Env, verify: bool) -> Prepared:
         return self._read_directory(storage, env, env.small_files)
 
+    def stream_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        open_source = self._source(storage, env, env.dataset)
+
+        def run() -> Outcome:
+            start = time.perf_counter()
+            source, filesystem = open_source()
+            dataset = pyarrow.dataset.dataset(source, filesystem=filesystem, format="parquet")
+            return _stream(dataset.to_batches(batch_size=env.batch_size), start, verify)
+
+        return Prepared(run)
+
     def write_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         table = _write_source(env)
         kind = storage_kind(storage)
@@ -300,11 +335,10 @@ class PyArrow(Library):
                 return Outcome(table.num_rows, written=str(path))
 
             return Prepared(run_local, _local_reset(path))
-        if kind == "pyfile":
-            delay = _pyfile_delay(env, storage)
+        if kind in ("file", "pyfile"):
 
             def run_pyfile() -> Outcome:
-                sink = PyWriter(path, delay)
+                sink = _open_sink(path, env, storage)
                 # A Python file object, which pyarrow wraps; the stubs only know `typing.IO`.
                 pyarrow.parquet.write_table(table, cast(IO[bytes], sink), **options)
                 return Outcome(table.num_rows, written=str(path), calls=_close(sink))
@@ -407,6 +441,10 @@ class Arro3(Library):
         if kind == "bytesio":
             data = Path(path).read_bytes()
             return lambda: io.BytesIO(data)
+        if kind == "file":
+            return lambda: open(path, "rb")
+        if kind == "pipe":
+            return lambda: _read_pipe(path)
         if kind == "pyfile":
             delay = _pyfile_delay(env, storage)
             return lambda: PyReader(path, delay)
@@ -438,20 +476,20 @@ class Arro3(Library):
     def read_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         return Prepared(self._read_table(storage, env, env.file))
 
+    def _open(self, storage: str, env: Env) -> Callable[[], Any]:
+        """Like `_source`, for anything but reading a whole remote file. arro3 has nothing else for
+        those; obstore (by arro3's author) opens a file-like on a store, which arro3 reads like any
+        other. Its stores are separate classes from arro3's, built from the same settings."""
+        if storage_kind(storage) not in ("http", "s3"):
+            return self._source(storage, env, env.file)
+        import obstore
+
+        return lambda: obstore.open_reader(self._store(storage, env, obstore.store), env.file)
+
     def stream_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         import arro3.io
 
-        if storage_kind(storage) in ("http", "s3"):
-            import obstore
-
-            # arro3 has no remote streaming of its own; obstore (by arro3's author) opens a
-            # file-like on a store, which arro3 reads like any other. Its stores are separate
-            # classes from arro3's, so the client is built from the same settings.
-            def open_source() -> Any:
-                store = self._store(storage, env, obstore.store)
-                return obstore.open_reader(store, env.file)
-        else:
-            open_source = self._source(storage, env, env.file)
+        open_source = self._open(storage, env)
 
         def run() -> Outcome:
             start = time.perf_counter()
@@ -462,19 +500,131 @@ class Arro3(Library):
 
         return Prepared(run)
 
+    def read_metadata(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """arro3 reads the footer, but only tells the schema from it."""
+        import arro3.io
+
+        open_source = self._open(storage, env)
+
+        def run() -> Outcome:
+            source = open_source()
+            schema = arro3.io.read_parquet(source).schema
+            return Outcome(0, schema, calls=_close(source))
+
+        return Prepared(run)
+
+    def read_columns(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """arro3 can only select columns after reading them all."""
+        import arro3.core
+        import arro3.io
+
+        if storage_kind(storage) in ("http", "s3"):
+            read = self._read_table(storage, env, env.file)
+
+            def run_remote() -> Outcome:
+                table = read().data.select(PROJECTED_COLUMNS)
+                return Outcome(table.num_rows, table)
+
+            return Prepared(run_remote)
+        open_source = self._source(storage, env, env.file)
+
+        def run() -> Outcome:
+            source = open_source()
+            batches = arro3.io.read_parquet(source, batch_size=env.batch_size)
+            table = arro3.core.Table.from_batches([batch.select(PROJECTED_COLUMNS) for batch in batches])
+            return Outcome(table.num_rows, table, calls=_close(source))
+
+        return Prepared(run)
+
+    def _read_directory(self, storage: str, env: Env, relative: str) -> Prepared:
+        """arro3 has no datasets, so each file is read on its own, all at once."""
+        import arro3.core
+        import arro3.io
+
+        def concatenate(tables: Iterable[Any]) -> Outcome:
+            table = arro3.core.Table.from_batches([batch for table in tables for batch in table.to_batches()])
+            return Outcome(table.num_rows, table)
+
+        if storage_kind(storage) == "s3":
+            import obstore
+
+            async def read() -> list[Any]:
+                files = await obstore.list(self._store(storage, env, obstore.store), f"{relative}/").collect_async()
+                store = self._store(storage, env)
+                return await asyncio.gather(*(arro3.io.read_parquet_async(file["path"], store=store) for file in files))
+
+            return Prepared(lambda: concatenate(asyncio.run(read())))
+
+        def read_one(path: Path) -> Any:
+            return arro3.io.read_parquet(path, batch_size=env.batch_size).read_all()
+
+        def run() -> Outcome:
+            with ThreadPoolExecutor() as pool:
+                return concatenate(pool.map(read_one, sorted(Path(_local(env, relative)).glob("*.parquet"))))
+
+        return Prepared(run)
+
+    def read_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read_directory(storage, env, env.dataset)
+
+    def read_small_files(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read_directory(storage, env, env.small_files)
+
+    def stream_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """arro3 has no datasets, so the files are streamed one after another."""
+        import arro3.io
+
+        def sources() -> Iterable[Any]:
+            if storage_kind(storage) == "local":
+                yield from sorted(Path(_local(env, env.dataset)).glob("*.parquet"))
+                return
+            import obstore
+
+            store = self._store(storage, env, obstore.store)
+            for file in obstore.list(store, f"{env.dataset}/").collect():
+                yield obstore.open_reader(store, file["path"])
+
+        def run() -> Outcome:
+            start = time.perf_counter()
+            readers = (arro3.io.read_parquet(source, batch_size=env.batch_size) for source in sources())
+            return _stream(chain.from_iterable(readers), start, verify)
+
+        return Prepared(run)
+
+    def _write_s3(self, table: Any, storage: str, env: Env, files: dict[str, tuple[int, int]]) -> None:
+        """Write rows `offset, length` of `table` to each key. arro3 needs a sink that can seek, which
+        obstore's are not, so each file is encoded in memory and then uploaded."""
+        import arro3.io
+        import obstore
+
+        store = self._store(storage, env, obstore.store)
+        for key, (offset, length) in files.items():
+            sink = io.BytesIO()
+            part = table.slice(offset, length)
+            arro3.io.write_parquet(part, sink, compression="snappy", max_row_group_size=env.row_group_size)
+            obstore.put(store, key, sink.getvalue())
+
     def write_file(self, storage: str, env: Env, verify: bool) -> Prepared:
         import arro3.io
 
         table = _write_source(env)
         kind = storage_kind(storage)
+        if kind == "s3":
+            key = f"{_out_key(self.name, 'write_file', storage)}/file.parquet"
+
+            def run_s3() -> Outcome:
+                self._write_s3(table, storage, env, {key: (0, table.num_rows)})
+                return Outcome(table.num_rows, written=f"s3:{key}")
+
+            return Prepared(run_s3)
         path = _out_dir(env, self.name, "write_file", storage) / "file.parquet"
 
         def run() -> Outcome:
             sink: Any
             if kind == "bytesio":
                 sink = io.BytesIO()
-            elif kind == "pyfile":
-                sink = PyWriter(path, _pyfile_delay(env, storage))
+            elif kind in ("file", "pyfile"):
+                sink = _open_sink(path, env, storage)
             elif kind == "local":
                 sink = str(path)
             else:
@@ -486,64 +636,218 @@ class Arro3(Library):
 
         return Prepared(run, _local_reset(path))
 
+    def write_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """arro3 has no datasets, so each file is written on its own, one after another."""
+        import arro3.io
+
+        table, per_file = _write_source(env), _rows_per_file(env)
+        parts = {f"part-{i}.parquet": (i * per_file, per_file) for i in range(env.dataset_files)}
+        if storage_kind(storage) == "s3":
+            key = f"{_out_key(self.name, 'write_dataset', storage)}/dataset"
+
+            def run_s3() -> Outcome:
+                self._write_s3(table, storage, env, {f"{key}/{name}": part for name, part in parts.items()})
+                return Outcome(table.num_rows, written=f"s3:{key}")
+
+            return Prepared(run_s3)
+        directory = _out_dir(env, self.name, "write_dataset", storage) / "dataset"
+
+        def run() -> Outcome:
+            directory.mkdir()
+            for name, (offset, length) in parts.items():
+                part: Any = table.slice(offset, length)
+                arro3.io.write_parquet(
+                    part, directory / name, compression="snappy", max_row_group_size=env.row_group_size
+                )
+            return Outcome(table.num_rows, written=str(directory))
+
+        return Prepared(run, _local_reset(directory))
+
 
 class DuckDB(Library):
-    """Local files only: S3 needs an extension that DuckDB downloads at run time."""
+    """S3 and HTTP go through DuckDB's `httpfs` extension, which it downloads the first time."""
 
     name = "duckdb"
 
-    def _connect(self) -> Any:
+    def _connect(self, storage: str, env: Env) -> Any:
         import duckdb
 
-        connection = duckdb.connect()
+        # Extensions not built by DuckDB itself, such as conda-forge's, are not signed.
+        connection = duckdb.connect(config={"allow_unsigned_extensions": "true"})
         # Every run stands for a first read, so none may find the file's contents in a cache.
         connection.execute("SET enable_external_file_cache = false")
+        if storage_kind(storage) in ("http", "s3"):
+            connection.install_extension("httpfs")
+            connection.load_extension("httpfs")
+        if storage_kind(storage) == "s3":
+            connection.execute(
+                f"CREATE SECRET (TYPE s3, KEY_ID '{env.s3_access_key}', SECRET '{env.s3_secret_key}', "
+                f"REGION '{env.s3_region}', ENDPOINT '{env.s3[storage].removeprefix('http://')}', "
+                "URL_STYLE 'path', USE_SSL false)"
+            )
         return connection
 
-    def _read(self, env: Env, columns: str) -> Prepared:
-        connection = self._connect()
-        query = f"SELECT {columns} FROM read_parquet('{_local(env, env.file)}')"
+    def _connection(self, storage: str, env: Env) -> Callable[[], Any]:
+        """A function returning the connection for a run: a new one if it is a client of a server."""
+        if storage_kind(storage) in ("http", "s3"):
+            return lambda: self._connect(storage, env)
+        connection = self._connect(storage, env)
+        return lambda: connection
+
+    def _source(self, storage: str, env: Env, relative: str) -> Callable[[], Any]:
+        """A function opening the source anew for each run: a path, URL or file object."""
+        kind = storage_kind(storage)
+        path = _local(env, relative)
+        if kind == "local":
+            return lambda: path
+        if kind in ("memory", "bytesio"):  # it does not take `bytes`
+            data = Path(path).read_bytes()
+            return lambda: io.BytesIO(data)
+        if kind == "file":
+            return lambda: open(path, "rb")
+        if kind == "pipe":
+            return lambda: _read_pipe(path)
+        if kind == "pyfile":
+            delay = _pyfile_delay(env, storage)
+            return lambda: PyReader(path, delay)
+        if kind == "http":
+            return lambda: f"{env.http[storage]}/{relative}"
+        return lambda: f"s3://{env.bucket}/{relative}"
+
+    def _read(self, storage: str, env: Env, relative: str, query: Callable[[Any], Any]) -> Prepared:
+        """Run what `query` makes of the relation of all rows and columns."""
+        connect, open_source = self._connection(storage, env), self._source(storage, env, relative)
 
         def run() -> Outcome:
-            table = connection.sql(query).to_arrow_table()
-            return Outcome(table.num_rows, table)
+            source = open_source()
+            table = query(connect().read_parquet(source)).to_arrow_table()
+            return Outcome(table.num_rows, table, calls=_close(source))
 
         return Prepared(run)
 
     def read_file(self, storage: str, env: Env, verify: bool) -> Prepared:
-        return self._read(env, "*")
+        return self._read(storage, env, env.file, lambda file: file)
 
     def read_columns(self, storage: str, env: Env, verify: bool) -> Prepared:
-        return self._read(env, ", ".join(PROJECTED_COLUMNS))
+        return self._read(storage, env, env.file, lambda file: file.project(", ".join(PROJECTED_COLUMNS)))
+
+    def read_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read(storage, env, f"{env.dataset}/*.parquet", lambda files: files)
+
+    def read_small_files(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._read(storage, env, f"{env.small_files}/*.parquet", lambda files: files)
 
     def stream_file(self, storage: str, env: Env, verify: bool) -> Prepared:
-        connection = self._connect()
-        query = f"SELECT * FROM read_parquet('{_local(env, env.file)}')"
+        return self._stream(storage, env, env.file, verify)
+
+    def stream_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        return self._stream(storage, env, f"{env.dataset}/*.parquet", verify)
+
+    def _stream(self, storage: str, env: Env, relative: str, verify: bool) -> Prepared:
+        connect, open_source = self._connection(storage, env), self._source(storage, env, relative)
 
         def run() -> Outcome:
             start = time.perf_counter()
-            return _stream(connection.sql(query).to_arrow_reader(env.batch_size), start, verify)
+            source = open_source()
+            file = connect().read_parquet(source)
+            outcome = _stream(file.to_arrow_reader(env.batch_size), start, verify)
+            outcome.calls = _close(source)
+            return outcome
 
         return Prepared(run)
 
+    def read_metadata(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """DuckDB counts the rows from the footer alone."""
+        connect, open_source = self._connection(storage, env), self._source(storage, env, env.file)
+
+        def run() -> Outcome:
+            source = open_source()
+            [(rows,)] = connect().read_parquet(source).count("*").fetchall()
+            return Outcome(rows, calls=_close(source))
+
+        return Prepared(run)
+
+    def read_row_group(self, storage: str, env: Env, verify: bool) -> Prepared:
+        """A row group is a range of row numbers, which DuckDB finds with the footer."""
+        connect, open_source = self._connection(storage, env), self._source(storage, env, env.file)
+
+        def run() -> Outcome:
+            connection, source = connect(), open_source()
+            first = (
+                "SELECT sum(row_group_num_rows) - last(row_group_num_rows ORDER BY row_group_id) "
+                f"FROM parquet_metadata('{source}') WHERE column_id = 0"
+            )
+            [(start,)] = connection.sql(first).fetchall()
+            table = connection.read_parquet(source).filter(f"file_row_number >= {start}").to_arrow_table()
+            return Outcome(table.num_rows, table)
+
+        return Prepared(run)
+
+    def _write_options(self, env: Env) -> str:
+        return f"FORMAT parquet, COMPRESSION snappy, ROW_GROUP_SIZE {env.row_group_size}"
+
     def write_file(self, storage: str, env: Env, verify: bool) -> Prepared:
-        connection, table = self._connect(), _write_source(env)
+        connect, table = self._connection(storage, env), _write_source(env)
+        kind = storage_kind(storage)
+        if kind == "bytesio":
+            return self._write_memory(connect(), table, env, verify)
         path = _out_dir(env, self.name, "write_file", storage) / "file.parquet"
+        key = f"{_out_key(self.name, 'write_file', storage)}/file.parquet"
+        target, written = (f"s3://{env.bucket}/{key}", f"s3:{key}") if kind == "s3" else (str(path), str(path))
+
+        def run() -> Outcome:
+            connection = connect()
+            connection.register("source", table)
+            connection.execute(f"COPY source TO '{target}' ({self._write_options(env)})")
+            return Outcome(table.num_rows, written=written)
+
+        return Prepared(run, _local_reset(path))
+
+    def _write_memory(self, connection: Any, table: Any, env: Env, verify: bool) -> Prepared:
+        """DuckDB writes to paths only, but also to those of an fsspec file system: here the one in
+        memory, whose files are `io.BytesIO`."""
+        import fsspec
+
+        memory = fsspec.filesystem("memory")
+        connection.register_filesystem(memory)
         connection.register("source", table)
 
         def run() -> Outcome:
-            connection.execute(
-                f"COPY source TO '{path}' (FORMAT parquet, COMPRESSION snappy, ROW_GROUP_SIZE {env.row_group_size})"
-            )
-            return Outcome(table.num_rows, written=str(path))
+            connection.execute(f"COPY source TO 'memory://file.parquet' ({self._write_options(env)})")
+            data = memory.cat("/file.parquet") if verify else None
+            memory.rm("/file.parquet")
+            return Outcome(table.num_rows, written="bytes", written_bytes=data)
 
-        return Prepared(run, _local_reset(path))
+        return Prepared(run)
+
+    def write_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        connect, table = self._connection(storage, env), _write_source(env)
+        directory = _out_dir(env, self.name, "write_dataset", storage) / "dataset"
+        key = f"{_out_key(self.name, 'write_dataset', storage)}/dataset"
+        remote = storage_kind(storage) == "s3"
+        target, written = (f"s3://{env.bucket}/{key}", f"s3:{key}") if remote else (str(directory), str(directory))
+        # DuckDB splits files by row groups, not rows.
+        groups = -(-_rows_per_file(env) // env.row_group_size)
+        options = (
+            f"FORMAT parquet, COMPRESSION snappy, ROW_GROUP_SIZE {-(-_rows_per_file(env) // groups)}, "
+            f"ROW_GROUPS_PER_FILE {groups}, OVERWRITE_OR_IGNORE"
+        )
+
+        def run() -> Outcome:
+            connection = connect()
+            connection.register("source", table)
+            connection.execute(f"COPY source TO '{target}' ({options})")
+            return Outcome(table.num_rows, written=written)
+
+        return Prepared(run, _local_reset(directory))
 
 
 class Disco(Library):
     name = "disco-parquet"
-    # Extra constructor arguments, by class name.
-    options: dict[str, dict[str, Any]] = {}
+
+    def arguments(self, name: str, storage: str) -> dict[str, Any]:
+        """Extra arguments for the class `name`."""
+        return {}
 
     def _source(self, storage: str, env: Env, relative: str) -> Callable[[], tuple[Any, dict[str, str] | None]]:
         """A function opening the source anew for each run, with the `storage_options` it needs."""
@@ -557,6 +861,10 @@ class Disco(Library):
         if kind == "bytesio":
             data = Path(path).read_bytes()
             return lambda: (io.BytesIO(data), None)
+        if kind == "file":
+            return lambda: (open(path, "rb"), None)
+        if kind == "pipe":
+            return lambda: (_open_pipe(path), None)
         if kind == "pyfile":
             delay = _pyfile_delay(env, storage)
             return lambda: (PyReader(path, delay), None)
@@ -575,7 +883,7 @@ class Disco(Library):
 
         def open_file() -> tuple[Any, Any]:
             source, options = open_source()
-            return ParquetFile(source, storage_options=options, **self.options.get("ParquetFile", {})), source
+            return ParquetFile(source, storage_options=options, **self.arguments("ParquetFile", storage)), source
 
         return open_file
 
@@ -631,17 +939,30 @@ class Disco(Library):
 
         return Prepared(run)
 
-    def _read_directory(self, storage: str, env: Env, relative: str) -> Prepared:
+    def _dataset(self, storage: str, env: Env, relative: str) -> Callable[[], Any]:
         from disco.parquet import ParquetDataset
 
         if storage_kind(storage) == "local":
             source, options = _local(env, relative), None
         else:
             source, options = f"s3://{env.bucket}/{relative}/", env.s3_options(storage)
+        return lambda: ParquetDataset(source, storage_options=options, **self.arguments("ParquetDataset", storage))
+
+    def _read_directory(self, storage: str, env: Env, relative: str) -> Prepared:
+        open_dataset = self._dataset(storage, env, relative)
 
         def run() -> Outcome:
-            table = ParquetDataset(source, storage_options=options, **self.options.get("ParquetDataset", {})).read()
+            table = open_dataset().read()
             return Outcome(table.num_rows, table)
+
+        return Prepared(run)
+
+    def stream_dataset(self, storage: str, env: Env, verify: bool) -> Prepared:
+        open_dataset = self._dataset(storage, env, env.dataset)
+
+        def run() -> Outcome:
+            start = time.perf_counter()
+            return _stream(open_dataset().read_row_batches(batch_size=env.batch_size), start, verify)
 
         return Prepared(run)
 
@@ -664,7 +985,7 @@ class Disco(Library):
                 table.schema,
                 storage_options=storage_options,
                 **options,
-                **self.options.get("ParquetFileWriter", {}),
+                **self.arguments("ParquetFileWriter", storage),
             ) as writer:
                 writer.write_table(table)
 
@@ -693,11 +1014,10 @@ class Disco(Library):
                 return Outcome(table.num_rows, written=str(path))
 
             return Prepared(run_local, _local_reset(path))
-        if kind == "pyfile":
-            delay = _pyfile_delay(env, storage)
+        if kind in ("file", "pyfile"):
 
             def run_pyfile() -> Outcome:
-                sink = PyWriter(path, delay)
+                sink = _open_sink(path, env, storage)
                 write(sink)
                 return Outcome(table.num_rows, written=str(path), calls=_close(sink))
 
@@ -724,7 +1044,7 @@ class Disco(Library):
                 compression="snappy",
                 target_rows_per_row_group=min(env.row_group_size, _rows_per_file(env)),
                 target_rows_per_file=_rows_per_file(env),
-                **self.options.get("ParquetDatasetWriter", {}),
+                **self.arguments("ParquetDatasetWriter", storage),
             ) as writer:
                 writer.write_table(table)
             return Outcome(table.num_rows, written=written)
@@ -733,20 +1053,23 @@ class Disco(Library):
 
 
 class DiscoLowMemory(Disco):
-    """disco-parquet with every argument that trades speed for memory at its lowest."""
+    """disco-parquet with the arguments that save most of its memory, and cost less than an order of
+    magnitude of its speed. Turning everything down saves little more, and takes up to 40 times as
+    long for what is far away: small files one by one, or small row groups with nothing read ahead."""
 
     name = "disco-parquet-lowmem"
-    options = {
-        "ParquetFile": {"max_concurrent_io_ops": 1, "read_ahead_batches": 0, "read_ahead_bytes": 0},
-        "ParquetDataset": {
-            "max_concurrent_io_ops": 1,
-            "prefetch_files": 0,
-            "read_ahead_batches": 0,
-            "read_ahead_bytes": 0,
-        },
-        "ParquetFileWriter": {"max_concurrent_io_ops": 1},
-        "ParquetDatasetWriter": {"max_concurrent_files": 1, "max_concurrent_io_ops": 1},
-    }
+
+    def arguments(self, name: str, storage: str) -> dict[str, Any]:
+        if name == "ParquetFileWriter":
+            return {"max_concurrent_io_ops": 1}
+        if name == "ParquetDatasetWriter":
+            return {"max_concurrent_io_ops": 1, "max_concurrent_files": 1}
+        if storage_kind(storage) in ("http", "s3"):
+            dataset = {"max_concurrent_io_ops": 32, "prefetch_files": 0} if name == "ParquetDataset" else {}
+            return {"read_ahead_bytes": 8 * 1024 * 1024} | dataset
+        if name == "ParquetDataset":
+            return {"prefetch_files": 0, "read_ahead_batches": 0}
+        return {"max_concurrent_io_ops": 1, "read_ahead_batches": 0, "read_ahead_bytes": 0}
 
 
 LIBRARIES: dict[str, Library] = {
@@ -783,13 +1106,21 @@ class Case:
         return LIBRARIES[self.library].prepare(self.operation, self.storage, env, verify)
 
 
-_DUCKDB_OPERATIONS = {"read_file", "stream_file", "read_columns", "write_file"}
-_ARRO3_SOURCES = {
-    "read_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
-    # Remote: through obstore's file-like, a third-party adapter like fsspec is for pyarrow.
-    "stream_file": {"local", "memory", "bytesio", "pyfile", "http", "s3"},
-    "write_file": {"local", "bytesio", "pyfile"},
-}
+_FILE_OBJECTS = {"memory", "bytesio", "file", "pyfile"}
+
+
+def supported(library: str, operation: str, kind: str) -> bool:
+    """Whether the library can do the operation with a few obvious lines."""
+    if library == "arro3":
+        return operation != "read_row_group"
+    if library == "duckdb":
+        # It names file objects itself, and only queries on names tell where row groups start. It
+        # writes to paths only.
+        return not (
+            (operation == "read_row_group" and kind in _FILE_OBJECTS)
+            or (operation == "write_file" and kind in ("file", "pyfile"))
+        )
+    return True
 
 
 def all_cases(storages: Iterable[str]) -> list[Case]:
@@ -800,6 +1131,5 @@ def all_cases(storages: Iterable[str]) -> list[Case]:
         for storage in storages
         if storage_kind(storage) in operation.storage_kinds
         for library in LIBRARIES
-        if library != "arro3" or storage_kind(storage) in _ARRO3_SOURCES.get(operation.name, set())
-        if library != "duckdb" or (storage == "local" and operation.name in _DUCKDB_OPERATIONS)
+        if supported(library, operation.name, storage_kind(storage))
     ]

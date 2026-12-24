@@ -46,12 +46,31 @@ def container_runtime() -> str | None:
     return None
 
 
+def versitygw_binary() -> str | None:
+    return os.environ.get("VERSITYGW") or shutil.which("versitygw")
+
+
 @contextmanager
 def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
-    """Run versitygw in front of a tmpfs; yield its endpoint and container ID."""
+    """Run versitygw in front of a tmpfs; yield its endpoint and container ID or path."""
+    if (binary := versitygw_binary()) is not None:
+        with socket.create_server(("127.0.0.1", 0)) as free, tempfile.TemporaryDirectory(dir="/dev/shm") as data:
+            address = f"127.0.0.1:{free.getsockname()[1]}"
+            free.close()
+            process = subprocess.Popen(
+                [binary, "--port", address, "--keep-alive", "--quiet", "posix", data],
+                env=os.environ | {"ROOT_ACCESS_KEY": access_key, "ROOT_SECRET_KEY": secret_key},
+                stdout=subprocess.DEVNULL,
+            )
+            try:
+                yield f"http://{address}", binary
+            finally:
+                process.terminate()
+                process.wait(10)
+        return
     runtime = container_runtime()
     if runtime is None:
-        raise RuntimeError("versitygw needs podman or docker")
+        raise RuntimeError("versitygw is not on PATH or at $VERSITYGW, and there is no podman or docker to run it")
     container = (
         subprocess.run(
             [
@@ -93,26 +112,9 @@ def versitygw(access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
 @contextmanager
 def s3_server(kind: str, access_key: str, secret_key: str) -> Iterator[tuple[str, str]]:
     """Yields the endpoint and the kind of server started: `kind` is `versitygw`, `moto` or `auto`
-    (versitygw if a container runtime is available, moto otherwise)."""
-    if native := os.environ.get("VERSITYGW"):  # a versitygw binary, for machines without containers
-        root = tempfile.mkdtemp(prefix="vgw-", dir="/dev/shm")
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        process = subprocess.Popen(
-            [native, "--port", f"127.0.0.1:{port}", "--keep-alive", "--quiet", "posix", root],
-            env={**os.environ, "ROOT_ACCESS_KEY": access_key, "ROOT_SECRET_KEY": secret_key},
-            stdout=subprocess.DEVNULL,
-        )
-        try:
-            yield f"http://127.0.0.1:{port}", "versitygw"
-        finally:
-            process.terminate()
-            process.wait(10)
-            shutil.rmtree(root)
-        return
+    (versitygw if there is a binary or a container runtime, moto otherwise)."""
     if kind == "auto":
-        kind = "versitygw" if container_runtime() is not None else "moto"
+        kind = "versitygw" if versitygw_binary() or container_runtime() else "moto"
     if kind == "versitygw":
         with versitygw(access_key, secret_key) as (endpoint, _):
             yield endpoint, kind

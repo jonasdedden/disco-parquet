@@ -23,8 +23,6 @@ pub enum DiscoParquetError {
     CouldNotReadMetadata(PathBuf),
     #[error("Invalid file metadata: {0}")]
     InvalidMetadata(String),
-    #[error("Invalid Parquet data found at {path}: {message}")]
-    UnexpectedParquetDataState { path: PathBuf, message: String },
     #[error("Could not find column: {0}")]
     ColumnNotFound(String),
     #[error("Invalid parameters: {0}")]

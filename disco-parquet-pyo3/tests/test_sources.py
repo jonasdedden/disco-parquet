@@ -2,17 +2,21 @@
 
 import io
 import itertools
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pyarrow
+import pyarrow.compute as pc
 import pyarrow.parquet
 import pytest
 
-from disco.parquet import ParquetDataset, ParquetFile
-from tests.conftest import S3DatasetFixture, s3_options
+from disco.parquet import ParquetDataset, ParquetDatasetWriter, ParquetFile
+from tests.conftest import S3DatasetFixture, s3_options, s3_url
 
 DATA = [{"idx": i, "value": f"val-{i}"} for i in range(100)]
 
@@ -100,7 +104,7 @@ class _CountingReader(io.RawIOBase):
 
 
 def test_file_like_is_read_in_few_large_reads() -> None:
-    """One read for the footer and one per row group, however many pages there are.
+    """One read for the footer and few for the data, however many pages there are.
 
     Each read is a call into Python, and for a file-like over a network a round trip: reading page
     by page used to take hundreds of calls for this file.
@@ -116,12 +120,72 @@ def test_file_like_is_read_in_few_large_reads() -> None:
 
     stream.reads = 0
     assert ParquetFile(stream).read().equals(table)
-    assert stream.reads == 1 + 10
+    assert stream.reads == 1 + 1
 
     stream.reads = 0
     batches = list(ParquetFile(stream).read_row_batches(batch_size=300, column_names=["idx"]))
     assert sum(batch.num_rows for batch in batches) == 10_000
-    assert stream.reads == 1 + 10
+    assert stream.reads == 1 + 1
+
+
+def test_file_like_is_streamed_by_the_calling_thread() -> None:
+    class Reader(_CountingReader):
+        def readinto(self, buffer: Any) -> int:
+            threads.add(threading.get_ident())
+            return super().readinto(buffer)
+
+    threads: set[int] = set()
+    # Incompressible, so that the row groups are read one by one, and decoded by several threads.
+    table = pyarrow.table({f"column-{i}": pc.random(800_000, initializer=i) for i in range(4)})
+    sink = io.BytesIO()
+    pyarrow.parquet.write_table(table, sink, row_group_size=200_000, use_dictionary=False)
+    file = ParquetFile(Reader(sink.getvalue()))
+    assert pyarrow.table(file.read_row_batches(batch_size=70_000)).equals(table)
+    # Not in the order of the file either.
+    reversed_groups = pyarrow.concat_tables([table.slice(start, 200_000) for start in (600_000, 0)])
+    assert pyarrow.table(file.read_row_batches(row_group_ids=[3, 0])).equals(reversed_groups)
+    assert threads == {threading.get_ident()}
+    # `read()` may read on the threads that decode.
+    assert file.read().equals(table)
+    assert file.read(row_group_ids=[3, 0]).equals(reversed_groups)
+
+
+def test_file_like_with_slow_calls_is_read_in_fewer() -> None:
+    class Slow(_CountingReader):
+        def readinto(self, buffer: Any) -> int:
+            time.sleep(0.02)
+            return super().readinto(buffer)
+
+    # Six row groups of 6 MiB, more than is read together if calls are fast.
+    table = pyarrow.table({f"column-{i}": pc.random(1_200_000, initializer=i) for i in range(4)})
+    sink = io.BytesIO()
+    pyarrow.parquet.write_table(table, sink, row_group_size=200_000, use_dictionary=False)
+
+    stream = Slow(sink.getvalue())
+    assert ParquetFile(stream).read().equals(table)
+    assert stream.reads == 1 + 1
+
+    # A stream starts with two row groups, not to wait long for the first batch.
+    stream.reads = 0
+    batches = ParquetFile(stream).read_row_batches()
+    first = next(batches)
+    assert stream.reads == 1 + 1
+    assert pyarrow.Table.from_batches([first, *batches]).equals(table)
+    assert stream.reads == 1 + 2
+
+    stream.reads = 0
+    assert ParquetFile(stream, read_ahead_bytes=0).read().equals(table)
+    assert stream.reads == 1 + 6
+
+
+def test_bytes_io_can_change_after_opening() -> None:
+    buffer = io.BytesIO(_parquet_bytes())
+    file = ParquetFile(buffer)
+    buffer.write(bytes(100))
+    buffer.close()
+    _assert_reads_fully(file)
+    with pytest.raises(ValueError, match="closed file"):
+        ParquetFile(buffer)
 
 
 def test_projected_stream_schema_follows_file_order() -> None:
@@ -425,3 +489,28 @@ def test_local_sidecar_relative_or_absolute(tmp_path: Path) -> None:
 
     (dataset_dir / "_metadata").write_bytes(outside.read_bytes())
     assert ParquetDataset(dataset_dir, metadata_sidecar_file=True).metadata().num_rows == 10
+
+
+@pytest.mark.parametrize("name", ["a b", "ts=2024-01-01 00%3A00", "a[1]", "a~b", "a#b?c"])
+def test_keys_with_special_characters(name: str) -> None:
+    """Keys are used as they are listed, not percent-encoded once more."""
+    table = pyarrow.table({"x": [1, 2]})
+    url = f"memory:///special-{quote(name, safe='')}"
+    with ParquetDatasetWriter(url, table.schema) as writer:
+        writer.write(table)
+    dataset = ParquetDataset(url)
+    assert dataset.read() == table
+    assert pyarrow.Table.from_batches(dataset.read_row_batches()) == table
+    assert dataset.metadata().num_rows == 2
+    assert ParquetFile(f"{url}/{dataset.files[0]}").read() == table
+
+
+def test_credentials_from_the_environment(s3_dataset: S3DatasetFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Options not given are taken from the environment, as it is when the file is opened."""
+    options = s3_options(s3_dataset)
+    given = {key: value for key, value in options.items() if "access_key" not in key}
+    for key in options.keys() - given.keys():
+        monkeypatch.setenv(key.upper(), options[key])
+    assert ParquetDataset(s3_url(s3_dataset), storage_options=given).num_files > 0
+    monkeypatch.setenv("AWS_ENDPOINT", "http://127.0.0.1:1")
+    assert ParquetDataset(s3_url(s3_dataset), storage_options=given).num_files > 0, "explicit options win"

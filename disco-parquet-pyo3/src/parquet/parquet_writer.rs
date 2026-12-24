@@ -11,9 +11,8 @@ use arrow::datatypes::{Schema, SchemaRef};
 use arrow::ffi_stream::RecordBatchStreamReader;
 use arrow::pyarrow::FromPyArrow;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_METADATA_FILE_NAME,
-    DEFAULT_NUM_ROWS_PER_FILE, DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH,
-    DEFAULT_WRITER_VERSION,
+    DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH, DEFAULT_COMPRESSION, DEFAULT_NUM_ROWS_PER_FILE,
+    DEFAULT_NUM_ROWS_PER_ROW_GROUP, DEFAULT_STATISTICS_TRUNCATE_LENGTH, DEFAULT_WRITER_VERSION,
 };
 use disco_parquet_core::parquet::output_sink::{DEFAULT_MAX_CONCURRENT_UPLOADS, OutputSink};
 use disco_parquet_core::parquet::parquet_writer::{
@@ -39,7 +38,6 @@ use std::path::PathBuf;
 /// The Python API deliberately keeps flat keyword arguments — that is the natural interface for an
 /// extension module, and options objects would only get in the way there — so the grouping happens
 /// here, at the boundary, and every writer entry point shares this one conversion.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_writer_options(
     writer_version: PyWriterVersion,
     target_rows_per_row_group: NonZeroUsize,
@@ -260,6 +258,8 @@ fn write_stream(
 ///     dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
 ///         defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
 ///         deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+///         A column whose values hardly repeat in the first rows of a row group gets no dictionary
+///         there, as that would only add to the file.
 ///     coerce_types: Should the writer coerce types to parquet native types.
 ///         - Leaving this option the default `false` will ensure the exact same data
 ///           written to parquet using this library will be read.
@@ -319,7 +319,6 @@ impl PyParquetFileWriter {
         coerce_types = None,
         max_concurrent_io_ops = DEFAULT_MAX_CONCURRENT_UPLOADS,
     ))]
-    #[allow(clippy::too_many_arguments)]
     fn try_new(
         file: PyFileWriterInput,
         schema: PyArrow<Schema>,
@@ -469,8 +468,8 @@ impl PyParquetFileWriter {
 /// the given `target_rows_per_row_group` and `target_rows_per_file` can be ensured, even across
 /// multiple `.write_batch` calls.
 ///
-/// Part files are encoded on threads of their own, `max_concurrent_files` at once, while you
-/// produce the next batches. A failure while encoding or writing a file, such as a full disk, is
+/// Part files are encoded and uploaded in the background while you produce the next batches, up to
+/// `max_concurrent_files` at once. A failure while encoding or writing a file, such as a full disk, is
 /// therefore raised by a later `.write_batch` or by `.close()`.
 ///
 /// Finalizing the writer can lead to the last row group and/or file having less than expected rows,
@@ -537,6 +536,8 @@ impl PyParquetFileWriter {
 ///     dictionary_page_size_limit: Size at which dictionary encoding is abandoned for a column,
 ///         defaulting to arrow-rs's 1 MiB. Raise this above the expected dictionary size to keep
 ///         deduplicating large repeated values, at the cost of a larger in-memory dictionary.
+///         A column whose values hardly repeat in the first rows of a row group gets no dictionary
+///         there, as that would only add to the file.
 ///     coerce_types: Should the writer coerce types to parquet native types.
 ///         - Leaving this option the default `false` will ensure the exact same data
 ///           written to parquet using this library will be read.
@@ -568,9 +569,9 @@ impl PyParquetFileWriter {
 ///         `ParquetDataset`'s `metadata_sidecar_file` to read the dataset back through it. The
 ///         sidecar is only written once every part file has been finalised successfully, so a
 ///         failed write leaves none behind.
-///     max_concurrent_files: How many part files to encode at once, each on a thread of its own and
-///         each holding a row group in progress. Defaults to 2; 1 halves that memory, and more
-///         write faster on enough cores.
+///     max_concurrent_files: How many part files may be open at once. At most two of them are encoded,
+///         each holding a row group in progress, and the others complete their uploads. Defaults to
+///         4; 1 takes the least memory, and more help over slow connections.
 ///     max_concurrent_io_ops: How many parts of 10 MiB to upload at once per part file when writing to
 ///         an object store URL, each held in memory until its upload completes. Defaults to 8. Lower it to
 ///         save memory on fast networks; higher values help over slow, long-distance links.
@@ -587,18 +588,8 @@ impl Drop for PyParquetDatasetWriter {
     }
 }
 
-/// The sidecar file name `metadata_sidecar_file` asks for, if any.
-fn sidecar_name(metadata_sidecar_file: PyUseMetadataFileParam) -> Option<String> {
-    match metadata_sidecar_file {
-        PyUseMetadataFileParam::PathLike(name) => Some(name),
-        PyUseMetadataFileParam::Bool(true) => Some(DEFAULT_METADATA_FILE_NAME.to_owned()),
-        PyUseMetadataFileParam::Bool(false) => None,
-    }
-}
-
 #[pymethods]
 impl PyParquetDatasetWriter {
-    #[allow(clippy::too_many_arguments)]
     #[new]
     #[pyo3(signature=(
         directory,
@@ -678,9 +669,7 @@ impl PyParquetDatasetWriter {
                     max_concurrent_io_ops,
                 },
             )
-            .and_then(|writer| {
-                writer.with_metadata_sidecar_file(sidecar_name(metadata_sidecar_file))
-            })
+            .and_then(|writer| writer.with_metadata_sidecar_file(metadata_sidecar_file.file_name()))
             .into_py()?,
         ))
     }

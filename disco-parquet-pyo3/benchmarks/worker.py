@@ -8,6 +8,7 @@ import gc
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -39,6 +40,19 @@ def _reset_peak() -> bool:
         return False
 
 
+def _spin() -> None:
+    while True:
+        pass
+
+
+def _busy_thread() -> int:
+    """Start a thread that never stops running Python code; returns its CPU clock."""
+    thread = threading.Thread(target=_spin, daemon=True)
+    thread.start()
+    assert thread.ident is not None
+    return time.pthread_getcpuclockid(thread.ident)
+
+
 def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, Any]:
     # Keep imports out of the measurement, including for the other libraries' cases.
     import arro3.io  # noqa: F401
@@ -47,6 +61,11 @@ def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, 
     import disco.parquet  # noqa: F401
 
     prepared = case.prepare(env)
+    busy = _busy_thread() if env.busy else None
+
+    def cpu_time() -> float:
+        return time.process_time() - (time.clock_gettime(busy) if busy is not None else 0)
+
     gc.collect()
     tracks_peak = _reset_peak()
     baseline = _memory_kib("VmRSS")
@@ -57,9 +76,9 @@ def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, 
         if prepared.reset is not None:
             prepared.reset()
         gc.collect()
-        wall_start, cpu_start = time.perf_counter(), time.process_time()
+        wall_start, cpu_start = time.perf_counter(), cpu_time()
         outcome = prepared.run()
-        wall, cpu = time.perf_counter() - wall_start, time.process_time() - cpu_start
+        wall, cpu = time.perf_counter() - wall_start, cpu_time() - cpu_start
         rows = outcome.rows
         outcome.data = None
         if index == 0:
@@ -73,7 +92,7 @@ def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, 
                 "rows": rows,
             }
         )
-        if len(runs) >= 2 and time.perf_counter() - budget_start > max_seconds:
+        if time.perf_counter() - budget_start > max_seconds:
             break
     # The highest resident set over the warm-up and every timed run, above the baseline: what the
     # case needs at most, including memory the allocator kept from an earlier run.

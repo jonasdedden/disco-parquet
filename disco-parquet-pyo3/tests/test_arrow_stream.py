@@ -4,6 +4,8 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pyarrow
@@ -66,6 +68,64 @@ def test_round_trip(parquet_file: Path, parquet_dataset: Path) -> None:
         assert reader.read_all() == table
     tables = [pyarrow.table(iterator) for iterator in _iterators(parquet_file, parquet_dataset)]
     assert tables == expected
+
+
+def test_batches_keep_schema_and_rows(tmp_path: Path) -> None:
+    """Metadata, nullability, types and the number of rows all reach pyarrow, even without columns."""
+    fields = [
+        pyarrow.field("id", pyarrow.int64(), nullable=False, metadata={"unit": "s"}),
+        pyarrow.field("category", pyarrow.dictionary(pyarrow.int32(), pyarrow.string())),
+        pyarrow.field("nested", pyarrow.list_(pyarrow.struct([("x", pyarrow.int32())]))),
+    ]
+    schema = pyarrow.schema(fields, metadata={"origin": "test"})
+    data = {"id": [1, 2, 3], "category": ["a", None, "a"], "nested": [[{"x": 1}], None, []]}
+    table = pyarrow.table(data, schema=schema)
+    path = tmp_path / "file.parquet"
+    pyarrow.parquet.write_table(table, path)
+
+    file = ParquetFile(path)
+    batches = list(file.read_row_batches(batch_size=2))
+    assert [batch.num_rows for batch in batches] == [2, 1]
+    # As a table: the batches share one dictionary, which `combine_chunks` keeps.
+    for got in (pyarrow.Table.from_batches(batches), file.read()):
+        got.validate(full=True)
+        assert got.equals(table)
+        assert got.schema.field("id").equals(schema.field("id"), check_metadata=True)
+        assert got.schema.metadata == file.read_row_batches().schema.metadata
+    assert [batch.num_rows for batch in file.read_row_batches(batch_size=2, column_names=[])] == [2, 1]
+
+
+@pytest.mark.parametrize("source", ["path", "buffer", "file"])
+def test_busy_python_thread(tmp_path: Path, source: str) -> None:
+    """Every time the GIL is released, a busy thread keeps it for the whole switch interval. So it is
+    not released for every batch of a table, and at most once for a batch that is decoded already."""
+    path = tmp_path / "file.parquet"
+    pyarrow.parquet.write_table(_table(0, 100_000), path, row_group_size=2000)
+    done = threading.Event()
+
+    def spin() -> None:
+        while not done.is_set():
+            pass
+
+    def waits(read: Callable[[ParquetFile], object]) -> float:
+        with open(path, "rb") as opened:
+            file = ParquetFile(path if source == "path" else path.read_bytes() if source == "buffer" else opened)
+            start = time.perf_counter()
+            read(file)
+            return (time.perf_counter() - start) / interval
+
+    default, interval = sys.getswitchinterval(), 0.02
+    thread = threading.Thread(target=spin)
+    thread.start()
+    sys.setswitchinterval(interval)
+    try:
+        # 50 row groups, or 50 batches: about 3 and 50 waits, or 100 and 150 with two more for each.
+        assert waits(lambda file: file.read()) < 40
+        assert waits(lambda file: list(file.read_row_batches(batch_size=2000))) < 95
+    finally:
+        done.set()
+        sys.setswitchinterval(default)
+        thread.join()
 
 
 def test_schema_matches_batches(parquet_file: Path, parquet_dataset: Path) -> None:

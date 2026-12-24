@@ -1,6 +1,5 @@
 use crate::utils::fileutils::FileReader;
 use crate::utils::read_at::SharedReadAt;
-use backon::Retryable;
 use bytes::Bytes;
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
@@ -9,21 +8,19 @@ use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::errors::DiscoParquetError;
 use crate::parquet::push_reader::read_remote_footer;
-use crate::utils::retry::{retry_builder, retry_store_error};
+use crate::utils::retry::retry;
 
 pub async fn get_metadata_for_path_async(
     store: Arc<dyn ObjectStore>,
     path: ObjectStorePath,
 ) -> Result<ParquetMetaData, DiscoParquetError> {
     let options = ArrowReaderOptions::default();
-    (|| read_remote_footer(&store, &path, None, &options))
-        .retry(retry_builder())
-        .when(retry_store_error)
-        .await
-        .map(|(metadata, _)| metadata)
+    let (metadata, _) = retry(|| read_remote_footer(&store, &path, &options)).await?;
+    Ok(metadata)
 }
 
 /// Read a local file's footer on a blocking thread, as one dispatch.
@@ -59,21 +56,26 @@ pub const FOOTER_PREFETCH: u64 = 64 * 1024;
 /// # Errors
 /// When the source cannot be read, or holds no valid footer.
 ///
-/// Also returns the bytes read if they cover the entire file.
+/// Also returns the bytes read if they cover the entire file, and how long reading them took.
 pub(crate) fn read_footer(
     reader: &SharedReadAt,
     options: &ArrowReaderOptions,
-) -> Result<(ParquetMetaData, Option<Bytes>), DiscoParquetError> {
+) -> Result<(ParquetMetaData, Option<Bytes>, Duration), DiscoParquetError> {
     let size = reader.size();
     let mut fetch = FOOTER_PREFETCH.min(size);
     loop {
         let length = usize::try_from(fetch).map_err(|_| {
             DiscoParquetError::InvalidParameters(format!("a footer of {fetch} bytes is too large"))
         })?;
+        let start = Instant::now();
         let tail = reader.bytes_at(size - fetch, length)?;
+        let took = start.elapsed();
         let mut parser = footer_parser(options);
         match parser.try_parse_sized(&tail, size) {
-            Ok(()) => return Ok((parser.finish()?, (size <= FOOTER_PREFETCH).then_some(tail))),
+            Ok(()) => {
+                let whole = (size <= FOOTER_PREFETCH).then_some(tail);
+                return Ok((parser.finish()?, whole, took));
+            }
             Err(ParquetError::NeedMoreData(needed))
                 if (needed as u64) > fetch && (needed as u64) <= size =>
             {

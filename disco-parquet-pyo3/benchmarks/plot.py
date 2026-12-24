@@ -4,7 +4,6 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
-from html import escape
 from math import ceil, isfinite
 from pathlib import Path
 from statistics import median
@@ -12,6 +11,7 @@ from typing import Any
 
 from benchmarks.cases import Case
 from benchmarks.report import summarise
+from benchmarks.svg import MUTED, RULE, Card
 
 DEFAULTS = {"disco-parquet": "disco-parquet", "pyarrow": "PyArrow", "arro3": "arro3"}
 COLORS = {"disco-parquet": "#38ecd1", "pyarrow": "#ffae6c", "arro3": "#b2a1ff"}
@@ -160,39 +160,24 @@ def chart(group: list[Result], number: int, title: str, subtitle: str, notes: di
     points = [p for p in group if p.config in DEFAULTS]
     points.sort(key=lambda p: p.values[0])
     height = 302 + 106 * len(points)
-    muted = "#afbdd5"
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="{height}" viewBox="0 0 1100 {height}" role="img">',
-        f"<title>{escape(title)}</title>",
-        f"<desc>{escape(subtitle)}. Lower is better for time, CPU and peak RSS growth. Trial ranges in white.</desc>",
-        '<defs><linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#142441"/>'
-        '<stop offset="1" stop-color="#0b1226"/></linearGradient></defs>',
-        '<rect width="100%" height="100%" fill="url(#bg)" rx="22"/>',
-        '<g font-family="DejaVu Sans, sans-serif" fill="#ffffff">',
-    ]
-
-    def label(x: int, y: int, text: str, size: int = 18, color: str = "#ffffff", weight: int = 400) -> None:
-        parts.append(
-            f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}">{escape(text)}</text>'
-        )
-
-    def line(x: float, y: int, end: float, color: str, width: int = 1) -> None:
-        parts.append(f'<path d="M{x:.1f} {y}H{end:.1f}" stroke="{color}" stroke-width="{width}"/>')
-
+    card = Card(
+        1100, height, title, f"{subtitle}. Lower is better for time, CPU and peak RSS growth. Trial ranges in white."
+    )
+    label, line = card.text, card.line
     label(42, 44, f"0{number}    /    DISCO  PARQUET     •     I/O LAB", 16, "#38ecd1", 700)
-    label(807, 44, "2M ROWS    /    SNAPPY", 16, muted, 700)
+    label(807, 44, "2M ROWS    /    SNAPPY", 16, MUTED, 700)
     label(40, 100, title, 36, weight=700)
-    label(42, 140, subtitle, 19, muted)
-    line(42, 169, 1058, "#34425c")
+    label(42, 140, subtitle, 19, MUTED)
+    line(42, 169, 1058, RULE)
     headings = ("WALL TIME", "CPU TIME", "PEAK ΔRSS")
-    label(42, 207, "DEFAULTS", 16, muted, 700)
+    label(42, 207, "DEFAULTS", 16, MUTED, 700)
     for j, heading in enumerate(headings):
-        label(333 + 252 * j, 207, heading, 16, muted, 700)
+        label(333 + 252 * j, 207, heading, 16, MUTED, 700)
     for row, p in enumerate(points):
         y = 259 + 106 * row
         hue = COLORS[p.library]
         label(42, y, DEFAULTS[p.library], 24, hue, 700)
-        label(42, y + 31, notes[p.library], 17, muted)
+        label(42, y + 31, notes[p.library], 17, MUTED)
         for j, value in enumerate(p.values):
             x = 333 + 252 * j
             scale = 216 / (max(s[j] for q in points for s in q.samples) or 1)
@@ -203,23 +188,23 @@ def chart(group: list[Result], number: int, title: str, subtitle: str, notes: di
             ends = [x + s[j] * scale for s in p.samples]
             line(min(ends), y + 24, max(ends), "#ffffff", 2)
             for end in (min(ends), max(ends)):
-                parts.append(f'<path d="M{end:.1f} {y + 19}v10" stroke="white" stroke-width="2"/>')
-    line(42, height - 78, 1058, "#34425c")
+                card.raw(f'<path d="M{end:.1f} {y + 19}v10" stroke="white" stroke-width="2"/>')
+    line(42, height - 78, 1058, RULE)
     label(
         42,
         height - 43,
         "Shorter is better   ·   Each column starts at zero   ·   White ticks span the three worker results",
         17,
-        muted,
+        MUTED,
     )
     label(
         42,
         height - 17,
         "Peak ΔRSS = maximum RSS above the prepared input. Bars show medians across fresh processes.",
         16,
-        muted,
+        MUTED,
     )
-    return "\n".join([*parts, "</g></svg>", ""])
+    return card.svg()
 
 
 @dataclass
@@ -235,51 +220,34 @@ class Bar:
 def bars(number: int, title: str, subtitle: str, columns: list[tuple[str, str]], rows: list[Bar], footer: str) -> str:
     """Rows of bars in the style of `chart`, one linear scale per column; columns are (heading, unit)."""
     height = 302 + 86 * len(rows)
-    muted = "#afbdd5"
     left = 333 if len(columns) == 3 else 420
     width = 216 if len(columns) == 3 else 290
     step = 252 if len(columns) == 3 else 330
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="{height}" viewBox="0 0 1100 {height}" role="img">',
-        f"<title>{escape(title)}</title>",
-        f"<desc>{escape(subtitle)}</desc>",
-        '<defs><linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#142441"/>'
-        '<stop offset="1" stop-color="#0b1226"/></linearGradient></defs>',
-        '<rect width="100%" height="100%" fill="url(#bg)" rx="22"/>',
-        '<g font-family="DejaVu Sans, sans-serif" fill="#ffffff">',
-    ]
-
-    def label(x: float, y: float, text: str, size: int = 18, color: str = "#ffffff", weight: int = 400) -> None:
-        parts.append(
-            f'<text x="{x:.0f}" y="{y:.0f}" font-size="{size}" fill="{color}" font-weight="{weight}">{escape(text)}</text>'
-        )
-
-    def line(x: float, y: float, end: float, color: str, stroke: int = 1) -> None:
-        parts.append(f'<path d="M{x:.1f} {y:.0f}H{end:.1f}" stroke="{color}" stroke-width="{stroke}"/>')
-
+    card = Card(1100, height, title, subtitle)
+    label, line = card.text, card.line
     label(42, 44, f"0{number}    /    DISCO  PARQUET     •     I/O LAB", 16, "#38ecd1", 700)
     label(40, 100, title, 36, weight=700)
-    label(42, 140, subtitle, 19, muted)
-    line(42, 169, 1058, "#34425c")
+    label(42, 140, subtitle, 19, MUTED)
+    line(42, 169, 1058, RULE)
     for j, (heading, _) in enumerate(columns):
-        label(left + step * j, 207, heading, 16, muted, 700)
+        label(left + step * j, 207, heading, 16, MUTED, 700)
     for row, bar in enumerate(rows):
         y = 251 + 86 * row
         hue = COLORS[bar.library]
         label(42, y, bar.name, 20, hue, 700)
-        label(42, y + 27, bar.note, 16, muted)
+        label(42, y + 27, bar.note, 16, MUTED)
         for j, value in enumerate(bar.values):
             x = left + step * j
             if value is None:
-                label(x, y, "—", 20, muted)
+                label(x, y, "—", 20, MUTED)
                 continue
             top = max(b.values[j] or 0 for b in rows) or 1
             label(x, y, f"{value:,.1f} {columns[j][1]}", 20, weight=700)
             line(x, y + 20, x + width, "#273652", 11)
             line(x, y + 20, x + value / top * width, hue, 11)
-    line(42, height - 64, 1058, "#34425c")
-    label(42, height - 30, footer, 16, muted)
-    return "\n".join([*parts, "</g></svg>", ""])
+    line(42, height - 64, 1058, RULE)
+    label(42, height - 30, footer, 16, MUTED)
+    return card.svg()
 
 
 def s3_footer(controls: dict[str, Any]) -> str:

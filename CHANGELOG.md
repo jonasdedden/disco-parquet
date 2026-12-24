@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
     the upcoming row groups a URL source fetches ahead (64 MiB).
   - `max_concurrent_io_ops=...` on `ParquetFileWriter` and `ParquetDatasetWriter`: how many 10 MiB
     parts of a file upload to an object store at once (8).
-  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are encoded at once (2).
+  - `ParquetDatasetWriter(max_concurrent_files=...)`: how many part files are open at once (4).
 
   With all of them at their lowest, reading a remote file takes about half the memory, at two to
   three times the time.
@@ -119,6 +119,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- A panic in the background task that reads a remote file or dataset is raised by the iterator.
+  Before, iteration ended early as if the data were complete.
+- Remote objects whose keys contain `%`, `[`, `~` and similar characters are found, such as the
+  `%3A` in Hive partition names of timestamps. Before, a dataset silently read them as 0 rows, and
+  a file raised "not found".
+- Azure files (`az://`, `abfs[s]://`) can be read: Azure takes no suffix range requests, so their
+  footer is read with a `HEAD` and a bounded range instead.
+- Credentials and settings in `AWS_*`, `AZURE_*` and `GOOGLE_*` environment variables are used for
+  URLs, as documented; `storage_options` take precedence.
+- A forked child, such as a `multiprocessing` worker, can read and write after its parent did.
+  Before, it waited forever for its parent's threads.
 - The batch iterators of `read_row_batches()` can be iterated, and exported with
   `__arrow_c_stream__`, from any thread. Before, using one outside the thread that created it
   panicked.
@@ -139,12 +150,45 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   `prefetch_files` and `read_ahead_batches` now apply to local datasets too; a local dataset
   decodes one file ahead by default (`prefetch_files=1`), as each file decoded ahead keeps about
   25 MiB of allocator memory. `read_ahead_batches=0` decodes on the consumer's thread as before.
-- `ParquetDatasetWriter` encodes each part file on a thread of its own, two parts at once: the
-  current one and the last full one, which is finished while the next is written. Writing 2 M rows
-  into 8 local files went from 581 ms to 386 ms, for 25% more CPU and 70 MiB more peak memory.
+- The writers encode the columns of a row group in parallel, which takes no more memory than one
+  after the other, on the runtime's threads (`TOKIO_WORKER_THREADS`). Batches of few rows are
+  collected first, up to 32 Ki values or 4 MiB, so an error while encoding or writing can be raised
+  by a later call than the one that passed the batch.
+  Writing one file of 2 M rows in row groups of 131,072 went from 549 ms to 222 ms on 4 cores, at 41
+  instead of 27 MiB peak memory: freed memory the allocator keeps for each thread. Row groups of the
+  default size are too small to gain.
+- The writers decide for each column of a row group whether to use a dictionary, from a sample of its
+  first rows. Columns whose values hardly repeat get none: it only made them larger, and slower to
+  write and to read. PyArrow cannot read such a column with `read_dictionary=[...]`, as was the case
+  for those that outgrew their dictionary; columns of an Arrow dictionary type always keep theirs.
+  In the worst case known, with about four in five values different, a column is 10% larger.
+  The next row group is also encoded while the last columns of the previous one are finished.
+  Writing one local file of 2 M rows in row groups of 131,072 went from 225 ms to 80 ms on 4 cores,
+  with less than half the CPU time, at 30 instead of 41 MiB peak memory, and the file from 86 MiB to 44 MiB.
+  With row groups of 1 M rows it takes more memory, 136 instead of 114 MiB.
+- Row groups are fetched from object stores in requests of up to 8 MiB, up to 8 at once, and not in
+  a single one. Reading one row group of 40 MB from a file with 100 columns went from 48 ms to 42 ms
+  on S3, and from 480 ms to 152 ms with 20 ms of added latency and 100 MB/s for each connection.
+  Iterating over that file takes about 40 MiB more peak memory.
+- `ParquetDatasetWriter` writes up to four part files at once: at most two are encoded, and the
+  others complete their uploads.
+  Writing 2 M rows into 8 files went from 354 ms to 178 ms locally, at 78 instead of 72 MiB, and from
+  798 ms to 436 ms on S3 with 20 ms of added latency, at 127 instead of 91 MiB.
   Batches whose column types don't match the schema are still refused by the `write_batch` call
   that passes them; a failure while encoding or writing a file (e.g. a full disk) is raised by the
   next `write_batch` or by `close`.
+- URLs of the same bucket and options share one object store client, and with it its connections and
+  TLS trust roots, for the life of the process (up to 16 clients). Opening another file from S3 and
+  reading its metadata went from 4.2 ms to 1.1 ms.
+- Iterating decodes the columns of a file on up to four threads, and so do `read()` and
+  `read_row_groups()` with fewer row groups than threads. Batches are decoded in runs of up to 32 Ki rows, or of a whole batch if it
+  is larger. `max_concurrent_io_ops=1` turns it off, and so does `read_ahead_batches=0` for
+  iteration. Iterating over a file of 90 MiB on 4 cores went from 122 ms to 76 ms locally, for 11
+  MiB more peak memory, and with 20 ms of added latency from 217 ms to 161 ms on S3, for no more.
+- Iterating over a remote file fetches small row groups that follow each other with one request, up
+  to a sixteenth of `read_ahead_bytes` (4 MiB). With 20 ms of added latency, iterating over a file
+  of 90 MiB on S3 went from 461 ms to 198 ms with row groups of 16,384 rows, for 32 MiB more peak
+  memory, and from 1,469 ms to 219 ms with 4,096 rows.
 - Dataset metadata scans schedule a bounded window of footer reads. Local scans dispatch
   one blocking operation per file, with up to eight in flight.
 - Writes to Python streams are batched up to 1 MiB, reducing the number of calls to `write()`.
@@ -196,6 +240,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
   subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
   `read()`.
+- Reading takes far fewer turns at the GIL, for each of which a busy Python thread makes it wait up
+  to 5 ms. A table is handed to pyarrow at once rather than batch by batch, a batch in one call
+  rather than two, and `read_row_batches()`, also as an Arrow stream, only releases the GIL if the
+  next batch is not decoded yet. Next to a thread that never pauses, reading 16 row groups takes 65 ms instead of 233 ms,
+  streaming them 176 ms instead of 518 ms, and reading 100 small files 27 ms instead of 1158 ms.
+- `read_row_batches()` decodes `bytes` and `io.BytesIO` ahead in the background, as it does local files.
+- Python file objects are read ahead: the calling thread reads the next row group while others decode
+  the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
+  of up to 24 MiB. If the calls of the file object prove slow, more is read at once, up to
+  `read_ahead_bytes` (64 MiB): with 20 ms per call, reading a 90 MiB file of 16 row groups went from
+  372 ms and 17 calls to 125 ms and 3 calls. `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened,
+  without copying them, so the `BytesIO` may be changed or closed afterwards.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,
@@ -208,6 +264,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   read now attaches to Python once and completes there, and a non-seekable stream is read whole
   under a single attach. For a file-like object with 100 µs of latency per call, as a
   network-backed one has, reading that file drops from 261 ms to 22 ms.
+  One that cannot seek is asked for more and more at once, up to half of what has been read, if each
+  call proves slow: with 1 ms per call, reading a file of 69 MB went from 1,053 calls and 1.19 s to
+  14 calls and 73 ms, at 85 instead of 66 MiB peak memory.
 - The writers refuse a batch whose columns differ from the writer's schema by name or order with a
   `ValueError`, as pyarrow does. arrow-rs only compares column types, so a batch with columns
   `b, a` written to a schema `a, b` of the same types used to be written into the wrong columns.
