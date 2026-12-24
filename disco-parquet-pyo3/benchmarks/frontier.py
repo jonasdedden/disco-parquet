@@ -57,7 +57,7 @@ SCENARIOS: dict[str, list[str]] = {
     # Every small read of a file object waits for the other thread, up to 5 ms: minutes for some.
     "busy": [
         "--busy",
-        r"--filter=^(read_file|stream_file|write_file)/(local/|bytesio/|(file|pyfile)/(disco|pyarrow))",
+        r"--filter=^(read_.*file.*|read_dataset|stream_.*|write_file)/(local/|bytesio/|(file|pyfile)/(disco|pyarrow))",
         *NO_SERVERS,
     ],
 }
@@ -68,6 +68,7 @@ VERSIONED = {
     "small-row-groups": r"^stream_file/(s3|s3\+20ms)/",
     "small-row-group-files": rf"^{READ_A_FILE}/(pyfile|pyfile\+20ms)/",
     "wide-files": rf"^{READ_A_FILE}/(bytesio|pyfile|pyfile\+20ms)/",
+    "busy": NOT_THE_SLOWEST + r".*/(local|bytesio|pyfile)/",
 }
 
 

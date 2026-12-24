@@ -1,8 +1,8 @@
 # Benchmarks: disco-parquet vs. PyArrow vs. arro3 vs. DuckDB
 
-[![disco-parquet is on the time/CPU/memory frontier in 320 of 322 workloads](runs/2026-12-23/constellation.svg)](runs/2026-12-23/README.md)
+[![disco-parquet is on the time/CPU/memory frontier in 322 of 325 workloads](runs/2026-12-24/constellation.svg)](runs/2026-12-24/README.md)
 
-**[322 workloads: tasks, inputs and environments](runs/2026-12-23/README.md)**
+**[325 workloads: tasks, inputs and environments](runs/2026-12-24/README.md)**
 · [Earlier report, with the controls behind the harness](runs/2026-12-21/README.md)
 
 `python -m benchmarks` (or `just bench`, which builds a release build first) times reading and
@@ -145,7 +145,7 @@ request at a time takes 2.3 times as long and more memory, not less.
 ## Plots
 
 `python -m benchmarks.frontier RUN_DIRECTORY` measures every scenario of the
-[report](runs/2026-12-23/README.md) (about two and a half hours), or only those named after it, and
+[report](runs/2026-12-24/README.md) (about two and a half hours), or only those named after it, and
 `python -m benchmarks.plot_frontier RUN_DIRECTORY` draws its charts and tables. The scenarios vary
 what `--table` (mixed, wide, text, nested), `--rows`, `--row-group-size`, `--cpus`, `--rtt-ms`,
 `--pyfile-delay-ms` and `--busy` (another Python thread that never pauses) set.

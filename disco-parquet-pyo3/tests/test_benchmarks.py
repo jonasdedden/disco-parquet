@@ -159,7 +159,7 @@ def test_table_shapes(shape: str) -> None:
 
 def test_frontier_plots(tmp_path: Path) -> None:
     """The committed charts are what the committed measurements give."""
-    run = Path(plot_frontier.__file__).parent / "runs" / "2026-12-23"
+    run = Path(plot_frontier.__file__).parent / "runs" / "2026-12-24"
     (tmp_path / "results.json").write_bytes((run / "results.json").read_bytes())
     plot_frontier.main(tmp_path)
     for path in run.glob("*.svg"):
