@@ -240,6 +240,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   not copied into a Rust buffer. A file-like that only implements `readinto` (an `io.RawIOBase`
   subclass) is read through `readinto`, skipping the extra buffer and copy of the inherited
   `read()`.
+- Reading takes far fewer turns at the GIL, for each of which a busy Python thread makes it wait up
+  to 5 ms. A table is handed to pyarrow at once rather than batch by batch, a batch in one call
+  rather than two, and `read_row_batches()`, also as an Arrow stream, only releases the GIL if the
+  next batch is not decoded yet. Next to a thread that never pauses, reading 16 row groups takes 65 ms instead of 233 ms,
+  streaming them 176 ms instead of 518 ms, and reading 100 small files 27 ms instead of 1158 ms.
+- `read_row_batches()` decodes `bytes` and `io.BytesIO` ahead in the background, as it does local files.
 - Python file objects are read ahead: the calling thread reads the next row group while others decode
   the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
   of up to 24 MiB. If the calls of the file object prove slow, more is read at once, up to

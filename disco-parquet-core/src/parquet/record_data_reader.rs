@@ -137,6 +137,11 @@ pub struct DatasetRecordBatchIterator {
 }
 
 impl DatasetRecordBatchIterator {
+    /// See [`FileRecordBatchIterator::next_decoded`].
+    pub fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        self.open.front_mut()?.as_mut().ok()?.next_decoded()
+    }
+
     /// Open files until `count` are open.
     fn open_files(&mut self, count: usize) {
         while self.open.len() < count && !matches!(self.open.back(), Some(Err(_))) {
@@ -203,7 +208,8 @@ impl Iterator for DatasetRecordBatchIterator {
 
 /// Decodes a local file, a buffer or a caller's file object on the caller's thread.
 pub struct LocalFileRecordBatchReader {
-    batches: Box<dyn Iterator<Item = Result<RecordBatch, DiscoParquetError>> + Send>,
+    /// The next batch, decoding it if told to wait.
+    batches: Box<dyn FnMut(bool) -> Option<Result<RecordBatch, DiscoParquetError>> + Send>,
     schema: SchemaRef,
     options: Arc<ReadOptions>,
 }
@@ -229,8 +235,11 @@ impl LocalFileRecordBatchReader {
             .collect::<Result<_, DiscoParquetError>>()?;
         let schema = output_schema(metadata, &options)?;
         let mut lanes = Lanes::new(readers, metadata, &options, threads)?;
-        let batches = std::iter::from_fn(move || {
+        let batches = move |wait: bool| {
             if !lanes.ready() {
+                if !wait {
+                    return None;
+                }
                 let decode = lanes.run(
                     |reader, batches, rows| {
                         while num_rows(batches) < rows
@@ -247,7 +256,7 @@ impl LocalFileRecordBatchReader {
                 }
             }
             lanes.next_batch().transpose()
-        });
+        };
         Ok(Self {
             batches: Box::new(batches),
             schema,
@@ -282,8 +291,11 @@ impl LocalFileRecordBatchReader {
         let mut lanes = Lanes::new(decoders, metadata, &options, threads)?;
         // The first batches do not wait for data read ahead.
         let mut started = false;
-        let mut next_batch = move || {
+        let mut next_batch = move |wait: bool| {
             while !lanes.ready() {
+                if !wait {
+                    return Ok(None);
+                }
                 let decode = lanes.run(
                     |(decoder, blocks), batches, rows| {
                         decode(decoder, batches, rows, |ranges| blocks.take(ranges))
@@ -305,10 +317,20 @@ impl LocalFileRecordBatchReader {
             lanes.next_batch()
         };
         Ok(Self {
-            batches: Box::new(std::iter::from_fn(move || next_batch().transpose())),
+            batches: Box::new(move |wait| next_batch(wait).transpose()),
             schema,
             options,
         })
+    }
+
+    /// The next batch, decoding it if told to `wait`.
+    fn next_batch(&mut self, wait: bool) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        let batch = (self.batches)(wait);
+        if matches!(batch, Some(Err(_))) || (wait && batch.is_none()) {
+            // A decoder that failed or finished is not asked again.
+            self.batches = Box::new(|_| None);
+        }
+        Some(batch?.and_then(|batch| coerce_batch(batch, self.options.schema.as_ref())))
     }
 }
 
@@ -316,12 +338,7 @@ impl Iterator for LocalFileRecordBatchReader {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let batch = self.batches.next();
-        if !matches!(batch, Some(Ok(_))) {
-            // A decoder that failed or finished is not asked again.
-            self.batches = Box::new(std::iter::empty());
-        }
-        Some(batch?.and_then(|batch| coerce_batch(batch, self.options.schema.as_ref())))
+        self.next_batch(true)
     }
 }
 
@@ -329,8 +346,8 @@ impl Iterator for LocalFileRecordBatchReader {
 /// overlap with whatever the consumer does with a batch. The task starts right away, and stops
 /// when this is dropped.
 pub struct BackgroundBatches {
-    /// Waits for the next batch; `None` once the task is done.
-    receive: Box<dyn FnMut() -> Option<RecordBatch> + Send>,
+    /// The next batch, waiting for it if told to; `None` once the task is done.
+    receive: Box<dyn FnMut(bool) -> Option<RecordBatch> + Send>,
     /// How decoding ended, once there are no more batches. `None` once that was reported.
     task: Option<AbortOnDropHandle<Result<(), DiscoParquetError>>>,
 }
@@ -350,7 +367,13 @@ impl BackgroundBatches {
             Ok(())
         });
         Self {
-            receive: Box::new(move || receiver.recv().ok()),
+            receive: Box::new(move |wait| {
+                if wait {
+                    receiver.recv().ok()
+                } else {
+                    receiver.try_recv().ok()
+                }
+            }),
             task: Some(AbortOnDropHandle::new(task)),
         }
     }
@@ -382,7 +405,13 @@ impl BackgroundBatches {
             Ok(())
         });
         Self {
-            receive: Box::new(move || block_on(receiver.recv())),
+            receive: Box::new(move |wait| {
+                if wait {
+                    block_on(receiver.recv())
+                } else {
+                    receiver.try_recv().ok()
+                }
+            }),
             task: Some(AbortOnDropHandle::new(task)),
         }
     }
@@ -392,7 +421,7 @@ impl Iterator for BackgroundBatches {
     type Item = Result<RecordBatch, DiscoParquetError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(batch) = (self.receive)() {
+        if let Some(batch) = (self.receive)(true) {
             return Some(Ok(batch));
         }
         // An error, or a panic, which must not be mistaken for the end of the file.
@@ -665,13 +694,24 @@ pub(crate) fn read_ahead_budget(bytes: u64, files: usize) -> u64 {
 pub enum FileRecordBatchIterator {
     /// Decoded on the consumer's thread.
     Direct(LocalFileRecordBatchReader),
-    /// A local file decoded in the background.
+    /// A local file or a buffer decoded in the background.
     Local(SchemaRef, BackgroundBatches),
     /// A remote file, with what its schema follows from once the footer is read.
     Remote(ParquetFile, Arc<ReadOptions>, BackgroundBatches),
 }
 
 impl FileRecordBatchIterator {
+    /// The next batch if it was decoded ahead already. `None` says nothing about whether there are
+    /// more: [`Iterator::next`] waits for the next one.
+    pub fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
+        match self {
+            Self::Direct(reader) => reader.next_batch(false),
+            Self::Local(_, batches) | Self::Remote(_, _, batches) => {
+                (batches.receive)(false).map(Ok)
+            }
+        }
+    }
+
     /// The schema of the batches this iterator yields, known before the first batch is pulled:
     /// the target schema of the read request if there is one, otherwise the projected schema of
     /// the file. For a remote file without a target schema this waits for the footer; an error
@@ -712,30 +752,27 @@ impl ParquetFile {
             Some(0) => 1,
             _ => self.limits.decoders(),
         };
-        Ok(match &self.source {
+        let ahead = read_ahead_batches.unwrap_or(DEFAULT_READ_AHEAD_BATCHES);
+        let (reader, ahead) = match &self.source {
             FileSource::Local(path) => {
                 let (file, metadata) = open_local(self, path)?;
                 let reader = LocalFileRecordBatchReader::new(&file, &metadata, options, threads)?;
-                match read_ahead_batches.unwrap_or(DEFAULT_READ_AHEAD_BATCHES) {
-                    0 => FileRecordBatchIterator::Direct(reader),
-                    batches => FileRecordBatchIterator::Local(
-                        Arc::clone(&reader.schema),
-                        BackgroundBatches::local(reader, batches),
-                    ),
-                }
+                (reader, ahead)
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
                 let (reader, metadata) = (footer.source(reader), footer.metadata.clone());
                 let size = footer.read_size(self.limits.read_ahead_bytes);
-                FileRecordBatchIterator::Direct(LocalFileRecordBatchReader::try_from_reader(
+                let ahead = if reader.in_memory() { ahead } else { 0 };
+                let reader = LocalFileRecordBatchReader::try_from_reader(
                     reader,
                     &metadata,
                     options,
                     threads,
                     &(FIRST_READ..=size),
                     false,
-                )?)
+                )?;
+                (reader, ahead)
             }
             FileSource::Remote(remote) => {
                 let batches = BackgroundBatches::remote(
@@ -747,8 +784,19 @@ impl ParquetFile {
                     read_ahead_batches.unwrap_or(2),
                     threads,
                 );
-                FileRecordBatchIterator::Remote(self.clone(), options, batches)
+                return Ok(FileRecordBatchIterator::Remote(
+                    self.clone(),
+                    options,
+                    batches,
+                ));
             }
+        };
+        Ok(match ahead {
+            0 => FileRecordBatchIterator::Direct(reader),
+            _ => FileRecordBatchIterator::Local(
+                Arc::clone(&reader.schema),
+                BackgroundBatches::local(reader, ahead),
+            ),
         })
     }
 }
