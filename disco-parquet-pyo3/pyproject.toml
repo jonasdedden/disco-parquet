@@ -36,12 +36,28 @@ Issues = "https://github.com/jonasdedden/disco-parquet/issues"
 Changelog = "https://github.com/jonasdedden/disco-parquet/blob/main/CHANGELOG.md"
 
 [dependency-groups]
+# What `python -m benchmarks` compares disco-parquet with, and needs to serve the data.
+bench = [
+    "pyarrow >= 20.0.0",
+    "arro3-core>=0.9.1",
+    "arro3-io>=0.9.1",
+    "duckdb>=2.0.1",
+    # arro3 reads remote files only whole; streaming one goes through obstore's file-like, as
+    # pyarrow's HTTP reads go through fsspec's.
+    "obstore>=0.12.1",
+    "fsspec>=2026.9.0",
+    "aiohttp>=3.14.5",
+    "moto[s3,server]>=5.1.22",
+    "boto3>=1.42.72",
+]
 test = [
     "pytest",
     "rtoml",
     "pyarrow >= 20.0.0",
     "moto[s3,server]>=5.1.22",
     "boto3>=1.42.72",
+    # For tests/test_benchmarks.py.
+    { include-group = "bench" },
 ]
 lint = [
     { include-group = "test" },
@@ -84,6 +100,10 @@ markers = [
 strict = true
 mypy_path = "python"
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["fsspec.*"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 120
