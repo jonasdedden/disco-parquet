@@ -5,6 +5,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
+def storage_kind(storage: str) -> str:
+    """`s3+20ms` is S3 behind a latency proxy: its kind is `s3`."""
+    return storage.partition("+")[0]
+
+
 @dataclass
 class Env:
     data_dir: str

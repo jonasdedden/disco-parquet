@@ -9,7 +9,8 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from benchmarks.cases import LIBRARIES, OPERATIONS, Case
+from benchmarks.cases import OPERATIONS, Case
+from benchmarks.libraries import LIBRARIES
 
 _THROUGHPUT_OPERATIONS = {"read_file", "stream_file", "write_file", "read_dataset", "stream_dataset", "write_dataset"}
 

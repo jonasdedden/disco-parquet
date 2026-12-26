@@ -7,9 +7,9 @@ import pyarrow
 import pyarrow.fs
 import pyarrow.parquet
 
-from benchmarks.cases import Case, Outcome, storage_kind
+from benchmarks.cases import Case, Outcome
 from benchmarks.data import PROJECTED_COLUMNS
-from benchmarks.env import Env
+from benchmarks.env import Env, storage_kind
 
 
 def _to_pyarrow(data: Any) -> pyarrow.Table:

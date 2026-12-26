@@ -157,9 +157,11 @@ lock:
 
 # Compares disco-parquet with PyArrow, arro3 and DuckDB, and writes a report to 'benchmarks/results/'.
 # Builds in release mode first. See 'benchmarks/README.md' for the options.
+# The arguments are passed on as they are, since a shell would change the regexes of `--filter`.
 [group('benchmarks')]
-@bench *args="": base-install develop-release
-    just run_grp bench -- python -m benchmarks {{args}}
+[positional-arguments]
+@bench *args: base-install develop-release
+    uv run --frozen --no-build --only-group bench -- python -m benchmarks "$@"
 
 # Run specified tests on given wheel (CI mode). Defaults to all.
 [group('testing')]

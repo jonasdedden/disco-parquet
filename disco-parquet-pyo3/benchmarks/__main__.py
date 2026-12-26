@@ -18,9 +18,10 @@ from typing import Any
 
 import pyarrow.ipc
 
-from benchmarks.cases import LIBRARIES, OPERATIONS, Case, all_cases
+from benchmarks.cases import OPERATIONS, Case, all_cases
 from benchmarks.data import SHAPES, make_table, write_fixtures
 from benchmarks.env import Env
+from benchmarks.libraries import LIBRARIES
 from benchmarks.report import machine, render, revision, versions
 from benchmarks.scenarios import COMMON, SCENARIOS
 from benchmarks.servers import latency_proxies, python_server, s3_client, s3_server, upload_directory

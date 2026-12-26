@@ -21,7 +21,7 @@ Each run writes `report.md` and `results.json`, which holds every single measure
 
 A case is an operation on a storage by a library, such as `read_file/s3+20ms/pyarrow`.
 
-- **Operations**, in [cases.py](cases.py): read or stream a file or a dataset, read 100 small files, 2 columns, one row
+- **Operations**: read or stream a file or a dataset, read 100 small files, 2 columns, one row
   group or the footer, and write a file or a dataset.
 - **Scenarios**, in [scenarios.py](scenarios.py): 100 columns, long text, nested types, other row group sizes, 8M rows,
   fewer CPUs, more latency, and another Python thread that never pauses. Arguments given as well win over those of the
@@ -41,8 +41,9 @@ docker container. Without any of them it is moto, which is made for tests, not f
 
 ## Libraries
 
-Every library does what it can do with a few plain calls, with snappy compression, the same row group and batch sizes,
-and otherwise its defaults. Clients of remote storage are created inside the timed code.
+Every library does what it can do with a few plain calls, all in [libraries.py](libraries.py), with snappy compression,
+the same row group and batch sizes, and otherwise its defaults. Clients of remote storage are created inside the timed
+code.
 
 - **PyArrow** reads HTTP through fsspec, as it has no HTTP file system of its own.
 - **arro3** streams remote files through obstore, and files for S3 are encoded in memory and then uploaded. It has no
@@ -51,7 +52,7 @@ and otherwise its defaults. Clients of remote storage are created inside the tim
 - **DuckDB** uses its `httpfs` extension for HTTP and S3, which it downloads the first time. Its cache of file contents
   is off. It cannot select row groups of file objects, nor write to them, except for a `BytesIO`.
 - **`disco-parquet-lowmem`** and **`pyarrow-lowmem`** are set up for less memory: see `DiscoLowMemory` and
-  `PyArrowLowMemory` in [cases.py](cases.py).
+  `PyArrowLowMemory` in [libraries.py](libraries.py).
 
 `tests/test_benchmarks.py` runs every operation of every library on a tiny table and checks the data against PyArrow.
 

@@ -11,8 +11,9 @@ import pyarrow as pa
 import pytest
 
 from benchmarks.__main__ import cases_of, environment, main, parse_args, scenarios
-from benchmarks.cases import LIBRARIES, OPERATIONS, Case, all_cases
+from benchmarks.cases import OPERATIONS, Case, all_cases
 from benchmarks.env import Env
+from benchmarks.libraries import LIBRARIES
 from benchmarks.report import summarise
 from benchmarks.scenarios import SCENARIOS
 from benchmarks.verify import check

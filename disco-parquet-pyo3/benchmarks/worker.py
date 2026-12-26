@@ -54,12 +54,6 @@ def _busy_thread() -> int:
 
 
 def measure(case: Case, env: Env, repeat: int, max_seconds: float) -> dict[str, Any]:
-    # Keep imports out of the measurement, including for the other libraries' cases.
-    import arro3.io  # noqa: F401
-    import fsspec.implementations.http  # noqa: F401
-
-    import disco.parquet  # noqa: F401
-
     prepared = case.prepare(env)
     busy = _busy_thread() if env.busy else None
 
