@@ -211,12 +211,11 @@ impl PyParquetDataset {
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
         let options = read_options(None, batch_size, column_names, schema, row_selection, None);
-        let ahead = self.0.limits.read_ahead_batches;
         py.detach(|| {
             self.0
                 .iter_row_batches(options)
                 .into_py()
-                .map(|batches| PyDatasetRecordBatchIterator::new(batches, ahead))
+                .map(PyDatasetRecordBatchIterator::new)
         })
     }
 

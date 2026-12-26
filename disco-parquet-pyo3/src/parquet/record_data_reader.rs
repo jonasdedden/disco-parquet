@@ -6,9 +6,7 @@ use arrow::error::ArrowError;
 use arrow::ffi::FFI_ArrowSchema;
 use arrow::ffi_stream::FFI_ArrowArrayStream;
 use disco_parquet_core::errors::DiscoParquetError;
-use disco_parquet_core::parquet::record_data_reader::{
-    BatchSource, DatasetRecordBatchIterator, FileRecordBatchIterator,
-};
+use disco_parquet_core::parquet::record_data_reader::RecordBatchIterator;
 use disco_parquet_core::parquet::schemas::coerce_record_batch_to_explicit_schema;
 use pyo3::exceptions::PyValueError;
 #[cfg(feature = "experimental-inspect")]
@@ -59,23 +57,17 @@ impl<'py> IntoPyObject<'py> for ArrowCapsule<'py> {
     }
 }
 
-/// How many more batches to decode ahead for a stream that waits for the GIL: about as many as it
-/// takes that long to decode, so that each wait is for several.
-const FURTHER: usize = 3;
-
 /// The batches of an iterator, for threads that may hold the GIL.
-struct Batches<T> {
-    iter: T,
+struct Batches {
+    iter: RecordBatchIterator,
     /// The next batches.
     ready: VecDeque<Result<RecordBatch, DiscoParquetError>>,
     /// The first of them, already handed to pyarrow.
     exported: VecDeque<ExportedBatch>,
     exporter: BatchExporter,
-    /// How many more batches to decode ahead once another Python thread is busy, 0 once done.
-    further: usize,
 }
 
-impl<T: BatchSource> Batches<T> {
+impl Batches {
     /// The next batch, for a thread that holds the GIL. Unless it is there already, the GIL is
     /// released to wait for it: tokio workers may need it to log through pyo3-log. Getting it back
     /// can take 5 ms if another Python thread is busy.
@@ -103,9 +95,8 @@ impl<T: BatchSource> Batches<T> {
             let batches: Vec<_> = self.ready.iter().map_while(|b| b.as_ref().ok()).collect();
             let exported = self.exporter.export(py, &batches)?;
             self.exported.extend(exported);
-            if self.exporter.busy && self.further > 0 {
-                self.iter
-                    .read_further_ahead(std::mem::take(&mut self.further));
+            if self.exporter.busy {
+                self.iter.read_further_ahead();
             }
         }
         // An error comes without an exported batch.
@@ -115,12 +106,12 @@ impl<T: BatchSource> Batches<T> {
 }
 
 /// A Python iterator's core iterator, until `__arrow_c_stream__` hands it over to a stream.
-enum State<T> {
-    Active(Batches<T>),
+enum State {
+    Active(Batches),
     Exported(SchemaRef),
 }
 
-impl<T: BatchSource> State<T> {
+impl State {
     fn next(&mut self, py: Python<'_>) -> PyResult<Option<ExportedBatch>> {
         let Self::Active(batches) = self else {
             return Err(consumed_error());
@@ -188,15 +179,15 @@ fn attached_to_python() -> bool {
 /// The `RecordBatchReader` behind an exported Arrow stream.
 ///
 /// A consumer may pull from the stream on any thread, with or without the GIL.
-struct BatchStream<T> {
-    batches: Batches<T>,
+struct BatchStream {
+    batches: Batches,
     /// The schema of the batches the core iterator yields.
     schema: SchemaRef,
     /// The schema the consumer requested, if it differs from `schema`.
     target: Option<SchemaRef>,
 }
 
-impl<T: BatchSource> BatchStream<T> {
+impl BatchStream {
     fn pull(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
         if attached_to_python() {
             // SAFETY: the current thread is attached, which is what `assume_attached` requires.
@@ -243,7 +234,7 @@ impl<T: BatchSource> BatchStream<T> {
     }
 }
 
-impl<T: BatchSource> Iterator for BatchStream<T> {
+impl Iterator for BatchStream {
     type Item = Result<RecordBatch, ArrowError>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -255,7 +246,7 @@ impl<T: BatchSource> Iterator for BatchStream<T> {
     }
 }
 
-impl<T: BatchSource> RecordBatchReader for BatchStream<T> {
+impl RecordBatchReader for BatchStream {
     fn schema(&self) -> SchemaRef {
         Arc::clone(self.target.as_ref().unwrap_or(&self.schema))
     }
@@ -266,25 +257,23 @@ impl<T: BatchSource> RecordBatchReader for BatchStream<T> {
 /// Arrow streams (`pyarrow.table(...)`, `polars.from_arrow(...)`) without a Python-level loop.
 /// It may be used from any thread; exporting consumes it.
 macro_rules! batch_iterator {
-    ($(#[$doc:meta])* $py_name:literal, $name:ident, $inner:ty) => {
+    ($(#[$doc:meta])* $py_name:literal, $name:ident) => {
         $(#[$doc])*
         #[pyclass(frozen, module = "disco.parquet", name = $py_name)]
-        pub struct $name(Mutex<State<$inner>>);
+        pub struct $name(Mutex<State>);
 
         impl $name {
-            /// `ahead` is how many batches to decode ahead, if the user said so.
-            pub fn new(iterator: $inner, ahead: Option<usize>) -> Self {
+            pub fn new(iter: RecordBatchIterator) -> Self {
                 Self(Mutex::new(State::Active(Batches {
-                    iter: iterator,
+                    iter,
                     ready: VecDeque::new(),
                     exported: VecDeque::new(),
                     exporter: BatchExporter::default(),
-                    further: if ahead.is_none() { FURTHER } else { 0 },
                 })))
             }
 
             /// Lock the state, detached while waiting: the holder may need the GIL to finish.
-            fn state(&self, py: Python<'_>) -> MutexGuard<'_, State<$inner>> {
+            fn state(&self, py: Python<'_>) -> MutexGuard<'_, State> {
                 self.0.lock_py_attached(py).unwrap_or_else(PoisonError::into_inner)
             }
         }
@@ -335,12 +324,10 @@ macro_rules! batch_iterator {
 batch_iterator!(
     /// Batched iterator over pyarrow RecordBatch objects for Parquet Datasets.
     "DatasetRecordBatchIterator",
-    PyDatasetRecordBatchIterator,
-    DatasetRecordBatchIterator
+    PyDatasetRecordBatchIterator
 );
 batch_iterator!(
     /// Batched iterator over pyarrow RecordBatch objects for Parquet Files.
     "FileRecordBatchIterator",
-    PyFileRecordBatchIterator,
-    FileRecordBatchIterator
+    PyFileRecordBatchIterator
 );

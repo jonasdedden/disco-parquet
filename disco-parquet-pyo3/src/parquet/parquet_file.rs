@@ -368,12 +368,11 @@ impl PyParquetFile {
             row_selection,
             row_selection_policy,
         );
-        let ahead = self.0.limits.read_ahead_batches;
         py.detach(|| {
             self.0
                 .iter_row_batches(options)
                 .into_py()
-                .map(|batches| PyFileRecordBatchIterator::new(batches, ahead))
+                .map(PyFileRecordBatchIterator::new)
         })
     }
 
