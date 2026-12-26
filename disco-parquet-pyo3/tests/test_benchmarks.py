@@ -75,7 +75,7 @@ def test_every_operation_and_library_is_covered() -> None:
 @pytest.mark.parametrize("shape", ["wide", "text", "nested"])
 def test_table_shapes(shape: str) -> None:
     """The other tables can be written and read back by every library, and have the projected columns."""
-    args = parse_args(["--rows=3000", f"--table={shape}", "--row-group-size=1000", "--no-http", "--s3=none"])
+    args = parse_args([*SMALL, f"--table={shape}", "--no-http", "--s3=none"])
     with tempfile.TemporaryDirectory() as root, environment(args, Path(root)) as (env, _):
         for case in all_cases(["local"]):
             run_and_check(case, env)
