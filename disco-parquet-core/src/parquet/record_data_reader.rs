@@ -441,11 +441,15 @@ fn decode_local(
     while let Ok(permit) = block_on(room.acquire()) {
         permit.forget();
         // Small batches are sent together, as each message may wake a thread.
-        let (mut run, mut rows) = (Vec::new(), 0);
+        let (mut run, mut rows, mut bytes) = (Vec::new(), 0, 0);
         while rows < ROWS_PER_RUN
+            && bytes < BYTES_PER_MESSAGE
             && let Some(batch) = batches.next()
         {
-            rows += batch.as_ref().map_or(0, RecordBatch::num_rows);
+            if let Ok(batch) = &batch {
+                rows += batch.num_rows();
+                bytes += batch.get_array_memory_size();
+            }
             run.push(batch);
         }
         if run.is_empty() {
@@ -536,6 +540,10 @@ impl Drop for BackgroundBatches {
 /// Rows to decode before the columns decoded on different threads are joined, so that small batches
 /// are worth handing to another thread.
 const ROWS_PER_RUN: usize = 32 * 1024;
+
+/// The most to send in small batches at once, give or take one: the consumer holds them while the
+/// next are decoded. With few columns, there are [`ROWS_PER_RUN`] first.
+const BYTES_PER_MESSAGE: usize = 4 * 1024 * 1024;
 
 /// The least data, uncompressed, worth handing to another thread.
 const MIN_BYTES_PER_LANE: i64 = 256 * 1024;
@@ -1071,6 +1079,35 @@ mod tests {
         let column: ArrayRef = Arc::new(Int64Array::from(vec![0; rows]));
         RecordBatch::try_from_iter((0..columns).map(|i| (i.to_string(), Arc::clone(&column))))
             .unwrap()
+    }
+
+    /// The number of batches in each message for 100 batches of 1024 rows.
+    fn messages(columns: usize) -> Vec<usize> {
+        let batch = batch(1024, columns);
+        let reader = LocalFileRecordBatchReader {
+            schema: batch.schema(),
+            batches: Box::new(iter::repeat_n(batch, 100).map(Ok)),
+            options: Arc::default(),
+        };
+        let (sender, mut receiver) = unbounded_channel();
+        decode_local(|| Ok(reader), &sender, &Semaphore::new(1000)).unwrap();
+        iter::from_fn(|| match receiver.try_recv() {
+            Ok(Message::Batches(batches)) => Some(batches.len()),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn small_batches_are_sent_together_up_to_a_size() {
+        assert_eq!(messages(8), [32, 32, 32, 4]);
+        // 0.8 MiB per batch.
+        assert_eq!(
+            messages(100),
+            [6; 16].into_iter().chain([4]).collect::<Vec<_>>()
+        );
+        // 8 MiB per batch.
+        assert_eq!(messages(1000), [1; 100]);
     }
 
     #[test]
