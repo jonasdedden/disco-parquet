@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Releases on PyPI (`disco-parquet`) and crates.io (`disco-parquet-core`), licensed under MIT or
+  Apache-2.0. Publishing a GitHub release builds and uploads them.
 - Arguments to trade speed for memory, each defaulting to the current behaviour:
   - `ParquetFile(max_concurrent_io_ops=...)`: how many row groups `read()` reads and decodes at
     once (4 locally, 8 for a URL), as `ParquetDataset` already had.
