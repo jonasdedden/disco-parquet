@@ -331,12 +331,13 @@ class ParquetDataset:
             share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
             group and decoded batches.
         read_ahead_batches: How many decoded batches to buffer per open file ahead of the
-            consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+            consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1, or 4
+            next to a busy Python thread.
             0 decodes a local dataset's files on the consumer's thread.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
             the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
     """
-    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex = ..., read_ahead_bytes: SupportsIndex = ...) -> ParquetDataset: ...
+    def __new__(cls, /, source: str | PathLike[str], *, storage_options: dict[str, str] | None = None, metadata_sidecar_file: str | bool = ..., exclude_files: SupportsGetItem[int, str | PathLike[str]] | None = None, max_concurrent_io_ops: SupportsIndex = ..., prefetch_files: SupportsIndex | None = None, read_ahead_batches: SupportsIndex | None = None, read_ahead_bytes: SupportsIndex = ...) -> ParquetDataset: ...
     def __repr__(self, /) -> str: ...
     def __str__(self, /) -> str: ...
     @property
@@ -662,7 +663,8 @@ class ParquetFile:
             With fewer row groups than that, and in `read_row_batches()`, up to 4 threads decode
             different columns of a row group instead, which 1 turns off as well.
         read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
-            Defaults to 1, and to 2 for a URL. Batches of less than 32768 rows count together.
+            Defaults to 1, and to 2 for a URL, or 3 more next to a busy Python thread. Batches of
+            less than 32768 rows count together.
             0 decodes on your thread alone, unless `source` is a URL. Other file-like objects than
             `io.BytesIO` are only read when you ask for a batch.
         read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the

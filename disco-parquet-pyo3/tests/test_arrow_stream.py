@@ -1,11 +1,13 @@
 """The Arrow PyCapsule stream interface (`__arrow_c_stream__`) and `schema` of the batch iterators."""
 
+import pickle
 import subprocess
 import sys
 import textwrap
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pyarrow
@@ -95,17 +97,33 @@ def test_batches_keep_schema_and_rows(tmp_path: Path) -> None:
     assert [batch.num_rows for batch in file.read_row_batches(batch_size=2, column_names=[])] == [2, 1]
 
 
-@pytest.mark.parametrize("source", ["path", "buffer", "file"])
-def test_busy_python_thread(tmp_path: Path, source: str) -> None:
-    """Every time the GIL is released, a busy thread keeps it for the whole switch interval. So it is
-    not released for every batch of a table, and at most once for a batch that is decoded already."""
-    path = tmp_path / "file.parquet"
-    pyarrow.parquet.write_table(_table(0, 100_000), path, row_group_size=2000)
+@contextmanager
+def _busy_thread(interval: float) -> Iterator[None]:
+    """Another thread that keeps the GIL for the whole switch `interval` every time it gets it."""
     done = threading.Event()
 
     def spin() -> None:
         while not done.is_set():
             pass
+
+    default = sys.getswitchinterval()
+    thread = threading.Thread(target=spin)
+    thread.start()
+    sys.setswitchinterval(interval)
+    try:
+        yield
+    finally:
+        done.set()
+        sys.setswitchinterval(default)
+        thread.join()
+
+
+@pytest.mark.parametrize("source", ["path", "buffer", "file"])
+def test_busy_python_thread(tmp_path: Path, source: str) -> None:
+    """Reading does not wait for the GIL for every batch, neither of a table nor of a stream."""
+    path = tmp_path / "file.parquet"
+    pyarrow.parquet.write_table(_table(0, 100_000), path, row_group_size=2000)
+    interval = 0.02
 
     def waits(read: Callable[[ParquetFile], object]) -> float:
         with open(path, "rb") as opened:
@@ -114,18 +132,46 @@ def test_busy_python_thread(tmp_path: Path, source: str) -> None:
             read(file)
             return (time.perf_counter() - start) / interval
 
-    default, interval = sys.getswitchinterval(), 0.02
-    thread = threading.Thread(target=spin)
-    thread.start()
-    sys.setswitchinterval(interval)
-    try:
-        # 50 row groups, or 50 batches: about 3 and 50 waits, or 100 and 150 with two more for each.
+    with _busy_thread(interval):
+        # 50 row groups, or 50 batches: some 5 to 20 waits, but 50 with one for each.
         assert waits(lambda file: file.read()) < 40
-        assert waits(lambda file: list(file.read_row_batches(batch_size=2000))) < 95
-    finally:
-        done.set()
-        sys.setswitchinterval(default)
-        thread.join()
+        assert waits(lambda file: list(file.read_row_batches(batch_size=2000))) < 40
+
+
+def test_batches_next_to_busy_thread(tmp_path: Path) -> None:
+    """Batches handed to pyarrow together are as independent of each other as any others."""
+    fields = [
+        pyarrow.field("id", pyarrow.int64(), nullable=False, metadata={"unit": "s"}),
+        pyarrow.field("category", pyarrow.dictionary(pyarrow.int32(), pyarrow.string())),
+        pyarrow.field("nested", pyarrow.list_(pyarrow.struct([("x", pyarrow.int32())]))),
+    ]
+    schema = pyarrow.schema(fields, metadata={"origin": "test"})
+    ids = range(20_050)
+    data = {
+        "id": ids,
+        "category": [None if i % 7 == 0 else str(i % 5) for i in ids],
+        "nested": [[{"x": i}] for i in ids],
+    }
+    table = pyarrow.table({name: list(values) for name, values in data.items()}, schema=schema)
+    path = tmp_path / "file.parquet"
+    pyarrow.parquet.write_table(table, path)
+    file = ParquetFile(path)
+    expected = list(file.read_row_batches(batch_size=100))
+
+    with _busy_thread(0.005):
+        batches = list(file.read_row_batches(batch_size=100))
+        no_columns = list(file.read_row_batches(batch_size=100, column_names=[]))
+        partly = file.read_row_batches(batch_size=100)
+        # The rest includes what pyarrow already has.
+        first, rest = [next(partly) for _ in range(5)], pyarrow.table(partly)
+
+    assert [batch.num_rows for batch in no_columns] == [100] * 200 + [50]
+    assert len(batches) == len(expected)
+    for batch, other in zip(batches, expected, strict=True):
+        batch.validate(full=True)
+        assert batch.equals(other, check_metadata=True)
+        assert len(pickle.dumps(batch.column(0))) == len(pickle.dumps(other.column(0)))
+    assert pyarrow.concat_tables([pyarrow.Table.from_batches(first), rest]).equals(table)
 
 
 def test_schema_matches_batches(parquet_file: Path, parquet_dataset: Path) -> None:

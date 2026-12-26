@@ -123,6 +123,9 @@ pub(crate) fn apply_read_options<T>(
     Ok(builder)
 }
 
+/// How many more batches to decode ahead for a consumer that takes several at once.
+const FURTHER_BATCHES: usize = 3;
+
 /// Iterates over the batches of a file, or of a dataset's files in the order they are listed.
 pub struct RecordBatchIterator {
     paths: Arc<Vec<PathBuf>>,
@@ -139,6 +142,8 @@ pub struct RecordBatchIterator {
     prefetch_files: usize,
     /// The schema of the emitted batches, once [`Self::schema`] has worked it out.
     schema: Option<SchemaRef>,
+    /// How many more batches [`Self::read_further_ahead`] is to decode ahead.
+    further: usize,
 }
 
 impl RecordBatchIterator {
@@ -153,6 +158,10 @@ impl RecordBatchIterator {
             open: VecDeque::new(),
             prefetch_files: 0,
             schema: None,
+            further: match limits.read_ahead_batches {
+                None => FURTHER_BATCHES,
+                Some(_) => 0,
+            },
         }
     }
 
@@ -187,6 +196,20 @@ impl RecordBatchIterator {
             };
         }
         Poll::Pending
+    }
+
+    /// Decode more batches ahead from now on, for a consumer that takes several at once, unless the
+    /// limits say how many.
+    pub fn read_further_ahead(&mut self) {
+        let further = std::mem::take(&mut self.further);
+        for file in self.open.iter().flatten() {
+            if let FileBatches::Background(_, _, batches) = file {
+                batches.room.add_permits(further);
+            }
+        }
+        if let Some(ahead) = &mut self.limits.read_ahead_batches {
+            *ahead += further;
+        }
     }
 
     /// The schema of the batches this iterator yields, known before the first batch is pulled.

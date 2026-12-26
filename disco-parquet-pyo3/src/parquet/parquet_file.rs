@@ -227,7 +227,8 @@ impl ReadAt for PyFileLikeReadAt {
 ///         With fewer row groups than that, and in `read_row_batches()`, up to 4 threads decode
 ///         different columns of a row group instead, which 1 turns off as well.
 ///     read_ahead_batches: How many decoded batches `read_row_batches()` buffers ahead of you.
-///         Defaults to 1, and to 2 for a URL. Batches of less than 32768 rows count together.
+///         Defaults to 1, and to 2 for a URL, or 3 more next to a busy Python thread. Batches of
+///         less than 32768 rows count together.
 ///         0 decodes on your thread alone, unless `source` is a URL. Other file-like objects than
 ///         `io.BytesIO` are only read when you ask for a batch.
 ///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL while the
