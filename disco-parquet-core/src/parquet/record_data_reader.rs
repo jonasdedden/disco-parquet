@@ -25,7 +25,7 @@ use std::io;
 use std::iter;
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -389,20 +389,27 @@ enum Message {
 /// A caller's source, for a background task to read on the consumer's thread: callers may use it
 /// for something else, or close it, while they do not ask for a batch.
 struct CallersSource {
-    source: SharedReadAt,
+    /// Weak, so that it is the consumer that lets go of it: a Python object is not released before
+    /// a thread with the GIL gets to it.
+    source: Weak<dyn ReadAt>,
+    size: u64,
     messages: UnboundedSender<Message>,
 }
 
 impl ReadAt for CallersSource {
     fn size(&self) -> u64 {
-        self.source.size()
+        self.size
     }
 
     fn bytes_at(&self, offset: u64, length: usize) -> io::Result<Bytes> {
         let gone = || io::Error::other("nobody asks for batches any more");
         let (sender, data) = std::sync::mpsc::sync_channel(1);
-        let source = Arc::clone(&self.source);
-        let read = move || drop(sender.send(source.bytes_at(offset, length)));
+        let source = Weak::clone(&self.source);
+        let read = move || {
+            if let Some(source) = source.upgrade() {
+                let _ = sender.send(source.bytes_at(offset, length));
+            }
+        };
         let message = Message::Call(Box::new(read));
         self.messages.send(message).map_err(|_| gone())?;
         data.recv().map_err(|_| gone())?
@@ -890,7 +897,11 @@ impl ParquetFile {
                 let footer = self.file_footer()?;
                 let mut source = footer.source(reader);
                 if let Some(messages) = messages.filter(|_| !source.in_memory()) {
-                    source = Arc::new(CallersSource { source, messages });
+                    source = Arc::new(CallersSource {
+                        size: source.size(),
+                        source: Arc::downgrade(&source),
+                        messages,
+                    });
                 }
                 let sizes = FIRST_READ..=footer.read_size(self.limits.read_ahead_bytes);
                 let metadata = &footer.metadata;
