@@ -19,9 +19,9 @@
 
 use crate::errors::IntoPyResult;
 use arrow::array::{
-    Array, ArrayData, RecordBatch, RecordBatchIterator, RecordBatchReader, StructArray,
+    Array, ArrayData, ArrayRef, RecordBatch, RecordBatchIterator, RecordBatchReader, StructArray,
 };
-use arrow::datatypes::{Field, Schema};
+use arrow::datatypes::{Field, Schema, SchemaRef};
 use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use arrow::pyarrow::{FromPyArrow, IntoPyArrow, Table};
 use disco_parquet_core::errors::DiscoParquetError;
@@ -34,6 +34,9 @@ use pyo3::{
 };
 #[cfg(feature = "experimental-inspect")]
 use pyo3::{type_hint_identifier, type_hint_subscript, type_hint_union};
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The Python types an arrow-rs type converts from and to.
 pub trait ArrowPyType: FromPyArrow + IntoPyArrow {
@@ -73,20 +76,121 @@ impl ArrowPyType for Field {
 
 impl ArrowPyType for RecordBatch {
     fn export(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-        static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
         let mut schema = FFI_ArrowSchema::try_from(self.schema_ref().as_ref())
             .map_err(DiscoParquetError::from)
             .into_py()?;
-        let mut array = FFI_ArrowArray::new(&StructArray::from(self).into_data());
-        // pyarrow moves both out of these structs, which then have nothing left to release.
-        CLASS.import(py, "pyarrow", "RecordBatch")?.call_method1(
-            intern!(py, "_import_from_c"),
-            (&raw mut array as usize, &raw mut schema as usize),
-        )
+        // pyarrow moves the schema out too.
+        import_batch(py, self, &raw mut schema as usize)
     }
 
     #[cfg(feature = "experimental-inspect")]
     const PROTOCOL: PyStaticExpr = protocol!("ArrowArrayExportable");
+}
+
+/// How long an import takes at least if it waits for the GIL.
+const BUSY: Duration = Duration::from_millis(1);
+
+/// A `pyarrow.RecordBatch`.
+pub struct ExportedBatch(Py<PyAny>);
+
+impl<'py> IntoPyObject<'py> for ExportedBatch {
+    type Target = PyAny;
+    type Output = Bound<'py, Self::Target>;
+    type Error = Infallible;
+
+    #[cfg(feature = "experimental-inspect")]
+    const OUTPUT_TYPE: PyStaticExpr = <RecordBatch as ArrowPyType>::PYARROW_OUTPUT;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(self.0.into_bound(py))
+    }
+}
+
+/// Hands the batches of a stream to pyarrow.
+#[derive(Default)]
+pub struct BatchExporter {
+    /// The schema of the last batches, and what pyarrow made of it.
+    schema: Option<(SchemaRef, Py<PyAny>)>,
+    /// Whether the last import had to wait for the GIL, so that it pays to import several batches
+    /// at once.
+    pub busy: bool,
+}
+
+impl BatchExporter {
+    /// `batches` as `pyarrow.RecordBatch`es, or only the first of them that have the same schema and
+    /// length.
+    ///
+    /// Importing one releases the GIL, and getting that back can take 5 ms if another Python thread
+    /// is busy. So this imports them all at once, as the columns of one batch, and takes that apart,
+    /// which is mostly too fast for another thread to get the GIL. The memory of all is freed with
+    /// the last one.
+    pub fn export(
+        &mut self,
+        py: Python<'_>,
+        batches: &[&RecordBatch],
+    ) -> PyResult<Vec<ExportedBatch>> {
+        let Some(&first) = batches.first() else {
+            return Ok(Vec::new());
+        };
+        let schema = match &self.schema {
+            Some((schema, exported)) if schema == first.schema_ref() => exported.bind(py).clone(),
+            _ => {
+                let exported = first.schema_ref().as_ref().clone().into_pyarrow(py)?;
+                self.schema = Some((first.schema(), exported.clone().unbind()));
+                exported
+            }
+        };
+        let alike = |batch: &&&RecordBatch| {
+            batch.num_rows() == first.num_rows() && batch.schema_ref() == first.schema_ref()
+        };
+        let count = match first.num_columns() {
+            // The parts would not know their length.
+            0 => 1,
+            _ => batches.iter().take_while(alike).count(),
+        };
+        let start = Instant::now();
+        if count == 1 {
+            let batch = import_batch(py, first.clone(), &schema)?;
+            self.busy = start.elapsed() >= BUSY;
+            return Ok(vec![ExportedBatch(batch.unbind())]);
+        }
+        let parts = batches[..count].iter().map(|&batch| {
+            let part: ArrayRef = Arc::new(StructArray::from(batch.clone()));
+            ("", part)
+        });
+        let joined = RecordBatch::try_from_iter(parts)
+            .map_err(DiscoParquetError::from)
+            .into_py()?
+            .export(py)?;
+        self.busy = start.elapsed() >= BUSY;
+        let class = joined.get_type();
+        (0..count)
+            .map(|index| {
+                let part = joined.call_method1(intern!(py, "column"), (index,))?;
+                let columns = (0..first.num_columns())
+                    .map(|column| part.call_method1(intern!(py, "field"), (column,)))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let columns = (columns, py.None(), &schema);
+                let batch = class.call_method1(intern!(py, "from_arrays"), columns)?;
+                Ok(ExportedBatch(batch.unbind()))
+            })
+            .collect()
+    }
+}
+
+/// Import `batch` with its schema as a `pyarrow.Schema` or the address of an [`FFI_ArrowSchema`].
+fn import_batch<'py>(
+    py: Python<'py>,
+    batch: RecordBatch,
+    schema: impl IntoPyObject<'py>,
+) -> PyResult<Bound<'py, PyAny>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let mut array = FFI_ArrowArray::new(&StructArray::from(batch).into_data());
+    // pyarrow moves the array out of the struct, which then has nothing left to release.
+    CLASS.import(py, "pyarrow", "RecordBatch")?.call_method1(
+        intern!(py, "_import_from_c"),
+        (&raw mut array as usize, schema),
+    )
 }
 
 impl ArrowPyType for Table {

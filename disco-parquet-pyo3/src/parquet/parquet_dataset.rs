@@ -15,7 +15,7 @@ use crate::parquet::parquet_file::{into_table, read_options};
 use crate::parquet::record_data_reader::PyDatasetRecordBatchIterator;
 use crate::parquet::row_selection::PyRowSelection;
 use disco_parquet_core::parquet::constants::{
-    DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME, DEFAULT_READ_AHEAD_BATCHES,
+    DEFAULT_MAX_CONCURRENT_IO_OPS, DEFAULT_METADATA_FILE_NAME,
 };
 use disco_parquet_core::parquet::parquet_dataset::ParquetDataset;
 use disco_parquet_core::parquet::parquet_file::ReadLimits;
@@ -71,7 +71,8 @@ use disco_parquet_core::parquet::push_reader::READ_AHEAD_BYTES;
 ///         share `read_ahead_bytes` of row-group read-ahead, in addition to each file's current row
 ///         group and decoded batches.
 ///     read_ahead_batches: How many decoded batches to buffer per open file ahead of the
-///         consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1.
+///         consumer. More smooth out decoding stalls, at the cost of memory. Defaults to 1, or 4
+///         next to a busy Python thread.
 ///         0 decodes a local dataset's files on the consumer's thread.
 ///     read_ahead_bytes: How many bytes of upcoming row groups to fetch from a URL `source` while
 ///         the current ones are decoded, shared by the files open at once. Defaults to 64 MiB.
@@ -128,7 +129,7 @@ impl PyParquetDataset {
         exclude_files=None,
         max_concurrent_io_ops=DEFAULT_MAX_CONCURRENT_IO_OPS,
         prefetch_files=None,
-        read_ahead_batches=DEFAULT_READ_AHEAD_BATCHES,
+        read_ahead_batches=None,
         read_ahead_bytes=READ_AHEAD_BYTES,
     ))]
     fn new(
@@ -138,7 +139,7 @@ impl PyParquetDataset {
         exclude_files: Option<Vec<PathBuf>>,
         max_concurrent_io_ops: usize,
         prefetch_files: Option<usize>,
-        read_ahead_batches: usize,
+        read_ahead_batches: Option<usize>,
         read_ahead_bytes: u64,
     ) -> PyResult<Self> {
         if max_concurrent_io_ops == 0 {
@@ -166,7 +167,7 @@ impl PyParquetDataset {
         .into_py()?;
         dataset.limits = ReadLimits {
             max_concurrent_io_ops: Some(max_concurrent_io_ops),
-            read_ahead_batches: Some(read_ahead_batches),
+            read_ahead_batches,
             read_ahead_bytes,
         };
         if let Some(prefetch_files) = prefetch_files {
@@ -210,11 +211,12 @@ impl PyParquetDataset {
         row_selection: Option<PyRowSelection>,
     ) -> PyResult<PyDatasetRecordBatchIterator> {
         let options = read_options(None, batch_size, column_names, schema, row_selection, None);
+        let ahead = self.0.limits.read_ahead_batches;
         py.detach(|| {
             self.0
                 .iter_row_batches(options)
                 .into_py()
-                .map(PyDatasetRecordBatchIterator::new)
+                .map(|batches| PyDatasetRecordBatchIterator::new(batches, ahead))
         })
     }
 

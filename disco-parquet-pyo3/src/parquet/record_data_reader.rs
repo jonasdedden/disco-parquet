@@ -1,5 +1,5 @@
 use crate::errors::IntoPyResult;
-use crate::utils::pyarrow::PyArrow;
+use crate::utils::pyarrow::{BatchExporter, ExportedBatch, PyArrow};
 use arrow::array::{RecordBatch, RecordBatchReader};
 use arrow::datatypes::{Schema, SchemaRef};
 use arrow::error::ArrowError;
@@ -7,7 +7,7 @@ use arrow::ffi::FFI_ArrowSchema;
 use arrow::ffi_stream::FFI_ArrowArrayStream;
 use disco_parquet_core::errors::DiscoParquetError;
 use disco_parquet_core::parquet::record_data_reader::{
-    DatasetRecordBatchIterator, FileRecordBatchIterator,
+    BatchSource, DatasetRecordBatchIterator, FileRecordBatchIterator,
 };
 use disco_parquet_core::parquet::schemas::coerce_record_batch_to_explicit_schema;
 use pyo3::exceptions::PyValueError;
@@ -21,8 +21,10 @@ use pyo3::{
     Borrowed, Bound, FromPyObject, IntoPyObject, PyAny, PyErr, PyRef, PyResult, Python, pyclass,
     pymethods,
 };
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 
 /// A PyCapsule of the Arrow PyCapsule interface, typed as `typing_extensions.CapsuleType`.
 ///
@@ -57,58 +59,78 @@ impl<'py> IntoPyObject<'py> for ArrowCapsule<'py> {
     }
 }
 
-/// A core iterator of record batches that the Python iterator classes below wrap.
-trait BatchSource: Iterator<Item = Result<RecordBatch, DiscoParquetError>> + Send + 'static {
-    /// The schema of the batches the iterator yields, known before the first one is pulled.
-    fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError>;
-    /// The next batch if there is no need to wait for it.
-    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>>;
+/// How many more batches to decode ahead for a stream that waits for the GIL: about as many as it
+/// takes that long to decode, so that each wait is for several.
+const FURTHER: usize = 3;
 
-    /// The next batch, for a thread that holds the GIL. Unless the batch is there already, the GIL
-    /// is released to wait for it: tokio workers may need it to log through pyo3-log. Getting it
-    /// back can take 5 ms if another Python thread is busy.
+/// The batches of an iterator, for threads that may hold the GIL.
+struct Batches<T> {
+    iter: T,
+    /// The next batches.
+    ready: VecDeque<Result<RecordBatch, DiscoParquetError>>,
+    /// The first of them, already handed to pyarrow.
+    exported: VecDeque<ExportedBatch>,
+    exporter: BatchExporter,
+    /// How many more batches to decode ahead once another Python thread is busy, 0 once done.
+    further: usize,
+}
+
+impl<T: BatchSource> Batches<T> {
+    /// The next batch, for a thread that holds the GIL. Unless it is there already, the GIL is
+    /// released to wait for it: tokio workers may need it to log through pyo3-log. Getting it back
+    /// can take 5 ms if another Python thread is busy.
     fn pull(&mut self, py: Python<'_>) -> Option<Result<RecordBatch, DiscoParquetError>> {
-        self.next_decoded().or_else(|| py.detach(|| self.next()))
-    }
-}
-
-impl BatchSource for FileRecordBatchIterator {
-    fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
-        self.schema()
-    }
-
-    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
-        self.next_decoded()
-    }
-}
-
-impl BatchSource for DatasetRecordBatchIterator {
-    fn batch_schema(&mut self) -> Result<SchemaRef, DiscoParquetError> {
-        self.schema()
+        self.ready
+            .pop_front()
+            .or_else(|| match self.iter.poll(false) {
+                Poll::Ready(batch) => batch,
+                Poll::Pending => py.detach(|| self.iter.next()),
+            })
     }
 
-    fn next_decoded(&mut self) -> Option<Result<RecordBatch, DiscoParquetError>> {
-        self.next_decoded()
+    /// The next batch as a `pyarrow.RecordBatch`.
+    fn next(&mut self, py: Python<'_>) -> PyResult<Option<ExportedBatch>> {
+        if self.exported.is_empty() {
+            let Some(batch) = self.pull(py) else {
+                return Ok(None);
+            };
+            self.ready.push_front(batch);
+            while self.exporter.busy
+                && let Poll::Ready(Some(batch)) = self.iter.poll(false)
+            {
+                self.ready.push_back(batch);
+            }
+            let batches: Vec<_> = self.ready.iter().map_while(|b| b.as_ref().ok()).collect();
+            let exported = self.exporter.export(py, &batches)?;
+            self.exported.extend(exported);
+            if self.exporter.busy && self.further > 0 {
+                self.iter
+                    .read_further_ahead(std::mem::take(&mut self.further));
+            }
+        }
+        // An error comes without an exported batch.
+        self.ready.pop_front().transpose().into_py()?;
+        Ok(self.exported.pop_front())
     }
 }
 
 /// A Python iterator's core iterator, until `__arrow_c_stream__` hands it over to a stream.
 enum State<T> {
-    Active(T),
+    Active(Batches<T>),
     Exported(SchemaRef),
 }
 
 impl<T: BatchSource> State<T> {
-    fn next(&mut self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
-        let Self::Active(iter) = self else {
+    fn next(&mut self, py: Python<'_>) -> PyResult<Option<ExportedBatch>> {
+        let Self::Active(batches) = self else {
             return Err(consumed_error());
         };
-        iter.pull(py).transpose().into_py().map(|b| b.map(PyArrow))
+        batches.next(py)
     }
 
     fn schema(&mut self, py: Python<'_>) -> PyResult<SchemaRef> {
         match self {
-            Self::Active(iter) => py.detach(|| iter.batch_schema()).into_py(),
+            Self::Active(batches) => py.detach(|| batches.iter.schema()).into_py(),
             Self::Exported(schema) => Ok(Arc::clone(schema)),
         }
     }
@@ -123,12 +145,12 @@ impl<T: BatchSource> State<T> {
             .map(|capsule| import_schema_capsule(&capsule.0))
             .transpose()?
             .filter(|target| **target != *schema);
-        let Self::Active(iter) = std::mem::replace(self, Self::Exported(Arc::clone(&schema)))
+        let Self::Active(batches) = std::mem::replace(self, Self::Exported(Arc::clone(&schema)))
         else {
             return Err(consumed_error());
         };
         let reader: Box<dyn RecordBatchReader + Send> = Box::new(BatchStream {
-            iter,
+            batches,
             schema,
             target,
         });
@@ -167,7 +189,7 @@ fn attached_to_python() -> bool {
 ///
 /// A consumer may pull from the stream on any thread, with or without the GIL.
 struct BatchStream<T> {
-    iter: T,
+    batches: Batches<T>,
     /// The schema of the batches the core iterator yields.
     schema: SchemaRef,
     /// The schema the consumer requested, if it differs from `schema`.
@@ -179,9 +201,10 @@ impl<T: BatchSource> BatchStream<T> {
         if attached_to_python() {
             // SAFETY: the current thread is attached, which is what `assume_attached` requires.
             let py = unsafe { Python::assume_attached() };
-            self.iter.pull(py)
+            self.batches.pull(py)
         } else {
-            self.iter.next()
+            let ready = self.batches.ready.pop_front();
+            ready.or_else(|| self.batches.iter.next())
         }
     }
 
@@ -249,8 +272,15 @@ macro_rules! batch_iterator {
         pub struct $name(Mutex<State<$inner>>);
 
         impl $name {
-            pub const fn new(iterator: $inner) -> Self {
-                Self(Mutex::new(State::Active(iterator)))
+            /// `ahead` is how many batches to decode ahead, if the user said so.
+            pub fn new(iterator: $inner, ahead: Option<usize>) -> Self {
+                Self(Mutex::new(State::Active(Batches {
+                    iter: iterator,
+                    ready: VecDeque::new(),
+                    exported: VecDeque::new(),
+                    exporter: BatchExporter::default(),
+                    further: if ahead.is_none() { FURTHER } else { 0 },
+                })))
             }
 
             /// Lock the state, detached while waiting: the holder may need the GIL to finish.
@@ -265,7 +295,7 @@ macro_rules! batch_iterator {
                 slf
             }
 
-            fn __next__(&self, py: Python<'_>) -> PyResult<Option<PyArrow<RecordBatch>>> {
+            fn __next__(&self, py: Python<'_>) -> PyResult<Option<ExportedBatch>> {
                 self.state(py).next(py)
             }
 
