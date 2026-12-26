@@ -569,6 +569,7 @@ dependencies = [
  "arrow",
  "bytes",
  "disco-parquet-core",
+ "libc",
  "log",
  "object_store",
  "parquet",

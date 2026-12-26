@@ -87,8 +87,51 @@ impl ArrowPyType for RecordBatch {
     const PROTOCOL: PyStaticExpr = protocol!("ArrowArrayExportable");
 }
 
-/// How long an import takes at least if it waits for the GIL.
+/// How long an import waits at least if another thread has the GIL.
 const BUSY: Duration = Duration::from_millis(1);
+
+/// Tells whether the current thread waits for the GIL, as opposed to works: importing thousands of
+/// columns takes as long.
+struct Waiting {
+    start: Instant,
+    worked: Duration,
+}
+
+impl Waiting {
+    fn start() -> Self {
+        Self {
+            start: Instant::now(),
+            worked: thread_time(),
+        }
+    }
+
+    /// Whether it mostly waited since the start. While it works, it also waits a bit for the system,
+    /// such as for memory.
+    fn busy(&self) -> bool {
+        let worked = thread_time().saturating_sub(self.worked);
+        let waited = self.start.elapsed().saturating_sub(worked);
+        waited >= BUSY.max(worked)
+    }
+}
+
+/// The CPU time of the current thread.
+#[cfg(unix)]
+fn thread_time() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is valid for writes. It stays zero if there is no such clock.
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+    let seconds = Duration::from_secs(time.tv_sec.try_into().unwrap_or_default());
+    seconds + Duration::from_nanos(time.tv_nsec.try_into().unwrap_or_default())
+}
+
+/// Not known precisely enough, so that all time counts as waited.
+#[cfg(not(unix))]
+fn thread_time() -> Duration {
+    Duration::ZERO
+}
 
 /// A `pyarrow.RecordBatch`.
 pub struct ExportedBatch(Py<PyAny>);
@@ -148,10 +191,10 @@ impl BatchExporter {
             0 => 1,
             _ => batches.iter().take_while(alike).count(),
         };
-        let start = Instant::now();
+        let waiting = Waiting::start();
         if count == 1 {
             let batch = import_batch(py, first.clone(), &schema)?;
-            self.busy = start.elapsed() >= BUSY;
+            self.busy = waiting.busy();
             return Ok(vec![ExportedBatch(batch.unbind())]);
         }
         let parts = batches[..count].iter().map(|&batch| {
@@ -162,7 +205,7 @@ impl BatchExporter {
             .map_err(DiscoParquetError::from)
             .into_py()?
             .export(py)?;
-        self.busy = start.elapsed() >= BUSY;
+        self.busy = waiting.busy();
         let class = joined.get_type();
         (0..count)
             .map(|index| {

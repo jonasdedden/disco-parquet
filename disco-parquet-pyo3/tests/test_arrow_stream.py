@@ -1,6 +1,8 @@
 """The Arrow PyCapsule stream interface (`__arrow_c_stream__`) and `schema` of the batch iterators."""
 
+import itertools
 import pickle
+import statistics
 import subprocess
 import sys
 import textwrap
@@ -172,6 +174,22 @@ def test_batches_next_to_busy_thread(tmp_path: Path) -> None:
         assert batch.equals(other, check_metadata=True)
         assert len(pickle.dumps(batch.column(0))) == len(pickle.dumps(other.column(0)))
     assert pyarrow.concat_tables([pyarrow.Table.from_batches(first), rest]).equals(table)
+
+
+def test_wide_batches_are_not_mistaken_for_a_busy_thread(tmp_path: Path) -> None:
+    """Batches that take long to hand to pyarrow are still handed over one by one."""
+    path = tmp_path / "file.parquet"
+    pyarrow.parquet.write_table(pyarrow.table({f"c{i}": range(3200) for i in range(3000)}), path)
+
+    def longest_share() -> float:
+        batches = ParquetFile(path).read_row_batches(batch_size=100)
+        next(batches)
+        times = [time.perf_counter()]
+        times += [time.perf_counter() for _ in batches]
+        return max(b - a for a, b in itertools.pairwise(times)) / (times[-1] - times[0])
+
+    # One call for all 31 other batches would take most of the time. Other processes can cause that too.
+    assert statistics.median(longest_share() for _ in range(5)) < 0.4
 
 
 def test_schema_matches_batches(parquet_file: Path, parquet_dataset: Path) -> None:
