@@ -107,7 +107,7 @@ impl Batches {
 
 /// A Python iterator's core iterator, until `__arrow_c_stream__` hands it over to a stream.
 enum State {
-    Active(Batches),
+    Active(Box<Batches>),
     Exported(SchemaRef),
 }
 
@@ -180,7 +180,7 @@ fn attached_to_python() -> bool {
 ///
 /// A consumer may pull from the stream on any thread, with or without the GIL.
 struct BatchStream {
-    batches: Batches,
+    batches: Box<Batches>,
     /// The schema of the batches the core iterator yields.
     schema: SchemaRef,
     /// The schema the consumer requested, if it differs from `schema`.
@@ -264,12 +264,12 @@ macro_rules! batch_iterator {
 
         impl $name {
             pub fn new(iter: RecordBatchIterator) -> Self {
-                Self(Mutex::new(State::Active(Batches {
+                Self(Mutex::new(State::Active(Box::new(Batches {
                     iter,
                     ready: VecDeque::new(),
                     exported: VecDeque::new(),
                     exporter: BatchExporter::default(),
-                })))
+                }))))
             }
 
             /// Lock the state, detached while waiting: the holder may need the GIL to finish.
