@@ -4,6 +4,7 @@ import io
 import itertools
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -148,6 +149,39 @@ def test_file_like_is_streamed_by_the_calling_thread() -> None:
     # `read()` may read on the threads that decode.
     assert file.read().equals(table)
     assert file.read(row_group_ids=[3, 0]).equals(reversed_groups)
+
+
+def test_file_like_that_fails_or_is_dropped_midway() -> None:
+    class Failing(_CountingReader):
+        broken = False
+
+        def readinto(self, buffer: Any) -> int:
+            if self.broken:
+                raise OSError("unplugged")
+            return super().readinto(buffer)
+
+    # Eight row groups, which are read one by one.
+    table = pyarrow.table({f"column-{i}": pc.random(1_600_000, initializer=i) for i in range(4)})
+    sink = io.BytesIO()
+    pyarrow.parquet.write_table(table, sink, row_group_size=200_000, use_dictionary=False)
+    stream = Failing(sink.getvalue())
+    batches = ParquetFile(stream).read_row_batches()
+    next(batches)
+    stream.broken = True
+    with pytest.raises(OSError, match="unplugged"):
+        list(batches)
+    assert list(batches) == []
+
+    # The background task of a dropped iterator ends, and lets go of the file.
+    stream.broken = False
+    batches = ParquetFile(stream).read_row_batches()
+    next(batches)
+    dropped = weakref.ref(stream)
+    del batches, stream
+    deadline = time.monotonic() + 10
+    while dropped() is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert dropped() is None
 
 
 def test_file_like_with_slow_calls_is_read_in_fewer() -> None:
