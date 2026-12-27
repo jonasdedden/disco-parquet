@@ -250,6 +250,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Streaming batches of 1024 rows is about a third faster.
 - `read_row_batches()` decodes `bytes`, `io.BytesIO` and Python file objects ahead in the background, as
   it does local files. File objects are still only read by the thread that asks for a batch.
+- The first batch of a stream only waits for the first row group, even if that has few rows.
 - Python file objects are read ahead: the calling thread reads the next row group while others decode
   the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
   of up to 24 MiB. If the calls of the file object prove slow, more is read at once, up to

@@ -184,6 +184,20 @@ def test_file_like_that_fails_or_is_dropped_midway() -> None:
     assert dropped() is None
 
 
+def test_first_batch_of_file_like_waits_for_one_row_group() -> None:
+    # Too large to be read together, but with fewer rows than are decoded at once later.
+    table = pyarrow.table({f"column-{i}": pc.random(60_000, initializer=i) for i in range(40)})
+    sink = io.BytesIO()
+    pyarrow.parquet.write_table(table, sink, row_group_size=20_000, use_dictionary=False)
+    stream = _CountingReader(sink.getvalue())
+    # Without read-ahead, as if calls were fast, whatever the first one took.
+    batches = ParquetFile(stream, read_ahead_bytes=0).read_row_batches(batch_size=1_000)
+    first = next(batches)
+    assert stream.reads == 1 + 1
+    assert pyarrow.Table.from_batches([first, *batches]).equals(table)
+    assert stream.reads == 1 + 3
+
+
 def test_file_like_with_slow_calls_is_read_in_fewer() -> None:
     class Slow(_CountingReader):
         def readinto(self, buffer: Any) -> int:
