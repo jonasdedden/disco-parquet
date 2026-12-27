@@ -46,6 +46,10 @@ const MAX_READ: u64 = 24 * 1024 * 1024;
 /// slow, see [`COPIED_PER_NANOSECOND`].
 pub(crate) const MIN_READ: u64 = 4 * 1024 * 1024;
 
+/// What is copied about as fast as a fast call to a caller's source takes: row groups further apart
+/// are not read together then, as the data between them is of columns nobody asked for.
+const FAST_CALL_GAP: u64 = 256 * 1024;
+
 /// The first read of a stream, for the first batches not to wait for much more data than they need.
 /// Later ones grow by what was read before.
 pub(crate) const FIRST_READ: u64 = 16 * 1024 * 1024;
@@ -128,7 +132,11 @@ impl Blocks {
                 let part = bytes / parts + MAX_COALESCE_GAP;
                 merge_ranges(ranges, MAX_COALESCE_GAP, |_| part)
             });
-        let ranges = merge_ranges(row_groups.collect(), MAX_COALESCE_GAP, |before| {
+        let gap = match *sizes.end() {
+            ..=MIN_READ => FAST_CALL_GAP,
+            _ => MAX_COALESCE_GAP,
+        };
+        let ranges = merge_ranges(row_groups.collect(), gap, |before| {
             (sizes.start() + before).min(*sizes.end())
         });
         let mut left = vec![0; ranges.len()];
