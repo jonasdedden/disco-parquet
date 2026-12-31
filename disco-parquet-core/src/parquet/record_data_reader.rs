@@ -257,6 +257,8 @@ impl Iterator for RecordBatchIterator {
 /// Decodes a local file, a buffer or a caller's file object on the caller's thread.
 pub struct LocalFileRecordBatchReader {
     batches: Box<dyn Iterator<Item = Result<RecordBatch, DiscoParquetError>> + Send>,
+    /// See [`first_run`].
+    first_run: usize,
     schema: SchemaRef,
     options: Arc<ReadOptions>,
 }
@@ -303,6 +305,7 @@ impl LocalFileRecordBatchReader {
         };
         Ok(Self {
             batches: Box::new(iter::from_fn(batches)),
+            first_run: first_run(metadata, &options),
             schema,
             options,
         })
@@ -359,6 +362,7 @@ impl LocalFileRecordBatchReader {
         };
         Ok(Self {
             batches: Box::new(iter::from_fn(move || next_batch().transpose())),
+            first_run: first_run(metadata, &options),
             schema,
             options,
         })
@@ -436,8 +440,7 @@ fn decode_local(
     room: &Semaphore,
 ) -> Result<(), DiscoParquetError> {
     let mut batches = open()?;
-    // The first batch does not wait for others.
-    let mut wanted = 1;
+    let mut wanted = batches.first_run;
     while let Ok(permit) = block_on(room.acquire()) {
         permit.forget();
         // Small batches are sent together, as each message may wake a thread.
@@ -530,6 +533,17 @@ impl Drop for BackgroundBatches {
 /// are worth handing to another thread.
 const ROWS_PER_RUN: usize = 32 * 1024;
 
+/// The same for the first batches, which do not wait for more than the first row group.
+fn first_run(metadata: &ArrowReaderMetadata, options: &ReadOptions) -> usize {
+    let first = options
+        .row_group_ids
+        .as_ref()
+        .map_or(Some(0), |ids| ids.first().copied());
+    let row_group = first.and_then(|id| metadata.metadata().row_groups().get(id));
+    let rows = row_group.map_or(0, RowGroupMetaData::num_rows);
+    usize::try_from(rows).unwrap_or(0).clamp(1, ROWS_PER_RUN)
+}
+
 /// The least data, uncompressed, worth handing to another thread.
 const MIN_BYTES_PER_LANE: i64 = 256 * 1024;
 
@@ -593,8 +607,7 @@ struct Lanes<D> {
     lanes: Vec<(D, VecDeque<RecordBatch>)>,
     /// Of the columns of all lanes.
     schema: SchemaRef,
-    /// How many rows to decode in the next run, at least: one batch at first, not to wait for more
-    /// than its row group, and always if there is only one lane, as nothing is gained by more.
+    /// How many rows to decode in the next run, at least.
     run: usize,
     /// How many lanes run at once. There are more, as some columns take much longer than others.
     threads: usize,
@@ -609,7 +622,11 @@ impl<D: Send + 'static> Lanes<D> {
     ) -> Result<Self, DiscoParquetError> {
         Ok(Self {
             schema: projected_schema(metadata, options)?,
-            run: 1,
+            // Without threads there is nothing to gain from decoding ahead.
+            run: match decoders.len().min(threads) {
+                0 | 1 => 1,
+                _ => first_run(metadata, options),
+            },
             threads,
             lanes: decoders.into_iter().map(|d| (d, VecDeque::new())).collect(),
         })
