@@ -543,15 +543,18 @@ impl Drop for BackgroundBatches {
 /// are worth handing to another thread.
 const ROWS_PER_RUN: usize = 32 * 1024;
 
-/// The same for the first batches, which do not wait for more than the first row group.
+/// The same for the first batches, which do not wait for more than the first row group. If that is
+/// the only one, it is decoded to its end, as decoders hold its data until they get there.
 fn first_run(metadata: &ArrowReaderMetadata, options: &ReadOptions) -> usize {
-    let first = options
-        .row_group_ids
-        .as_ref()
-        .map_or(Some(0), |ids| ids.first().copied());
-    let row_group = first.and_then(|id| metadata.metadata().row_groups().get(id));
-    let rows = row_group.map_or(0, RowGroupMetaData::num_rows);
-    usize::try_from(rows).unwrap_or(0).clamp(1, ROWS_PER_RUN)
+    let row_groups = metadata.metadata().row_groups();
+    let (first, count) = match options.row_group_ids.as_deref() {
+        Some(ids) => (ids.first().copied().unwrap_or(0), ids.len()),
+        None => (0, row_groups.len()),
+    };
+    match row_groups.get(first).map(RowGroupMetaData::num_rows) {
+        Some(rows) if count > 1 => usize::try_from(rows).unwrap_or(0).clamp(1, ROWS_PER_RUN),
+        _ => ROWS_PER_RUN,
+    }
 }
 
 /// The least data, uncompressed, worth handing to another thread.
@@ -1086,6 +1089,38 @@ mod tests {
     use super::*;
     use std::thread;
     use std::time::Instant;
+
+    #[test]
+    fn only_row_group_is_decoded_to_its_end_in_one_run() {
+        use arrow::array::Int64Array;
+        use parquet::arrow::ArrowWriter;
+        use parquet::file::properties::WriterProperties;
+
+        let ids = Int64Array::from_iter_values(0..2000);
+        let batch = RecordBatch::try_from_iter([("id", Arc::new(ids) as _)]).unwrap();
+        let first_run = |rows_per_row_group, row_group_ids: Option<Vec<usize>>| {
+            let properties = WriterProperties::builder()
+                .set_max_row_group_row_count(Some(rows_per_row_group))
+                .build();
+            let mut buffer = Vec::new();
+            let mut writer =
+                ArrowWriter::try_new(&mut buffer, batch.schema(), Some(properties)).unwrap();
+            writer.write(&batch).unwrap();
+            writer.close().unwrap();
+            let data = Bytes::from(buffer);
+            let metadata = ArrowReaderMetadata::load(&data, ArrowReaderOptions::default()).unwrap();
+            let options = ReadOptions {
+                row_group_ids,
+                ..Default::default()
+            };
+            super::first_run(&metadata, &options)
+        };
+        assert_eq!(first_run(2000, None), ROWS_PER_RUN);
+        assert_eq!(first_run(1000, Some(vec![1])), ROWS_PER_RUN);
+        // Otherwise the first batch would wait for the second row group.
+        assert_eq!(first_run(1000, None), 1000);
+        assert_eq!(first_run(1500, Some(vec![1, 0])), 500);
+    }
 
     #[test]
     fn waiting_consumer_makes_room_for_the_next_batch() {
