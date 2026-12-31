@@ -429,6 +429,8 @@ struct BackgroundBatches {
     batches: std::vec::IntoIter<Result<RecordBatch, DiscoParquetError>>,
     /// How many more messages with batches the task may decode ahead.
     room: Arc<Semaphore>,
+    /// Whether the next message made room already, as the consumer waits for it.
+    waiting: bool,
     /// `None` once there are no more batches.
     task: Option<AbortOnDropHandle<()>>,
 }
@@ -500,14 +502,22 @@ impl BackgroundBatches {
                 return Poll::Ready(None);
             };
             let message = match self.messages.try_recv() {
-                Err(TryRecvError::Empty) if wait => block_on(self.messages.recv()),
+                Err(TryRecvError::Empty) if wait => {
+                    // So that the task goes on once it sent that, before this thread wakes up.
+                    if !std::mem::replace(&mut self.waiting, true) {
+                        self.room.add_permits(1);
+                    }
+                    block_on(self.messages.recv())
+                }
                 Err(TryRecvError::Empty) => return Poll::Pending,
                 message => message.ok(),
             };
             match message {
                 Some(Message::Batches(batches)) if batches.is_empty() => self.task = None,
                 Some(Message::Batches(batches)) => {
-                    self.room.add_permits(1);
+                    if !std::mem::take(&mut self.waiting) {
+                        self.room.add_permits(1);
+                    }
                     self.batches = batches.into_iter();
                 }
                 Some(Message::Call(call)) => call(),
@@ -893,6 +903,7 @@ impl ParquetFile {
             messages,
             batches: Vec::new().into_iter(),
             room,
+            waiting: false,
             task: Some(AbortOnDropHandle::new(task)),
         };
         Ok(FileBatches::Background(self.clone(), options, batches))
@@ -1067,5 +1078,48 @@ impl ParquetDataset {
             prefetch_files: self.prefetch_files,
             ..RecordBatchIterator::new(Arc::new(options), self.limits)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Instant;
+
+    #[test]
+    fn waiting_consumer_makes_room_for_the_next_batch() {
+        let (sender, messages) = unbounded_channel();
+        let room = Arc::new(Semaphore::new(0));
+        let mut batches = BackgroundBatches {
+            messages,
+            batches: Vec::new().into_iter(),
+            room: Arc::clone(&room),
+            waiting: false,
+            task: Some(AbortOnDropHandle::new(spawn_blocking(|| ()))),
+        };
+        assert!(batches.poll(false).is_pending());
+        assert_eq!(room.available_permits(), 0);
+
+        let task_room = Arc::clone(&room);
+        let task = thread::spawn(move || {
+            let start = Instant::now();
+            while task_room.available_permits() == 0 && start.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let permits = task_room.available_permits();
+            for _ in 0..2 {
+                let message =
+                    Message::Batches(vec![Ok(RecordBatch::new_empty(Arc::new(Schema::empty())))]);
+                assert!(sender.send(message).is_ok());
+            }
+            permits
+        });
+        assert!(matches!(batches.poll(true), Poll::Ready(Some(Ok(_)))));
+        assert_eq!(task.join().unwrap(), 1);
+        // The message that was waited for makes no more room, but the one after it does.
+        assert_eq!(room.available_permits(), 1);
+        assert!(matches!(batches.poll(true), Poll::Ready(Some(Ok(_)))));
+        assert_eq!(room.available_permits(), 2);
     }
 }
