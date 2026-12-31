@@ -129,20 +129,6 @@ def test_file_like_is_read_in_few_large_reads() -> None:
     assert stream.reads == 1 + 1
 
 
-def test_file_like_is_not_read_for_other_columns() -> None:
-    # Row groups of 800 KB, of which each column has 80 KB.
-    table = pyarrow.table({f"column-{i}": pc.random(200_000, initializer=i) for i in range(10)})
-    sink = io.BytesIO()
-    pyarrow.parquet.write_table(table, sink, row_group_size=10_000, use_dictionary=False)
-    stream = _CountingReader(sink.getvalue())
-    # Without read-ahead, as if calls were fast, whatever the first one took.
-    file = ParquetFile(stream, read_ahead_bytes=0)
-    file.populate_metadata_cache()
-    stream.bytes_read = 0
-    assert file.read(column_names=["column-5"]).equals(table.select(["column-5"]))
-    assert stream.bytes_read < 2_000_000
-
-
 def test_file_like_is_streamed_by_the_calling_thread() -> None:
     class Reader(_CountingReader):
         def readinto(self, buffer: Any) -> int:

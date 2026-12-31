@@ -2,7 +2,7 @@ use crate::errors::DiscoParquetError;
 use crate::parquet::constants::{DEFAULT_BATCH_SIZE, DEFAULT_READ_AHEAD_BATCHES};
 use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile, ReadLimits};
-use crate::parquet::push_reader::{Blocks, FIRST_READ, ReadAhead};
+use crate::parquet::push_reader::{Blocks, FIRST_READ, ReadAhead, ReadSizes};
 use crate::parquet::schemas::coerce_record_batch_to_explicit_schema;
 use crate::storage::RemoteFile;
 use crate::utils::fileutils::FileReader;
@@ -23,7 +23,7 @@ use parquet::file::metadata::RowGroupMetaData;
 use std::collections::VecDeque;
 use std::io;
 use std::iter;
-use std::ops::{Range, RangeInclusive};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
@@ -316,7 +316,7 @@ impl LocalFileRecordBatchReader {
         metadata: &ArrowReaderMetadata,
         options: Arc<ReadOptions>,
         threads: usize,
-        read_sizes: &RangeInclusive<u64>,
+        read_sizes: ReadSizes,
         now: bool,
     ) -> Result<Self, DiscoParquetError> {
         let schema = output_schema(metadata, &options)?;
@@ -903,10 +903,13 @@ impl ParquetFile {
                         messages,
                     });
                 }
-                let sizes = FIRST_READ..=footer.read_size(self.limits.read_ahead_bytes);
+                let sizes = ReadSizes {
+                    first: FIRST_READ,
+                    ..footer.read_sizes(self.limits.read_ahead_bytes)
+                };
                 let metadata = &footer.metadata;
                 LocalFileRecordBatchReader::try_from_reader(
-                    source, metadata, options, threads, &sizes, false,
+                    source, metadata, options, threads, sizes, false,
                 )
             }
             FileSource::Remote(_) => unreachable!("remote files are read asynchronously"),

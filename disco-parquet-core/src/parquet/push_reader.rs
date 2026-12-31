@@ -23,7 +23,7 @@ use parquet::file::metadata::ParquetMetaData;
 use std::collections::VecDeque;
 use std::io;
 use std::iter::Peekable;
-use std::ops::{Range, RangeInclusive};
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio_util::task::AbortOnDropHandle;
 
@@ -48,7 +48,7 @@ pub(crate) const MIN_READ: u64 = 4 * 1024 * 1024;
 
 /// What is copied about as fast as a fast call to a caller's source takes: row groups further apart
 /// are not read together then, as the data between them is of columns nobody asked for.
-const FAST_CALL_GAP: u64 = 256 * 1024;
+pub(crate) const FAST_CALL_GAP: u64 = 256 * 1024;
 
 /// The first read of a stream, for the first batches not to wait for much more data than they need.
 /// Later ones grow by what was read before.
@@ -80,6 +80,18 @@ fn merge_ranges(
         false
     });
     sorted
+}
+
+/// How much to read from a caller's source at once, see [`FileFooter::read_sizes`].
+///
+/// [`FileFooter::read_sizes`]: crate::parquet::parquet_file::FileFooter::read_sizes
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadSizes {
+    /// Of the first read. Later ones grow by what was read before.
+    pub first: u64,
+    pub largest: u64,
+    /// Row groups at most this far apart are read together.
+    pub gap: u64,
 }
 
 /// The data a read needs from a caller's source, in blocks: a row group or a part of it, or several
@@ -115,11 +127,11 @@ impl Block {
 }
 
 impl Blocks {
-    /// `decoder` is one of all columns to read. `sizes` are those of the first and the largest read.
+    /// `decoder` is one of all columns to read.
     pub(crate) fn new(
         source: SharedReadAt,
         decoder: &ParquetPushDecoder,
-        sizes: &RangeInclusive<u64>,
+        sizes: ReadSizes,
     ) -> Self {
         let planned: Vec<_> = decoder.scan_plan().collect();
         let row_groups = planned
@@ -128,16 +140,12 @@ impl Blocks {
                 let ranges: Vec<_> = group.iter().map(|planned| planned.range.clone()).collect();
                 // Parts of about the same size, not a large one and a small rest.
                 let bytes: u64 = ranges.iter().map(|range| range.end - range.start).sum();
-                let parts = bytes.div_ceil(MAX_READ.max(*sizes.end())).max(1);
+                let parts = bytes.div_ceil(MAX_READ.max(sizes.largest)).max(1);
                 let part = bytes / parts + MAX_COALESCE_GAP;
                 merge_ranges(ranges, MAX_COALESCE_GAP, |_| part)
             });
-        let gap = match *sizes.end() {
-            ..=MIN_READ => FAST_CALL_GAP,
-            _ => MAX_COALESCE_GAP,
-        };
-        let ranges = merge_ranges(row_groups.collect(), gap, |before| {
-            (sizes.start() + before).min(*sizes.end())
+        let ranges = merge_ranges(row_groups.collect(), sizes.gap, |before| {
+            (sizes.first + before).min(sizes.largest)
         });
         let mut left = vec![0; ranges.len()];
         for PlannedRange { range, .. } in &planned {
@@ -617,6 +625,55 @@ mod tests {
         assert_eq!(rows, 5000);
         // Pages of 100 rows: the synchronous reader made two reads per page, 100 per column.
         assert_eq!(source.reads.load(Ordering::Relaxed), 1 + 1);
+    }
+
+    #[test]
+    fn data_between_row_groups_is_only_read_if_calls_are_slow() {
+        use crate::parquet::parquet_file::FileFooter;
+        use arrow::array::{ArrayRef, FixedSizeBinaryArray};
+        use parquet::arrow::ProjectionMask;
+        use parquet::arrow::arrow_reader::ArrowReaderMetadata;
+        use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
+        use std::time::Duration;
+
+        // Four row groups, with 400 KB of the other column between those of the first.
+        let ids: ArrayRef = Arc::new(Int64Array::from_iter_values(0..4000));
+        let rows = (0..4000_u32).map(|i| [i.to_le_bytes(); 100].concat());
+        let other: ArrayRef = Arc::new(FixedSizeBinaryArray::try_from_iter(rows).unwrap());
+        let batch = RecordBatch::try_from_iter([("id", ids), ("other", other)]).unwrap();
+        let properties = WriterProperties::builder()
+            .set_max_row_group_row_count(Some(1000))
+            .set_dictionary_enabled(false)
+            .build();
+        let mut buffer = Vec::new();
+        let mut writer =
+            ArrowWriter::try_new(&mut buffer, batch.schema(), Some(properties)).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let data = Bytes::from(buffer);
+        let metadata = ArrowReaderMetadata::load(&data, ArrowReaderOptions::default()).unwrap();
+
+        let blocks = |columns: &[usize], call, budget| {
+            let schema = metadata.metadata().file_metadata().schema_descr();
+            let decoder = ParquetPushDecoderBuilder::new_with_metadata(metadata.clone())
+                .with_projection(ProjectionMask::roots(schema, columns.iter().copied()))
+                .build()
+                .unwrap();
+            let footer = FileFooter {
+                metadata: metadata.clone(),
+                tail: None,
+                call,
+            };
+            let source = Arc::new(data.clone());
+            let blocks = Blocks::new(source, &decoder, footer.read_sizes(budget));
+            blocks.blocks().len()
+        };
+        let (fast, slow) = (Duration::from_micros(10), Duration::from_millis(20));
+        assert_eq!(blocks(&[0], fast, READ_AHEAD_BYTES), 4);
+        assert_eq!(blocks(&[0, 1], fast, READ_AHEAD_BYTES), 1);
+        // Whether calls are slow does not depend on how much may be read ahead.
+        assert_eq!(blocks(&[0], slow, READ_AHEAD_BYTES), 1);
+        assert_eq!(blocks(&[0], slow, 0), 1);
     }
 
     #[test]
