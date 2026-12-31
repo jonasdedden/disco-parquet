@@ -252,11 +252,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   it does local files. File objects are still only read by the thread that asks for a batch.
 - The first batch of a stream only waits for the first row group, even if that has few rows.
 - Python file objects are read ahead: the calling thread reads the next row group while others decode
-  the current one. Small row groups are read together, up to 4 MiB at once, and large ones in parts
-  of up to 24 MiB. If the calls of the file object prove slow, more is read at once, up to
-  `read_ahead_bytes` (64 MiB): with 20 ms per call, reading a 90 MiB file of 16 row groups went from
-  372 ms and 17 calls to 125 ms and 3 calls. `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened,
-  without copying them, so the `BytesIO` may be changed or closed afterwards.
+  the current one. Small row groups are read together, up to 4 MiB at once, unless there is much data
+  of other columns between them, and large ones in parts of up to 24 MiB. If the calls of the file
+  object prove slow, more is read at once, up to `read_ahead_bytes` (64 MiB): with 20 ms per call,
+  reading a 90 MiB file of 16 row groups went from 372 ms and 17 calls to 125 ms and 3 calls.
+  `ParquetFile(io.BytesIO(...))` uses the contents as they are when it is opened, without copying
+  them, so the `BytesIO` may be changed or closed afterwards.
 - `ParquetFileWriter` refuses a text-mode stream (`io.StringIO`, a file opened with `"w"`) with a
   `TypeError`, as well as a read-only (`TypeError`) or closed (`ValueError`) file, before writing
   anything. A text stream used to be accepted and have the Parquet bytes decoded into it as UTF-8,
