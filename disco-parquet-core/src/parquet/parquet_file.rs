@@ -1,6 +1,7 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::push_reader::{
-    COPIED_PER_NANOSECOND, MIN_READ, READ_AHEAD_BYTES, Tail, read_remote_footer,
+    COPIED_PER_NANOSECOND, FAST_CALL_GAP, MAX_COALESCE_GAP, MIN_READ, READ_AHEAD_BYTES, ReadSizes,
+    Tail, read_remote_footer,
 };
 use crate::parquet::table_reader::{MAX_LOCAL_DECODES, local_decodes};
 use crate::storage::{RemoteFile, store_from_url};
@@ -53,9 +54,18 @@ impl FileFooter {
     }
 
     /// How much to read from a caller's source at once: more if its calls are slow, up to `budget`.
-    pub(crate) fn read_size(&self, budget: u64) -> u64 {
+    pub(crate) fn read_sizes(&self, budget: u64) -> ReadSizes {
         let copied = self.call.as_nanos() as u64 * COPIED_PER_NANOSECOND;
-        copied.min(budget).max(MIN_READ)
+        let largest = copied.min(budget).max(MIN_READ);
+        ReadSizes {
+            first: largest,
+            largest,
+            gap: if copied > MIN_READ {
+                MAX_COALESCE_GAP
+            } else {
+                FAST_CALL_GAP
+            },
+        }
     }
 
     async fn remote(

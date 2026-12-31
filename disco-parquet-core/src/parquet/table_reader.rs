@@ -8,7 +8,7 @@
 use crate::errors::DiscoParquetError;
 use crate::parquet::parquet_dataset::ParquetDataset;
 use crate::parquet::parquet_file::{FileFooter, FileSource, ParquetFile};
-use crate::parquet::push_reader::READ_AHEAD_ROW_GROUPS;
+use crate::parquet::push_reader::{READ_AHEAD_ROW_GROUPS, ReadSizes};
 use crate::parquet::record_data_reader::{
     ColumnDecoder, LocalFileRecordBatchReader, ReadBatches, ReadOptions, open_local,
     read_ahead_budget, table_batch_size,
@@ -100,7 +100,7 @@ fn split_row_groups(
 enum PartSource {
     Local(FileReader),
     /// With how much to read at once.
-    Reader(SharedReadAt, u64),
+    Reader(SharedReadAt, ReadSizes),
     Remote(RemoteFile, FileFooter),
 }
 
@@ -131,12 +131,12 @@ impl FilePlan {
             PartSource::Local(file) => {
                 LocalFileRecordBatchReader::new(file, metadata, part, self.threads)
             }
-            PartSource::Reader(reader, read_size) => LocalFileRecordBatchReader::try_from_reader(
+            PartSource::Reader(reader, read_sizes) => LocalFileRecordBatchReader::try_from_reader(
                 Arc::clone(reader),
                 metadata,
                 part,
                 self.threads,
-                &(*read_size..=*read_size),
+                *read_sizes,
                 now,
             ),
             PartSource::Remote(..) => unreachable!("remote parts are read asynchronously"),
@@ -233,10 +233,10 @@ impl ParquetFile {
             }
             FileSource::Reader { reader, .. } => {
                 let footer = self.file_footer()?;
-                let size = footer.read_size(self.limits.read_ahead_bytes);
+                let sizes = footer.read_sizes(self.limits.read_ahead_bytes);
                 // A part is at least one call.
-                max_parts = max_parts.min(reader.size().div_ceil(size) as usize);
-                let source = PartSource::Reader(footer.source(reader), size);
+                max_parts = max_parts.min(reader.size().div_ceil(sizes.largest) as usize);
+                let source = PartSource::Reader(footer.source(reader), sizes);
                 (source, footer.metadata.clone())
             }
             FileSource::Remote(remote) => {
