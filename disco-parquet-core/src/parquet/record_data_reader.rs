@@ -1063,15 +1063,8 @@ impl ParquetDataset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arrow::array::{ArrayRef, Int64Array};
     use std::thread;
     use std::time::Instant;
-
-    fn batch(rows: usize, columns: usize) -> RecordBatch {
-        let column: ArrayRef = Arc::new(Int64Array::from(vec![0; rows]));
-        RecordBatch::try_from_iter((0..columns).map(|i| (i.to_string(), Arc::clone(&column))))
-            .unwrap()
-    }
 
     #[test]
     fn waiting_consumer_makes_room_for_the_next_batch() {
@@ -1095,7 +1088,8 @@ mod tests {
             }
             let permits = task_room.available_permits();
             for _ in 0..2 {
-                let message = Message::Batches(vec![Ok(batch(1, 1))]);
+                let message =
+                    Message::Batches(vec![Ok(RecordBatch::new_empty(Arc::new(Schema::empty())))]);
                 assert!(sender.send(message).is_ok());
             }
             permits
